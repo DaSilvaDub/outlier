@@ -133,7 +133,7 @@ def _section_b(r: SlateResult) -> list[str]:
         "\n*Model − book: spread = model home margin implied vs the book's home line (positive = "
         "model likes the home side more); total = model total minus book total.*\n",
         "**Matchup efficiency (as-of ratings, points per 100 possessions vs league average):**\n",
-        "| Team | Off | Def (neg = good) | Net | Elo |",
+        "| Team | Off | Def (pos = good) | Net | Elo |",
         "|---|---|---|---|---|",
     ]
     for team, row in sorted(r.ratings.items(), key=lambda kv: -kv[1]["net_per100"]):
