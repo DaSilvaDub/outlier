@@ -8782,3 +8782,8 @@ this sandbox cannot import.
 - Files touched: scripts/export_deliverables.py, scripts/pregame_report_export.py, tests/test_pregame_report_export.py in the installed NBA master skill checkout. Outlier change is this handoff.
 - Verified five focused tests, fixture writes and readback on Desktop and mounted Drive, and rejection of the completed November 27 slate.
 - Next: verify a live pre-tip run with original reports. The Outlier scheduled data refresh has no official master report generator. Existing audit still requires integration with snapshot receipts.
+
+## Scheduled NBA report generation discovery
+
+- Source reviewed: installed NBA master skill and Outlier scheduled runner. The generic-looking baseline renderer is date-pinned and embeds market values. The slate-level simulation entry point is retired. The matchup manifest and simulation commands are parameterized and reusable.
+- Next: add a date-driven renderer over verified matchup inputs, make unavailable inputs explicit with a no-bet card, invoke the verified exporter, and stage the composition before wiring it to the existing scheduled runner. Require matching pre-tip destination receipts for live acceptance.
