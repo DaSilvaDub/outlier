@@ -91,6 +91,27 @@ from `PILLARS`, the caps, the VALIDATED rule and staking.
 - Extra requests per run: two per slate event plus three league-level calls. Failures are
   isolated and optional.
 
+## Open issues found while planning (resolve before implementing)
+
+1. **Rebuild and replay break the "offline reads MISSING" rule.** `outlier_nfl/rebuild.py`
+   replays an archived slate through `ArchivedOutlierClient`, which serves the bundle's
+   `raw/*.json` files, then compares the rebuilt card with the original. A live card with
+   shadow data would differ from a rebuild that sees no feeds. Fix: stage the feeds as
+   `raw/outlier_<feed>.json`, make `ArchivedOutlierClient` serve them, and have the
+   pipeline's rebuild path read them from there. Component 1 above ("rebuilds read
+   `MISSING`") is superseded by this.
+2. **Existing tests use a bare `MagicMock()` client** (`tests/test_nfl_pipeline.py`), so
+   every new `fetch_*` call returns a `MagicMock`. Capture must treat any non-dict payload
+   as a failed optional feed rather than crash.
+3. **Tests that pin bundle contents** (`tests/test_nfl_rebuild.py`,
+   `tests/test_nfl_pipeline_archive.py`, `tests/test_nfl_publication.py`) must be re-run
+   after adding raw files and a new capture key.
+4. **Where the code attaches:** `NflPipeline.run` after the props fetch (live branch,
+   `outlier_nfl/pipeline.py` around lines 330-345); `TraceInputs` and `trace_prop` /
+   `_audit` in `outlier_nfl/best_bets.py`; `save_trace_inputs` fields in
+   `outlier_nfl/trace_capture.py`; `receipt(..., required=False)` in
+   `outlier_nfl/stage_receipts.py`.
+
 ## Out of scope
 
 Applying any shadow delta, Boosts and Middle Bets (empty shapes), injuries and market
