@@ -8801,3 +8801,9 @@ this sandbox cannot import.
 - **Pull request** https://github.com/DaSilvaDub/outlier/pull/425
 - **Verification** 99 focused tests passed. Outlier supplied all three November 28 game boards in replay and both upcoming game boards in a live capture.
 - **Next steps** Merge and sync the canonical checkout before the scheduled task uses the change. OddsTrader returned HTTP 403 in the automated check. The independent prop publication still requires its own quote verification.
+
+## NBA nightly evidence guard
+- Last implementation commit: 8fb132415188a3de691caa5f29c90005450ea697
+- Files touched: scripts/run_nba_audit.ps1.
+- Validation: Windows PowerShell parser and three mocked scheduler runs (verified, invalid, missing verifier).
+- Next: integrate full 17-part audit after frozen report retrieval and final score verification. Replace the legacy updater only with historically validated promotion logic.
