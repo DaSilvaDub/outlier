@@ -140,7 +140,7 @@ def _game_lines(
 
 
 def _prop_lines(markets: list[dict[str, Any]], event_id: str) -> list[dict[str, Any]]:
-    rows = []
+    rows: list[dict[str, Any]] = []
     for market in markets:
         category = market.get("proposition")
         if (
@@ -203,10 +203,13 @@ def capture(
             continue
         away = resolve_team(away_team.get("alias"))
         home = resolve_team(home_team.get("alias"))
-        game = wanted.get((away, home, event_tip_utc(event)))
+        tip = event_tip_utc(event)
+        if away is None or home is None or tip is None:
+            continue
+        matched_game = wanted.get((away, home, tip))
         key = event.get("eventId") or event.get("id")
-        if game is not None and key:
-            matches[game.event_id].add(str(key))
+        if matched_game is not None and key:
+            matches[matched_game.event_id].add(str(key))
 
     def fetch(event_id: str, kind: str) -> tuple[list[dict[str, Any]], datetime, str | None]:
         try:
