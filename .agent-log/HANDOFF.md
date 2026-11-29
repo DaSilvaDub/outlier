@@ -8799,3 +8799,9 @@ this sandbox cannot import.
 - Files touched: scripts/run_nba_audit.ps1.
 - Validation: Windows PowerShell parser and three mocked scheduler runs (verified, invalid, missing verifier).
 - Next: integrate full 17-part audit after frozen report retrieval and final score verification. Replace the legacy updater only with historically validated promotion logic.
+
+## Scheduled NBA postgame report
+- Implementation commit: 96acc9e05e713acd68812aa9f01c07a02b8396e4
+- Files touched: scripts/run_nba_audit.ps1 and scripts/generate_scheduled_nba_audit.py.
+- Evidence: archived 11-final replay emitted 17 sections and was idempotent. Pending finals and missing pre-tip originals fail closed.
+- Next: verify first unattended completed-slate execution and add structured approved-card support before enabling official settlements.
