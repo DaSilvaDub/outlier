@@ -1,0 +1,9 @@
+# NFL publication evidence
+
+Supply an evidence attestation file with `outlier_nfl.pipeline --publication-evidence <path>`, or pass the decoded object as `publication_evidence` to `NflPipeline.run`. For scheduled and weekly runs, set `OUTLIER_NFL_PUBLICATION_EVIDENCE` to the file path. Without this input, live prop quotes remain on the research board with zero stake.
+
+The JSON object has two lists. Each row needs a source reference and timezone-aware `observed_at` and `expires_at` values. Availability rows use the normalized `event_id`, `team`, and `player_id` and a status of `active` or `inactive`. Quote rows use `event_id`, `player_id`, `market`, `position`, `scope`, `line`, `best_book`, and `best_odds`. Use the sportsbook's actual executable price and the approved expiry for that quote. The capture and expiry must bracket the card decision. Quote observations expire after at most 15 minutes, and availability observations after at most 24 hours, even when a later expiry is supplied.
+
+Match both lists against the same normalized candidate. Missing, expired or conflicting rows hold only dependent candidates. The existing evidence and staking gates still apply. Archive replays preserve their historical input and compare proposed decisions offline. The evidence input is an operator or upstream attestation, so source collection and authentication belong to the supplying workflow.
+
+The Denver–Pittsburgh 11:30 a.m. capture was replayed from `2026-11-27-20261127T163006Z-d47e4421`. The sealed trace input SHA-256 was `086dcbab4090afb7583fafdef1759ece6b7badcc39726ad55fca5c640ecfde86`. The original six validated props became provisional with zero exposure when independent evidence was absent. The 20–15 projection holds Denver −5 and the Under 34.5 suggestion. It supports the direction of Under 37 as a game-script lean.

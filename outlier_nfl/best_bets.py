@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta
 from statistics import mean, median, pstdev
 from typing import Any, Iterable, Mapping
 
@@ -356,6 +357,7 @@ class TraceInputs:
     stake_policy: StakePolicy = field(default_factory=StakePolicy)
     publication_capture_utc: str | None = None
     publication_allowed: bool = True
+    publication_evidence: dict[str, Any] | None = None
 
 
 WEEK_BOUND_SOURCES = ("ngs", "pbp")
@@ -1261,6 +1263,7 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "team": team,
         "opponent": opponent,
         "player_name": prop.get("player_name"),
+        "player_id": prop.get("player_id"),
         "market": prop.get("market"),
         "position": position,
         "scope": prop.get("scope"),
@@ -1371,6 +1374,41 @@ def trace_settings(
     }
 
 
+def _publication_evidence_holds(
+    pick: Mapping[str, Any], evidence: Mapping[str, Any], decision_utc: datetime,
+) -> str | None:
+    from outlier_nfl.run_context import try_parse_utc
+
+    def current(row: Mapping[str, Any], max_age: timedelta) -> bool:
+        captured = try_parse_utc(row.get("observed_at"))
+        expires = try_parse_utc(row.get("expires_at"))
+        source = row.get("source")
+        return bool(
+            isinstance(source, str) and source.strip() and captured and expires
+            and decision_utc - max_age <= captured <= decision_utc < expires
+        )
+
+    availability = [
+        row for row in evidence.get("availability", [])
+        if isinstance(row, Mapping) and current(row, timedelta(hours=24))
+        and all(row.get(k) == pick.get(k) for k in ("event_id", "team", "player_id"))
+    ]
+    if not pick.get("player_id") or not availability or any(
+        row.get("status") != "active" for row in availability
+    ):
+        return "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"
+
+    fields = ("event_id", "player_id", "market", "position", "scope", "line", "best_book")
+    quotes = [
+        row for row in evidence.get("quotes", [])
+        if isinstance(row, Mapping) and current(row, timedelta(minutes=15))
+        and all(row.get(k) == pick.get(k) for k in fields)
+    ]
+    if not quotes or any(row.get("best_odds") != pick.get("best_odds") for row in quotes):
+        return "publication:EXACT_PRICE_UNVERIFIED"
+    return None
+
+
 def apply_publication_checks(
     picks: list[dict[str, Any]], inputs: TraceInputs,
 ) -> None:
@@ -1402,6 +1440,9 @@ def apply_publication_checks(
             reason = "publication:PROP_EV_BELOW_FLOOR"
         elif pick["final_p"] - 1 / american_to_decimal(pick["best_odds"]) < 0.02:
             reason = "publication:BREAK_EVEN_ADVANTAGE_BELOW_FLOOR"
+
+        if reason is None and inputs.publication_evidence is not None:
+            reason = _publication_evidence_holds(pick, inputs.publication_evidence, captured)
 
         if reason is None and identity in approved_players:
             reason = "correlation:CORRELATED_SAME_PLAYER"

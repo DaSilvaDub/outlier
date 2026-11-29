@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 import logging
+import os
 import uuid
 from pathlib import Path
 import sys
@@ -144,6 +145,7 @@ class NflPipeline:
         as_of_utc: datetime | str | None = None,
         refresh_tape: bool = False,
         tape_last_n: int | None = None,
+        publication_evidence: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Execute full extraction and normalization run.
 
@@ -167,6 +169,16 @@ class NflPipeline:
         Returns:
             NflExtractionSummary dictionary.
         """
+        if publication_evidence is None and offline_fixtures_dir is None and self.inputs is None:
+            evidence_path = os.environ.get("OUTLIER_NFL_PUBLICATION_EVIDENCE")
+            if evidence_path:
+                publication_evidence = safe_read_json(evidence_path, default={})
+        if publication_evidence is not None and (
+            not isinstance(publication_evidence, dict)
+            or any(not isinstance(publication_evidence.get(key, []), list)
+                   for key in ("availability", "quotes"))
+        ):
+            raise ValueError("Publication evidence must contain availability and quotes lists.")
         now_dt = parse_utc(self.clock())
         now_utc = now_dt.isoformat()
         target_date = date or to_eastern_date(now_dt) or "2026-09-13"
@@ -742,6 +754,7 @@ class NflPipeline:
             before_week=before_week,
             props_dict=props_dict,
             scripts_records=scripts_to_records(matchup_scripts),
+            publication_evidence=(publication_evidence or {}) if ctx.mode != "fixture" else None,
             external_metrics=external_metrics,
             usage_players=usage_players,
             weather_records=weather_records,
@@ -1065,6 +1078,7 @@ class NflPipeline:
         before_week: int | None,
         props_dict: list[dict[str, Any]],
         scripts_records: list[dict[str, Any]],
+        publication_evidence: dict[str, Any] | None,
         external_metrics: list[dict[str, Any]],
         usage_players: list[dict[str, Any]],
         weather_records: list[dict[str, Any]],
@@ -1102,6 +1116,7 @@ class NflPipeline:
                 stake_policy=trial.stake_policy,
                 publication_capture_utc=parse_utc(self.clock()).isoformat(),
                 publication_allowed=publish,
+                publication_evidence=publication_evidence,
             )
             payload = build_best_bets(trace_inputs)
             payload["trial"] = trial.to_dict()
@@ -1348,6 +1363,8 @@ def main() -> int:
         action="store_true",
         help="Enable detailed logging.",
     )
+    parser.add_argument("--publication-evidence", type=Path,
+                        help="Dated official availability and exact sportsbook quotes JSON.")
     args = parser.parse_args()
 
     log_level = logging.DEBUG if args.verbose else logging.INFO
@@ -1365,6 +1382,8 @@ def main() -> int:
                 as_of_utc=args.as_of,
                 refresh_tape=args.refresh_tape,
                 tape_last_n=args.tape_last_n,
+                publication_evidence=(safe_read_json(args.publication_evidence)
+                                      if args.publication_evidence else None),
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)

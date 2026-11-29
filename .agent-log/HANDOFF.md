@@ -8814,3 +8814,11 @@ this sandbox cannot import.
 - Files: best_bets.py, pipeline.py, alt_floors.py, trace_capture.py and focused tests.
 - Landed in this branch: candidate-level publication checks, stake caps, and live alternate-floor inventory gating.
 - Next: integrate dated official availability and quote sources, and extend the exact-line checks to a decision-grade game-line publication path. Verify with a pinned Denver–Pittsburgh replay before release.
+
+
+## NFL publication evidence follow-up
+
+- Base: 089da957a8f0c761ba42d92ab5dd0608e12cc33b. Branch: fix/nfl-publication-evidence.
+- Files: best_bets.py, matchup.py, pipeline.py, trace_capture.py, documentation and focused tests.
+- Verified: 141 offline tests and the sealed Denver-Pittsburgh trace replay. The six archived validated props all held with zero exposure when evidence was absent.
+- Next: configure a trusted producer for the dated evidence input and validate the live feed. Game-line leans are research. Retain shadow status for new models until validation.
