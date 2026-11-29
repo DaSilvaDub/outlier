@@ -192,3 +192,10 @@ HOUSE RULE — MLB PROP EXTRACTION & DRIVE SYNC INVARIANTS:
 ## NFL pipeline requests
 
 When asked to run the NFL pipeline, follow the shared [NFL pipeline runbook](.agents/skills/nfl-master-betting-pipeline/SKILL.md) for V2.0 execution, the nine-section Section 14 report, and the verified Desktop bundle. The default covers the remaining Eastern Tuesday-through-Monday betting week. Respect explicit slate, matchup, kickoff window, and pre-lock scope.
+
+## NBA pregame odds
+
+For NBA pregame reports, start with `python -m outlier_nba.cli slate --date YYYY-MM-DD`
+and use its market price receipt. It captures Outlier game lines and player props
+before the ratings refresh and falls back to ESPN game lines where needed. See
+[the NBA pregame odds workflow](docs/nba/pregame-odds.md) for scope and provenance.

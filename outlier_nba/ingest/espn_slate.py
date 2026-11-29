@@ -35,6 +35,8 @@ class BookLines:
     tot_line: float
     tot_over_odds: int
     tot_under_odds: int
+    source: str = "ESPN"
+    captured_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,7 @@ def parse_american(raw: Any) -> int | None:
         return 100
     try:
         value = int(float(text.replace("+", "")))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return value if abs(value) >= 100 else None  # |price| < 100 is a stub, not a price
 
@@ -212,10 +214,15 @@ def injury_feed_usable(payload: Mapping[str, Any]) -> bool:
     return any(team.get("injuries") for team in payload.get("injuries", []))
 
 
+def fetch_scoreboard(day: str, fetch: Fetcher = http_fetch) -> dict[str, Any]:
+    compact = date.fromisoformat(day).strftime("%Y%m%d")
+    return fetch(f"{ESPN_BASE}/scoreboard?dates={compact}")
+
+
+def fetch_injuries(fetch: Fetcher = http_fetch) -> dict[str, Any]:
+    return fetch(f"{ESPN_BASE}/injuries")
+
+
 def fetch_feeds(day: str, fetch: Fetcher = http_fetch) -> tuple[dict[str, Any], dict[str, Any]]:
     """``(scoreboard, injuries)`` payloads for the slate day (``YYYY-MM-DD``, Eastern)."""
-    compact = date.fromisoformat(day).strftime("%Y%m%d")  # ValueError on a malformed day
-    return (
-        fetch(f"{ESPN_BASE}/scoreboard?dates={compact}"),
-        fetch(f"{ESPN_BASE}/injuries"),
-    )
+    return fetch_scoreboard(day, fetch), fetch_injuries(fetch)

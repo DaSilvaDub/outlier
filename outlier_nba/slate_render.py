@@ -75,11 +75,11 @@ def _section_a(r: SlateResult, bets: list[Candidate]) -> list[str]:
         f"- **Result:** {len(r.candidates)} outcomes priced, **{len(bets)} qualified**, "
         f"{sum(b.units for b in bets):.1f}u staked.\n",
         "**Read this first:**",
-        "1. **Lines are a single book** (DraftKings via ESPN's public feed) **with no capture "
-        "timestamp**: not a verified consensus. Re-check every price before betting. Outlier "
-        "multi-book odds, alt ladders and props are not used by this command.",
-        "2. **Player props are not modeled.** The repo has no player-level engine yet, so no "
-        "prop is priced or recommended; team totals are not in the ESPN feed.",
+        "1. **Outlier is the primary price source.** ESPN is the fallback for a missing "
+        "same-book game board. The market receipt records capture time and available book IDs. "
+        "A capture time does not establish when a sportsbook last updated the quote.",
+        "2. Outlier player-prop quotes are retained in the market receipt for research. This "
+        "team-model report prices full-game spreads, totals and moneylines.",
         "3. **Injuries and lineups are not model inputs.** ESPN listings are shown and used "
         "only as a rejection filter (F10).",
         *(
@@ -118,7 +118,8 @@ def _section_b(r: SlateResult) -> list[str]:
     for g in r.projections:
         ln = g.lines
         if ln:
-            book = f"{ln.sp_home_line:+g} / {ln.tot_line:g} / {ln.ml_home}/{ln.ml_away}"
+            book = (f"{ln.book} via {ln.source}: {ln.sp_home_line:+g} / {ln.tot_line:g}"
+                    f" / {ln.ml_home}/{ln.ml_away}")
             diff = (
                 f"spr {g.margin_mean + ln.sp_home_line:+.1f}, tot {g.total_mean - ln.tot_line:+.1f}"
             )
@@ -250,7 +251,7 @@ def _section_e(r: SlateResult) -> list[str]:
         else:
             out.append(f"| {label} | no pre-tip line | — | — | — | no data |")
     out += [
-        "| Team totals | not quoted in the ESPN feed | — | — | — | no data |",
+        "| Team totals | outside this report | — | — | — | no data |",
         "| Player props / alt ladders | **not modeled** | — | — | — | no data |\n",
     ]
     return out
@@ -278,7 +279,7 @@ def _section_g(r: SlateResult, bets: list[Candidate]) -> list[str]:
     if not bets:
         return [*out, "**No plays.**\n"]
     out += [
-        "| Bet | Odds (single book, untimestamped) | Units | Model EV | Anchored EV | Status |",
+        "| Bet | Odds (captured single book) | Units | Model EV | Anchored EV | Status |",
         "|---|---|---|---|---|---|",
     ]
     for b in bets:
@@ -348,7 +349,7 @@ def _section_i(r: SlateResult, bets: list[Candidate]) -> list[str]:
     else:
         out.append(
             f"**{len(bets)} play(s) qualified** ({names}); {len(bets) - len(weak)} keep a "
-            "positive expected value after market anchoring. Still single-book, untimestamped "
+            "positive expected value after market anchoring. Single-book research prices and "
             "prices from an unpromoted model: size down and re-verify before betting."
         )
     return [*out, ""]

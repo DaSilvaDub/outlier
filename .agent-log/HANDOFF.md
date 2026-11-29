@@ -8794,6 +8794,14 @@ this sandbox cannot import.
 - November 29 staging verified 11 matching pre-tip reports across Desktop and mounted Drive, including 10 matchup reports at 50,000 draws. The retrieval verifier checked both immutable snapshots.
 - Runner hooks installed in the existing canonical Windows task entry points. Originals backed up under %LOCALAPPDATA%\outlier\runner-backups\nba-pregame-20261128. The first scheduled production run and subsequent nightly retrieval are pending.
 
+## NBA pregame odds capture
+
+- **Last implementation commit** `289f2df5a75ba3513cefc19923b2f7901b543e67`
+- **Files touched** NBA slate CLI and odds ingestion, slate report source labels, scheduled team report ordering, documentation and regression tests.
+- **Pull request** https://github.com/DaSilvaDub/outlier/pull/425
+- **Verification** 99 focused tests passed. Outlier supplied all three November 28 game boards in replay and both upcoming game boards in a live capture.
+- **Next steps** Merge and sync the canonical checkout before the scheduled task uses the change. OddsTrader returned HTTP 403 in the automated check. The independent prop publication still requires its own quote verification.
+
 ## NBA nightly evidence guard
 - Last implementation commit: 8fb132415188a3de691caa5f29c90005450ea697
 - Files touched: scripts/run_nba_audit.ps1.
