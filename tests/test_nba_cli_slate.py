@@ -1,4 +1,4 @@
-"""CLI wiring for ``slate``: feeds + store in, report out. Offline; Outlier is never touched."""
+"""Offline CLI wiring for ``slate``: feeds + store in, report and price receipts out."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import pytest
 
 import outlier_nba.cli as cli
 from outlier_nba import data_dirs, team_run
-from outlier_nba.ingest import espn, espn_slate
+from outlier_nba.ingest import espn, espn_slate, pregame_odds
 from outlier_nba.ratings.model import TeamParams
 from outlier_scrapers import paths
 from tests.nba_synth import synth_history
@@ -28,11 +28,11 @@ def _offline(monkeypatch):
     """No network, no Outlier, a synthetic store, a fast model and a fixed clock."""
     monkeypatch.setattr(
         espn_slate,
-        "fetch_feeds",
-        lambda day, fetch=None: (
-            _fixture("espn_slate_scoreboard.json"),
-            _fixture("espn_slate_injuries.json"),
-        ),
+        "fetch_scoreboard",
+        lambda day: _fixture("espn_slate_scoreboard.json"),
+    )
+    monkeypatch.setattr(
+        espn_slate, "fetch_injuries", lambda: _fixture("espn_slate_injuries.json")
     )
     monkeypatch.setattr(team_run, "load_store_games", lambda store: synth_history())
     monkeypatch.setattr(
@@ -41,10 +41,10 @@ def _offline(monkeypatch):
     monkeypatch.setattr(team_run, "load_feed_receipt", lambda cache_root=None: None)
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW)
 
-    def forbidden(*a, **k):
-        raise AssertionError("slate must not touch the Outlier API")
+    def missing_session():
+        raise FileNotFoundError("no synthetic Outlier session")
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", forbidden)
+    monkeypatch.setattr(pregame_odds, "_client", missing_session)
     monkeypatch.delenv(data_dirs.DATA_DIR_ENV, raising=False)
 
 
@@ -63,7 +63,13 @@ def test_slate_writes_the_report_json_and_raw_feeds(tmp_path, capsys) -> None:
     assert names == {
         "NBA_Master_Report_2026-10-21_1800ET.md", "nba_master_2026-10-21_1800ET.json",
         "espn_scoreboard_2026-10-21_1800ET.json", "espn_injuries_2026-10-21_1800ET.json",
+        "market_prices_2026-10-21_230000000000UTC.json",
     }  # fmt: skip
+    receipt, = out.glob("market_prices_*.json")
+    prices = json.loads(receipt.read_text(encoding="utf-8"))
+    assert prices["outlier_error"] == "FileNotFoundError"
+    [quoted_game] = [g for g in prices["games"].values() if g["espn_prices"]]
+    assert quoted_game["selected_source"] == "ESPN"
     summary = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert summary["games"] == 2 and summary["candidates"] == 6  # only CLE@NYK carries lines
     assert summary["report"].endswith("NBA_Master_Report_2026-10-21_1800ET.md")
@@ -86,7 +92,7 @@ def test_a_blocked_espn_feed_exits_four_and_writes_nothing(tmp_path, monkeypatch
     def blocked(day, fetch=None):
         raise espn.BlockedError("HTTP 429")
 
-    monkeypatch.setattr(espn_slate, "fetch_feeds", blocked)
+    monkeypatch.setattr(espn_slate, "fetch_scoreboard", blocked)
     assert cli.main(_args(tmp_path)) == 4
     assert "blocked" in capsys.readouterr().out
     assert not (tmp_path / "out").exists()
@@ -96,11 +102,13 @@ def test_an_unusable_team_state_exits_three(tmp_path, monkeypatch, capsys) -> No
     monkeypatch.setattr(team_run, "load_store_games", lambda store: [])
     assert cli.main(_args(tmp_path)) == 3
     assert "team_state_unavailable" in capsys.readouterr().out
-    assert not (tmp_path / "out").exists()
+    assert [p.name for p in (tmp_path / "out").iterdir()] == [
+        "market_prices_2026-10-21_230000000000UTC.json"
+    ]
 
 
 def test_a_day_with_no_games_is_a_clean_empty_run(tmp_path, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(espn_slate, "fetch_feeds", lambda day, fetch=None: ({"events": []}, {}))
+    monkeypatch.setattr(espn_slate, "fetch_scoreboard", lambda day: {"events": []})
     assert cli.main(_args(tmp_path)) == 0
     assert "no_games" in capsys.readouterr().out
     assert not (tmp_path / "out").exists()
@@ -133,16 +141,13 @@ def test_a_rerun_keeps_the_earlier_snapshot_instead_of_overwriting_it(
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW.replace(hour=23, minute=30))  # 18:30 ET
     cli.main(_args(tmp_path))
     names = sorted(p.name for p in (tmp_path / "out").iterdir())
-    assert len(names) == 8
+    assert len(names) == 10
     assert any("1800ET" in n for n in names) and any("1830ET" in n for n in names)
+    assert len(list((tmp_path / "out").glob("market_prices_*.json"))) == 2
 
 
 def test_an_empty_injury_feed_rejects_every_candidate(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(
-        espn_slate,
-        "fetch_feeds",
-        lambda day, fetch=None: (_fixture("espn_slate_scoreboard.json"), {"injuries": []}),
-    )
+    monkeypatch.setattr(espn_slate, "fetch_injuries", lambda: {"injuries": []})
     cli.main(_args(tmp_path))
     path = tmp_path / "out" / "nba_master_2026-10-21_1800ET.json"
     data = json.loads(path.read_text(encoding="utf-8"))
