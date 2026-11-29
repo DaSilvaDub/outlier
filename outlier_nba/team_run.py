@@ -186,9 +186,14 @@ def compute_team_state(
     )
 
 
-def ratings_rows(state: TeamState) -> list[dict[str, Any]]:
+def ratings_rows(state: TeamState, ctg_store: Path | None = None) -> list[dict[str, Any]]:
+    """One row per team. The ``ctg_*`` columns are diagnostics read from the CTG store as of the
+    slate (blank without a capture); nothing in this table feeds a probability."""
+    from outlier_nba.ctg_diag import blank_diag, ctg_diag_rows
+
     r, p = state.asof.rating, state.asof.pace
     elo = state.preds.elo.r if state.preds.elo is not None else np.full(len(TEAMS), math.nan)
+    diag = ctg_diag_rows(ctg_store, state.season, date.fromordinal(state.slate_day).isoformat())
     rows = []
     for t, code in enumerate(TEAMS):
         rows.append(
@@ -199,6 +204,7 @@ def ratings_rows(state: TeamState) -> list[dict[str, Any]]:
                 "net_per100": round(float(r.off[t] + r.deff[t]), 4),
                 "pace_effect": round(float(p.team[t]), 5),
                 "elo": round(float(elo[t]), 2),
+                **diag.get(code, blank_diag()),
             }
         )
     return sorted(rows, key=lambda x: -x["net_per100"])
