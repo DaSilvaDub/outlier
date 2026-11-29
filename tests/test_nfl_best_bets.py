@@ -848,3 +848,37 @@ def test_audit_records_upgrade_b_gates_and_stake_mode():
     assert audit["enabled_gates"] == list(UPGRADE_B_GATES)
     assert audit["stake_mode"] == "kelly"
     assert "audit_rules" not in payload["audit"]
+
+
+def test_publication_checks_hold_affected_rows_and_cap_exposure():
+    from outlier_nfl.best_bets import TraceInputs, apply_publication_checks
+
+    def pick(event, player, scope="full_game"):
+        return {
+            "verdict": "VALIDATED", "gaps": [], "event_id": event,
+            "event_starts_at": "2026-11-27T20:00:00Z", "player_name": player,
+            "scope": scope, "market": "REC", "position": "OVER",
+            "best_book": "HARDROCK", "best_odds": -110, "final_p": 0.60,
+            "ev_per_unit": 0.14, "stake_fraction": 0.005, "kelly_stake_fraction": 0.01,
+        }
+
+    unsupported = pick("den-pit", "Independent Player", "first_half")
+    update = pick("den-pit", "Independent Player")
+    remaining = [pick(event, name) for event in ("den-pit", "other")
+                 for name in ("Able", "Baker", "Clark", "Davis", "Evans", "Ford")]
+    picks = [unsupported, update, *remaining]
+    apply_publication_checks(picks, TraceInputs(
+        props=[], run_date="2026-11-27", publication_capture_utc="2026-11-27T19:55:00Z",
+    ))
+    assert unsupported["gaps"] == ["publication:UNSUPPORTED_SETTLEMENT_SCOPE"]
+    assert unsupported["stake_fraction"] == 0
+    assert update["stake_fraction"] == 0.005
+    assert sum(p["stake_fraction"] for p in picks if p["event_id"] == "den-pit") == 0.015
+    assert sum(p["stake_fraction"] for p in picks) == pytest.approx(0.03)
+
+    post_kickoff = pick("den-pit", "Independent Player")
+    apply_publication_checks([post_kickoff], TraceInputs(
+        props=[], run_date="2026-11-27", publication_capture_utc="2026-11-27T20:00:00Z",
+    ))
+    assert post_kickoff["gaps"] == ["publication:PRE_GAME_CAPTURE_REQUIRED"]
+    assert post_kickoff["stake_fraction"] == 0

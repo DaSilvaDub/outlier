@@ -802,6 +802,9 @@ class NflPipeline:
                 as_of_utc=ctx.as_of_utc,
                 inactive_by_team=tape.injury_report(),
                 require_injury_evidence=True,
+                publication_inventory_reason=(
+                    None if ctx.mode == "fixture" else "V2_FLOOR_EDGE_NOT_VERIFIED"
+                ),
             )
             if publish:
                 writer.stage_tree("exports", self.data_dir / "NFL" / "exports")
@@ -1097,6 +1100,8 @@ class NflPipeline:
                 before_week=before_week,
                 gate_config=trial.gate_config,
                 stake_policy=trial.stake_policy,
+                publication_capture_utc=parse_utc(self.clock()).isoformat(),
+                publication_allowed=publish,
             )
             payload = build_best_bets(trace_inputs)
             payload["trial"] = trial.to_dict()
