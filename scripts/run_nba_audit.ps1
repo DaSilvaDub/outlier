@@ -35,6 +35,11 @@ try {
         exit 2
     }
 
+    # Retrieve matching pre-tip snapshot receipts without changing settlement.
+    $verifyPregame = Join-Path $env:USERPROFILE ".gemini\config\skills\nba-master-betting-pipeline\scripts\verify_pregame_delivery.py"
+    & $python $verifyPregame --date $Date
+    if ($LASTEXITCODE -ne 0) { Write-Warning "No matching Desktop and Drive NBA pregame snapshot for $Date." }
+
     # 1. Automated Scoreboard Health Verification (02:30 AM ET cron check)
     $healthCheckPy = Join-Path $outlierRepo "scripts\verify_espn_boxscore_health.py"
     if (Test-Path -LiteralPath $healthCheckPy) {

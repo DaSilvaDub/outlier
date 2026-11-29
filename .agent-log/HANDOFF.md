@@ -8775,3 +8775,21 @@ this sandbox cannot import.
 - Last implementation commit: ac5c42c1e8e8f81db95c5b82c64e6d5ba6f9af3b
 - Files: shared NFL master pipeline skill and the four agent entry-point documents.
 - Next: review the PR. The historical drive simulator remains research-only regulation. Verify the V2 execution gaps in the next run.
+
+# NBA pregame export fix
+
+- Owning implementation: nba-master-betting-pipeline commit 484397c, PR https://github.com/DaSilvaDub/nba-master-betting-pipeline/pull/1.
+- Files touched: scripts/export_deliverables.py, scripts/pregame_report_export.py, tests/test_pregame_report_export.py in the installed NBA master skill checkout. Outlier change is this handoff.
+- Verified five focused tests, fixture writes and readback on Desktop and mounted Drive, and rejection of the completed November 27 slate.
+- Next: verify a live pre-tip run with original reports. The Outlier scheduled data refresh has no official master report generator. Existing audit still requires integration with snapshot receipts.
+
+## Scheduled NBA report generation discovery
+
+- Source reviewed: installed NBA master skill and Outlier scheduled runner. The generic-looking baseline renderer is date-pinned and embeds market values. The slate-level simulation entry point is retired. The matchup manifest and simulation commands are parameterized and reusable.
+- Next: add a date-driven renderer over verified matchup inputs, make unavailable inputs explicit with a no-bet card, invoke the verified exporter, and stage the composition before wiring it to the existing scheduled runner. Require matching pre-tip destination receipts for live acceptance.
+
+## Scheduled NBA pregame reports
+
+- Skill implementation 3c821d3 in nba-master-betting-pipeline PR https://github.com/DaSilvaDub/nba-master-betting-pipeline/pull/1. The generator uses the date-driven Outlier shadow team engine and issues a zero-stake NO BET card.
+- November 29 staging verified 11 matching pre-tip reports across Desktop and mounted Drive, including 10 matchup reports at 50,000 draws. The retrieval verifier checked both immutable snapshots.
+- Runner hooks installed in the existing canonical Windows task entry points. Originals backed up under %LOCALAPPDATA%\outlier\runner-backups\nba-pregame-20261128. The first scheduled production run and subsequent nightly retrieval are pending.
