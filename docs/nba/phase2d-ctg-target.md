@@ -1,6 +1,6 @@
 # Phase 2d: Cleaning the Glass target, pre-registered A/B (PILOT, one season)
 
-Run 2026-11-29 on branch `claude/nba-ctg-data-handling-0a08e3` (code through `627babf`).
+Run 2026-11-29 on branch `claude/nba-ctg-data-handling-0a08e3` (first pilot at `627babf`; re-run with `4c64632`).
 Plan: `docs/plans/2026-11-08-ctg-integration.md`, Task 12.
 
 **Result: the CTG target is NOT adopted.** This is a **pilot, n = one season (2025-26)**. It is
@@ -44,12 +44,17 @@ python -m outlier_nba.cli backtest --seasons 2025-26 --tune-season 2024-25 --no-
 python -m outlier_nba.cli backtest --seasons 2025-26 --tune-season 2024-25 --no-tune --store <games.sqlite3> --ctg-store <ctg.sqlite3> --out <arm_ctg.json>
 ```
 
-The paired intervals come from an ad hoc script (not committed) that rebuilds both arms exactly
-as `run_backtest` does and calls `track/metrics.py` (`paired_log_loss_diff`,
-`clustered_log_loss_diff`, 2,000 resamples). It reproduces both saved reports exactly: sim log
-loss 0.6047547 / 0.6019880 and sim total bias 0.4303 / 1.7307 match to every printed digit.
+The paired intervals now come from the committed `outlier_nba/track/ctg_ab.py` (both arms are
+built by `backtest.fit_arm`, the same builder `run_backtest` uses; tests in
+`tests/test_nba_ctg_ab.py`). It runs tuned or untuned arms and reports three windows: all scored,
+regular season, and only the games that have a CTG target. The first pilot used an ad hoc script
+that was never committed; the figures in "Results (first pilot)" below came from it.
 
-## Results (sim, 2025-26)
+```
+python -m outlier_nba.track.ctg_ab --seasons 2025-26 --tune-season 2024-25 [--tune] --ctg-store <ctg.sqlite3> --store <games.sqlite3> --out <result.json>
+```
+
+## Results (first pilot, untuned, sim, 2025-26)
 
 | Metric | ESPN target | CTG target |
 |---|---|---|
@@ -83,6 +88,42 @@ Paired log-loss gain of CTG over ESPN (positive means CTG is better):
 
 Rules 1 and 2 fail, rule 3 could not be tested: **keep the ESPN target.** The log-loss, Brier,
 ECE and margin figures lean toward CTG, but none of that is distinguishable from zero here.
+
+## Re-run with the committed script (untuned and tuned)
+
+Run 2026-11-29 after rebuilding the games store from the local ESPN cache (`backfill --stage
+build`, no network) and re-syncing CTG (59 imported, 14 rejected, 7 skipped, same as before).
+Same seed (17), 4,000 draws, 2,000 resamples. **Reproduction caveat:** the untuned arm matches
+the first pilot to four digits on log loss but not exactly (total bias +0.4303 / +1.7307 then,
++0.4326 / +1.7329 now), so the rebuilt store may differ slightly from the one the first run used.
+
+Untuned, 2025-26:
+
+| Window | n | Log loss ESPN / CTG | Paired gain, games CI | Paired gain, dates CI | Total bias ESPN / CTG | Total MAE ESPN / CTG | ECE ESPN / CTG |
+|---|---|---|---|---|---|---|---|
+| All scored | 1,322 | 0.6048 / 0.6019 | +0.00285 [-0.00021, +0.00597] | [-0.00020, +0.00591] | +0.43 / +1.73 | 14.94 / 15.28 | 0.047 / 0.039 |
+| Regular season | 1,231 | 0.6021 / 0.5989 | +0.00313 [-0.00033, +0.00645] | [-0.00011, +0.00630] | +0.20 / +1.66 | 15.05 / 15.41 | 0.049 / 0.039 |
+| CTG-covered only | 1,189 | 0.6097 / 0.6069 | +0.00273 [-0.00045, +0.00600] | [-0.00067, +0.00602] | +0.47 / +1.98 | 14.97 / 15.33 | 0.040 / 0.034 |
+
+Tuned (each arm tunes on its own target; both chose identical parameters, including a 1600-game
+level-correction half-life), 2025-26:
+
+| Window | n | Log loss ESPN / CTG | Paired gain, games CI | Paired gain, dates CI | Total bias ESPN / CTG | Total MAE ESPN / CTG | ECE ESPN / CTG |
+|---|---|---|---|---|---|---|---|
+| All scored | 1,322 | 0.5972 / 0.5983 | -0.00109 [-0.00516, +0.00306] | [-0.00529, +0.00302] | +1.00 / +5.66 | 14.99 / 16.07 | 0.036 / 0.033 |
+| Regular season | 1,231 | 0.5941 / 0.5949 | -0.00080 [-0.00547, +0.00368] | [-0.00521, +0.00352] | +0.84 / +5.67 | 15.10 / 16.21 | 0.031 / 0.034 |
+| CTG-covered only | 1,189 | 0.6027 / 0.6037 | -0.00099 [-0.00527, +0.00337] | [-0.00564, +0.00340] | +1.12 / +6.00 | 15.01 / 16.17 | 0.035 / 0.032 |
+
+Rules 1 and 2 fail in every window, tuned and untuned. Rule 4 passes in every window (the
+largest ECE rise is the tuned regular season, 0.0309 -> 0.0341 = +0.0032, inside the 0.005
+tolerance). Rule 3 is still not run. The decision is unchanged: **keep the ESPN target.**
+
+* The untuned result holds on the CTG-covered games alone, so the ~10% of games without a CTG
+  target are not what hides or creates the effect.
+* Tuning does not rescue CTG: the log-loss gain turns slightly negative and CTG's total bias
+  grows to about +5.7. The slow level correction chosen by tuning cannot absorb the CTG level
+  shift within one season. This is consistent with the transition-lag hypothesis below but does
+  not prove it.
 
 ## Post-hoc diagnostics (exploratory, NOT part of the decision)
 
@@ -121,11 +162,11 @@ What this suggests (not proven):
 
 ## Caveats
 
-* **Pilot:** one season, one run, the pre-registered `--no-tune` arm only. The plan also calls
-  for a tuned run (the target can change the best `lam`/`tau`); it was not run.
+* **One season:** 2025-26 only, one seed. The tuned run is done (see above); a multi-season
+  A/B needs CTG game logs for earlier seasons.
 * **Partial coverage:** about 90% of scored games have a CTG target; the rest, and all earlier
-  seasons, use the ESPN target. Mixed targets within the walk-forward are part of what was
-  measured.
+  seasons, use the ESPN target, so the walk-forward mixes targets. The "CTG-covered only" window
+  above scores only the covered games and gives the same answer.
 * **Possession definition and weights:** CTG efficiency uses CTG's possession definition and
   excludes garbage time. The ridge weights stay ESPN full-game possessions, an approximation
   (CTG logs carry no possession count). Outcomes are judged on full-game ESPN scores.
