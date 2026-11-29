@@ -60,8 +60,22 @@ try {
     $shadowArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $shadowScript, "-Draws", $Draws)
     if ($Date) { $shadowArgs += @("-Date", $Date) }
     & powershell.exe @shadowArgs
-    if ($LASTEXITCODE -ne 0) { throw "nba_shadow_daily.ps1 failed with exit code $LASTEXITCODE" }
-    Write-Output "[$(Get-Date -Format 'o')] Stage 1 complete."
+    $shadowExit = $LASTEXITCODE
+    if ($shadowExit -ne 0) {
+        Write-Warning "nba_shadow_daily.ps1 exited with code $shadowExit. Trying the pregame report with its own odds fallback."
+    } else {
+        Write-Output "[$(Get-Date -Format 'o')] Stage 1 complete."
+    }
+
+    # Publish the team pregame baseline before the external prop refresh.
+    $pregame = Join-Path $env:USERPROFILE ".gemini\config\skills\nba-master-betting-pipeline\scripts\generate_scheduled_pregame.py"
+    $pregameArgs = @($pregame, "--date", $Date, "--draws", $Draws)
+    if ($SkipDrive) { $pregameArgs += "--skip-drive" }
+    & $python @pregameArgs
+    $pregameExit = $LASTEXITCODE
+    if ($pregameExit -ne 0) {
+        Write-Warning "NBA pregame report publishing exited with code $pregameExit."
+    }
 
     # Stage 2: Prop pipeline (upstream -> export -> injury filter -> Drive publish)
     Write-Output "[$(Get-Date -Format 'o')] Stage 2: Delegating to run_nba_pack_refresh.ps1..."
@@ -73,12 +87,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "run_nba_pack_refresh.ps1 failed with exit code $LASTEXITCODE" }
     Write-Output "[$(Get-Date -Format 'o')] Stage 2 complete."
 
-    # Publish the dated pregame baseline after the input refresh.
-    $pregame = Join-Path $env:USERPROFILE ".gemini\config\skills\nba-master-betting-pipeline\scripts\generate_scheduled_pregame.py"
-    $pregameArgs = @($pregame, "--date", $Date, "--draws", $Draws)
-    if ($SkipDrive) { $pregameArgs += "--skip-drive" }
-    & $python @pregameArgs
-    if ($LASTEXITCODE -ne 0) { throw "NBA pregame report publishing exited with code $LASTEXITCODE" }
+    if ($shadowExit -ne 0 -or $pregameExit -ne 0) {
+        throw "NBA stages failed (shadow=$shadowExit, pregame report=$pregameExit)."
+    }
 
     # Stage 3: Snapshot all NBA data to Desktop\NBA REPO
     Write-Output "[$(Get-Date -Format 'o')] Stage 3: Snapshotting NBA data to Desktop..."
