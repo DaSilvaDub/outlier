@@ -200,3 +200,46 @@ def test_shadow_csv_has_the_fixed_header_and_one_row_per_priced_row():
 @pytest.mark.parametrize("field", ["event_id", "outcome_id"])
 def test_csv_carries_the_join_keys(field):
     assert field in SHADOW_FIELDS
+
+
+def _offer(book, odds, shin_ev, max_bet):
+    return {
+        "outcomeId": "o1",
+        "marketType": "GAMELINE",
+        "vig": 0.05,
+        "deVigOdds": {"american": "-158"},
+        "calculatedEV": {"SHIN": {"ev": shin_ev, "kelly": shin_ev / 2}},
+        "devigOddsStatistics": {"books": ["PS3838"]},
+        "books": {book: {"american": odds}},
+        "odds": {"american": odds, "maxBet": max_bet},
+    }
+
+
+def test_ev_keeps_the_best_offer_and_the_csv_names_the_book():
+    client = _client()
+    client.fetch_positive_ev.return_value = {
+        "opportunities": [
+            _offer("NOVIG", "-138", 0.0069, 58.0),
+            _offer("PROPHETX", "-136", 0.0134, 200.0),
+        ]
+    }
+    feeds = fetch_outlier_feeds(client, ["E1"]).feeds
+
+    cols = shadow_columns(ROW, feeds)
+
+    assert feeds["ev"]["o1"]["n_offers"] == 2
+    assert cols["ev_shin"] == 0.0134
+    assert (cols["ev_bet_book"], cols["ev_bet_american"], cols["ev_offers"]) == (
+        "PROPHETX",
+        "-136",
+        2,
+    )
+
+
+def test_ev_best_offer_does_not_depend_on_row_order():
+    rows = [_offer("NOVIG", "-138", 0.0069, 58.0), _offer("PROPHETX", "-136", 0.0134, 200.0)]
+    a, b = _client(), _client()
+    a.fetch_positive_ev.return_value = {"opportunities": rows}
+    b.fetch_positive_ev.return_value = {"opportunities": rows[::-1]}
+
+    assert fetch_outlier_feeds(a, []).feeds["ev"] == fetch_outlier_feeds(b, []).feeds["ev"]

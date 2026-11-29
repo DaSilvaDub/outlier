@@ -21,7 +21,7 @@ from outlier_nfl.stage_receipts import ReceiptStatus, StageReceipt, receipt
 
 logger = logging.getLogger(__name__)
 
-SHADOW_VERSION = 1
+SHADOW_VERSION = 2
 # Same size as best_bets.MOVE_DELTA; duplicated so best_bets can import this module.
 SHADOW_EV_DELTA = 0.01
 # Reference book and weight the Outlier app itself defaults to on its EV+ page.
@@ -66,22 +66,45 @@ def _index_popular(payload: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _shin_ev(row: Mapping[str, Any]) -> float:
+    ev = _mapping(_mapping(row.get("calculatedEV")).get("SHIN")).get("ev")
+    return float(ev) if isinstance(ev, (int, float)) and not isinstance(ev, bool) else float("-inf")
+
+
 def _index_ev(payload: Mapping[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+    """One entry per outcome: the best offer by SHIN EV.
+
+    Each opportunity is one bettable book's price on an outcome (its ``books`` names that book
+    and ``odds`` carries the price and max bet), so an outcome repeats once per book. Keeping the
+    last row would depend on feed order; the best offer, with how many books quote it, does not.
+    """
+    best: dict[str, Mapping[str, Any]] = {}
+    offers: dict[str, int] = {}
     for row in payload.get("opportunities") or []:
         if not isinstance(row, Mapping) or not row.get("outcomeId"):
             continue
+        key = str(row["outcomeId"])
+        offers[key] = offers.get(key, 0) + 1
+        if key not in best or _shin_ev(row) > _shin_ev(best[key]):
+            best[key] = row
+    out: dict[str, Any] = {}
+    for key, row in best.items():
         calc = _mapping(row.get("calculatedEV"))
-        stats = row.get("devigOddsStatistics")
-        fair = row.get("deVigOdds")
-        out[str(row["outcomeId"])] = {
+        stats = _mapping(row.get("devigOddsStatistics"))
+        price = _mapping(row.get("odds"))
+        books = _mapping(row.get("books"))
+        out[key] = {
             "methods": {
                 str(m): {"ev": v.get("ev"), "kelly": v.get("kelly")}
                 for m, v in calc.items() if isinstance(v, Mapping)
             },
-            "fair_american": fair.get("american") if isinstance(fair, Mapping) else None,
+            "fair_american": _mapping(row.get("deVigOdds")).get("american"),
             "vig": row.get("vig"),
-            "ref_books": list(stats.get("books") or []) if isinstance(stats, Mapping) else [],
+            "ref_books": list(stats.get("books") or []),
+            "bet_book": next(iter(books), None),
+            "bet_american": price.get("american"),
+            "max_bet": price.get("maxBet"),
+            "n_offers": offers[key],
         }
     return out
 
