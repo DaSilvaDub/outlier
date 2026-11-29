@@ -484,10 +484,25 @@ def run_backtest_cmd(args: argparse.Namespace) -> int:
         if not market_lines:
             print(f"closing_lines_unavailable: no usable rows in {args.closing_csv}")
             return 6
+    alt_eff = None
+    ctg_report = None
+    if args.ctg_store is not None:
+        from outlier_nba import ctg_cli
+
+        alt_eff, ctg_report, code = ctg_cli.alt_eff_from_store(
+            args.ctg_store,
+            games,
+            espn.seasons_between(first, last or first),
+            min_season_games=args.min_season_games,
+            allow_partial=args.allow_partial,
+        )
+        if code is not None:
+            return code
     report = backtest.run_backtest(
         games,
         first_scored=first,
         last_scored=last or first,
+        alt_eff=alt_eff,
         market_lines=market_lines,
         tune_season=args.tune_season,
         n_draws=args.draws,
@@ -502,6 +517,8 @@ def run_backtest_cmd(args: argparse.Namespace) -> int:
             print(f"closing_lines_unavailable: {note}")
             return 6
     report["coverage"] = espn.coverage_report(args.store)
+    if ctg_report is not None:
+        report["ctg_join"] = ctg_report
     args.out.parent.mkdir(parents=True, exist_ok=True)  # before either output is written
     if sbro_report is not None:
         report["sbro_join"] = sbro_report
@@ -738,12 +755,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     bk.add_argument(
         "--allow-partial", action="store_true", help="proceed despite coverage problems"
     )
+    bk.add_argument(
+        "--ctg-store",
+        type=Path,
+        default=None,
+        help="fit the ridge on the CTG garbage-filtered target from this store (default: ESPN)",
+    )
     sf = sub.add_parser("sbro-fetch", help="cache SBRO season pages (private research only)")
     sf.add_argument("--seasons", default="2018-19:2022-23", help="FIRST:LAST season labels")
     cs = sub.add_parser("ctg-sync", help="import CTG game logs from the NBA Drive hub (read-only)")
     cs.add_argument("--nba-root", type=Path, default=None, help="default: NBA_ROOT env or Drive")
     cs.add_argument("--season", default=None, help="only files of this season, e.g. 2025-26")
     cs.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    ci = sub.add_parser("ctg-import", help="import hand-downloaded CTG files into the local store")
+    ci.add_argument("files", nargs="+", type=Path, help="FOURFACTORS/SUMMARY csv, or a game log")
+    ci.add_argument("--season", default=None, help="default: the season of today's Eastern date")
+    ci.add_argument("--as-of", default=None, help="aware ISO time of download (default: mtime)")
+    ci.add_argument("--team", default=None, help="the files are this team's JSON game logs")
+    ci.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
@@ -758,6 +787,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_sbro_fetch(args)
     if args.command == "ctg-sync":
         return run_ctg_sync(args)
+    if args.command == "ctg-import":
+        from outlier_nba import ctg_cli
+
+        return ctg_cli.run_ctg_import(args)
     if args.command == "ratings":
         return run_ratings(args)
     if args.command == "slate":

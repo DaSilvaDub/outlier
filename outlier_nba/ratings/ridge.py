@@ -126,8 +126,18 @@ def fit_ratings(
     x[r_away, C_O + ai] = 1.0
     x[r_home, C_D + ai] = -1.0
     x[r_away, C_D + hi] = -1.0
-    y[r_home] = ds.hp[idx] / ds.poss[idx] * 100.0
-    y[r_away] = ds.ap[idx] / ds.poss[idx] * 100.0
+    raw_h = ds.hp[idx] / ds.poss[idx] * 100.0
+    raw_a = ds.ap[idx] / ds.poss[idx] * 100.0
+    if ds.alt_home is not None and ds.alt_away is not None:
+        # CTG target where a game reconciled, ESPN full-game per-100 elsewhere. The two are
+        # swapped per game, never averaged: they use different possession definitions and CTG
+        # drops garbage time. The out-of-sample level correction absorbs the level difference.
+        alt_h, alt_a = ds.alt_home[idx], ds.alt_away[idx]
+        both = ~np.isnan(alt_h) & ~np.isnan(alt_a)  # a game switches as a pair, never one side
+        raw_h = np.where(both, alt_h, raw_h)
+        raw_a = np.where(both, alt_a, raw_a)
+    y[r_home] = raw_h
+    y[r_away] = raw_a
     age = (now_day - ds.day[idx]).astype(np.float64)
     wg = np.exp(-np.maximum(age, 0.0) / tau)
     w[r_home] = wg
