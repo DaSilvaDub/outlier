@@ -93,7 +93,13 @@ from `PILLARS`, the caps, the VALIDATED rule and staking.
 
 ## Open issues found while planning (resolve before implementing)
 
-1. **Rebuild and replay break the "offline reads MISSING" rule.** `outlier_nfl/rebuild.py`
+1. **RESOLVED (implemented): rebuilds simply skip capture.** `rebuild_compare` compares
+   only specific pick fields (verdict, probability, pillar statuses), so a `shadow` key on
+   picks does not disturb it, and capture runs only when `ctx.mode == "live"` with no pinned
+   inputs, so rebuilds and fixtures read `MISSING` and the original rule stands. The text
+   below is the analysis that was superseded.
+
+   **Rebuild and replay break the "offline reads MISSING" rule.** `outlier_nfl/rebuild.py`
    replays an archived slate through `ArchivedOutlierClient`, which serves the bundle's
    `raw/*.json` files, then compares the rebuilt card with the original. A live card with
    shadow data would differ from a rebuild that sees no feeds. Fix: stage the feeds as
