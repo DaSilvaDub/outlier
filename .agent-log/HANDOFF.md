@@ -8898,3 +8898,10 @@ this sandbox cannot import.
 - Files: official_availability.py, pipeline.py, evidence documentation and collector tests.
 - Collector reads NFL news and the Denver and Pittsburgh club indexes in the two-hour pregame window. It archives admitted articles, maps explicit player statuses, and preserves starter evidence separately.
 - Next: verify a naturally timed live pregame capture and extend club sources if needed.
+
+## NFL matchup evidence reporting
+
+- Last implementation commit: bd34e9e9fcefe51541513ace00bf530c3249c89a. Pull request: https://github.com/DaSilvaDub/outlier/pull/432.
+- Files touched: outlier_nfl/report_depth.py, outlier_nfl/pipeline.py, tests/test_nfl_matchup.py, and the shared NFL V2 skill.
+- Verified: 39 focused offline tests and a manifest-verified November 29 replay covering all 10 games. The companion reports exact retail fallbacks, same-team QB schedule evidence, tactical cases, six-pillar traces and rejection examples. Every diagnostic has zero stake.
+- Next steps: merge the change to enable the companion in shared runs. Validate period scoring, weather stress, player log distributions and historical market benchmarks independently before using them for publication.
