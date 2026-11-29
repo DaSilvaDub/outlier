@@ -86,6 +86,13 @@ Both endpoints answer 200 through the repo client using the saved session
   (about 1,500 rows: SOCCER 588, NFL 588, NHL ~130, NCAAMB ~120, NCAAFB 43,
   NBA 31) and an unknown control param behaved identically. Counts drift by a few
   rows between calls because the feed is live. Filter client-side.
+  The app's own Leagues filter does the same: in a browser test, selecting NFL in the
+  EV+ page's Leagues control moved the results counter from 649/678 to 435/678 with
+  no new `positiveEV` request (the request count stayed at 1). The page fetches once
+  with only `reqBooks`, `weights`, `minBooks` and `devigMethod`, then narrows the rows
+  in the browser. Only the Leagues filter was tested this way; the other filter chips
+  (Minimum Kelly, Vig, Max Width, Bet Types, Date Range, Books) most likely behave the
+  same but were not individually checked.
 - **`devigMethod` values.** Seven keys appear in `calculatedEV` and all seven work as
   the param: `MULTIPLICATIVE`, `ADDITIVE`, `POWER`, `SHIN`, `PROBIT`, `WORSTCASE`,
   `AVERAGE` (case-insensitive). With a method the response keeps only that key and
