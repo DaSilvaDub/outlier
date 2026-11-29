@@ -26,7 +26,7 @@ Notes:
 - The EV+ endpoint has **no league in its path**. One call returned 828
   opportunities across leagues (first item was `SOCCER`). There is **no**
   server-side league filter (verified, section 5); filter client-side.
-- Boosts, Arbitrage and Middle Bets were **not** probed. Endpoints unknown.
+- Boosts, Arbitrage and Middle Bets were probed afterwards; see section 7.
 
 ## 2. `popularBets` response
 
@@ -124,4 +124,46 @@ Both endpoints answer 200 through the repo client using the saved session
 - Other reference books than `PS3838` (only `BOGUSBOOK` → 400 was tested).
 - Which `state` values besides `PREMATCH` appear, and whether live rows are included.
 - `etag` / `If-None-Match` support.
-- Boosts, Arbitrage, Middle Bets endpoints.
+- The response shapes of Boosts (`promos`) and Middle Bets (`middleBets`): both returned
+  empty lists when probed (section 7).
+
+## 7. Boosts, Arbitrage, Middle Bets (probed 2026-11-28)
+
+Routes come from the app's sidebar links: `/pro/boosts`, `/pro/arbitrage`,
+`/pro/middle-bets`. Endpoints were read from each page's own fetch calls, then called
+read-only through `OutlierApiClient` (200s, same auth, no league in any path).
+
+| Tab | App route | API endpoint | Params the app sends | Rows when probed |
+|---|---|---|---|---|
+| Boosts | `/pro/boosts` | `GET /sportsdata/promos` | `promoType=BOOST` | 0 |
+| Arbitrage | `/pro/arbitrage` | `GET /sportsdata/marketOpportunities/arbitrage` | none | 16 |
+| Middle Bets | `/pro/middle-bets` | `GET /sportsdata/marketOpportunities/middleBets` | none | 0 |
+
+**Arbitrage** returns `{ opportunities[] }`, all leagues in one list (NFL 8, NBA 5, SOCCER 2,
+NHL 1; GAMELINE 1, TEAM_PROP 3, PLAYER_PROP 11, GAME_PROP 1). `league`, `leagueId` and an
+unknown control param all returned the same 16 rows, so there is no server-side league
+filter here either. Row shape:
+
+```
+opportunities[]:
+  id, percent                         # percent = guaranteed return
+  leagueId, sport, eventId, marketId
+  event{ eventId, scheduledTime, home{teamId,name,alias,market}, away{...}, year, neutralSite, timezone }
+  proposition, marketType, propType, marketLabel
+  bets[2]:                            # the two legs
+    outcomeId, outcomeLabel, lineLabel, position
+    odds{ american, decimal, fraction }
+    stake, profit, roundStake, roundProfit
+    books{ BOOK: {...} }              # book the leg is placed at
+    summaryStat{ playerSummaryStat }
+```
+
+The page also fetches `/sportsdata/events/{eventId}` once per opportunity, but each
+row already embeds `event`, so those calls look redundant for a client.
+
+**Boosts** (`promos`) and **Middle Bets** returned `{ "promos": [] }` and
+`{ "opportunities": [] }`, so their row shapes are **unknown**. This may be a quiet slate
+rather than a permanent state; re-probe when the app's Boosts or Middle Bets page shows
+rows. `promos` also answered 200 with an empty list for `promoType=boost`, `BOGUS`,
+`FREE_BET`, `PROMO` and no param at all, so `promoType` is either ignored or only filters
+rows that exist today. Do not treat `BOOST` as the only valid value.
