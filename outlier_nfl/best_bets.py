@@ -56,6 +56,7 @@ from outlier_nfl.calibration import (
 )
 from outlier_nfl.games import is_excluded_from_sportsbook_best, sportsbook_best_american
 from outlier_nfl.matchup import PropSignal, _names_match, resolve_signal_conflicts
+from outlier_nfl.outlier_feeds import shadow_for
 from outlier_nfl.snapshots import prop_key
 from outlier_nfl.tape_nflverse import _name_key
 from outlier_nfl.utils import to_eastern_date
@@ -360,6 +361,8 @@ class TraceInputs:
     publication_capture_utc: str | None = None
     publication_allowed: bool = True
     publication_evidence: dict[str, Any] | None = None
+    # Shadow only (outlier_feeds.py): recorded on each pick, never read by any pillar.
+    outlier_feeds: dict[str, Any] | None = None
 
 
 WEEK_BOUND_SOURCES = ("ngs", "pbp")
@@ -1310,6 +1313,7 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "upgrade_b": _upgrade_b_summary(pillars, verdict, disqualified),
         "pillars": {name: p.to_dict() for name, p in pillars.items()},
         "trace": trace,
+        "shadow": {"outlier_feeds": shadow_for(prop, src.inputs.outlier_feeds)},
     }
 
 
@@ -1606,12 +1610,26 @@ def _audit(inputs: TraceInputs, src: _Sources, picks: list[dict[str, Any]]) -> d
             "gates_fired": dict(sorted(gates_fired.items())),
             "blocked_only_by": dict(sorted(blocked_only_by.items())),
         },
+        "outlier_feeds": _outlier_feeds_audit(inputs, picks),
         "injury_report_loaded": inputs.inactive_by_team is not None,
         "candidates_without_ngs": no_ngs,
         "candidate_players": len(candidate_players),
         "events_without_weather": sorted(e for e in events if e not in src.weather),
         "opponents_without_pbp_defense": sorted(o for o in opponents if o not in src.defense),
     }
+
+
+def _outlier_feeds_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Shadow feeds: rows loaded and picks joined per feed, so a silent join failure shows."""
+    feeds = inputs.outlier_feeds
+    names = ("popular", "ev", "arbitrage", "insight", "matchup")
+    rows = {n: len((feeds or {}).get(n) or {}) for n in names}
+    joined = {
+        n: sum(1 for p in picks if ((p.get("shadow") or {}).get("outlier_feeds") or {}).get(n))
+        for n in names
+    }
+    return {"loaded": feeds is not None, "rows": rows, "joined_picks": joined,
+            "candidates": len(picks)}
 
 
 # ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ _PLAIN_FIELDS = (
     "props", "run_date", "scripts", "external_metrics", "usage_players", "weather",
     "inactive_by_team", "questionable_by_team", "tapes", "as_of_utc", "before_week",
     "publication_capture_utc", "publication_allowed", "publication_evidence",
+    "outlier_feeds",
 )
 
 
@@ -61,6 +62,7 @@ def trace_inputs_from_dict(raw: dict[str, Any]) -> TraceInputs:
         publication_capture_utc=raw.get("publication_capture_utc"),
         publication_allowed=raw.get("publication_allowed", True),
         publication_evidence=raw.get("publication_evidence"),
+        outlier_feeds=raw.get("outlier_feeds"),  # absent in older captures: None
     )
 
 

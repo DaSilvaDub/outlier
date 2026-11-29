@@ -150,3 +150,12 @@ Priors to test, not conclusions:
 | Date | Scorecard verdict | Decision | By |
 |---|---|---|---|
 | 2026-11-23 | (trial starts) | Flat 0.5% stakes, all Upgrade B gates on | user |
+
+## Note 2026-11-29: shadow Outlier feeds (no change to the trial)
+
+Each best-bets pick now carries `shadow.outlier_feeds` (Popular, EV+, Arbitrage, event
+insights, event matchup), and the audit block counts what loaded and joined. It is **recorded,
+never applied**: pillars, deltas, caps, VALIDATED, stakes, gates and `stop_criteria` are
+unchanged, and a test pins that a card is identical with the feeds present, absent or empty.
+Design: `docs/plans/2026-11-29-nfl-outlier-feeds-shadow-design.md`. Promoting any of it to an
+applied gate needs calibration evidence and a recorded decision after the review.

@@ -69,6 +69,7 @@ from outlier_nfl.best_bets import TraceInputs, build_best_bets, render_best_bets
 from outlier_nfl.run_context import SourceRecord, make_run_context, parse_utc
 from outlier_nfl.run_writer import RunWriter
 from outlier_nfl.season_phase import season_phase_receipt, slate_season_type
+from outlier_nfl.outlier_feeds import fetch_outlier_feeds
 from outlier_nfl.stage_receipts import (
     props_admission_check,
     quote_integrity_receipt,
@@ -765,6 +766,21 @@ class NflPipeline:
         }
         stage("nfl_matchup_props", matchup_props_payload)
 
+        # Shadow feeds (Popular, EV+, Arbitrage, insights, matchup): live pregame runs only,
+        # because they are snapshots that cannot be replayed as of an earlier time. Optional
+        # receipts, so an outage never blocks publication; recorded on picks, never applied.
+        outlier_feeds: dict[str, Any] | None = None
+        if ctx.mode == "live" and self.inputs is None and offline_fixtures_dir is None:
+            feed_capture = fetch_outlier_feeds(
+                self._get_client(),
+                [str(e.get("eventId") or e.get("id")) for e in slate_events if e.get("eventId") or e.get("id")],
+            )
+            receipts.extend(feed_capture.receipts)
+            outlier_feeds = feed_capture.feeds
+            for feed_name, feed_raw in feed_capture.raw.items():
+                if feed_raw:
+                    writer.stage_json(f"raw/outlier_{feed_name}.json", feed_raw)
+
         best_bets = self._trace_best_bets(
             target_date=target_date,
             window=window,
@@ -782,6 +798,7 @@ class NflPipeline:
             publish=publish,
             publish_latest=publish_latest,
             writer=writer,
+            outlier_feeds=outlier_feeds,
         )
         if best_bets.get("error"):
             receipts.append(
@@ -1106,6 +1123,7 @@ class NflPipeline:
         publish: bool,
         publish_latest: bool,
         writer: RunWriter,
+        outlier_feeds: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Snapshot this run's prices, then trace every candidate through all six pillars."""
         try:
@@ -1136,6 +1154,7 @@ class NflPipeline:
                 publication_capture_utc=parse_utc(self.clock()).isoformat(),
                 publication_allowed=publish,
                 publication_evidence=publication_evidence,
+                outlier_feeds=outlier_feeds,
             )
             payload = build_best_bets(trace_inputs)
             payload["trial"] = trial.to_dict()
