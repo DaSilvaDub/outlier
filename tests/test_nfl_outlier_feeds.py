@@ -111,6 +111,64 @@ def test_non_dict_payload_is_invalid_not_a_crash():
     assert capture.feeds["popular"] == {} and capture.feeds["ev"] == {}
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"teamComparison": "n/a", "home": {}, "away": {}},
+        {"teamComparison": [{"overall": {}}], "home": {}, "away": {}},
+        {"teamComparison": {"overall": [{"home": []}]}, "home": {}, "away": {}},
+    ],
+)
+def test_a_non_dict_team_comparison_degrades_to_empty_stats(payload):
+    """A wrong nested type reads as absent, so the event still indexes."""
+    client = _client()
+    client.fetch_event_matchup.return_value = payload
+
+    capture = fetch_outlier_feeds(client, ["E1"])
+
+    assert _status(capture)["outlier_matchup"] == "OK"
+    assert capture.feeds["matchup"]["E1"]["home"]["stats"] == {}
+    assert capture.feeds["matchup"]["E1"]["away"]["stats"] == {}
+
+
+@pytest.mark.parametrize(
+    "feed,receipt_name,payload",
+    [
+        ("fetch_popular_bets", "outlier_popular", {"content": {"bets": 1}}),
+        ("fetch_positive_ev", "outlier_ev", {"opportunities": 1}),
+        ("fetch_arbitrage", "outlier_arbitrage", {"opportunities": [{"bets": 1}]}),
+        ("fetch_event_insights", "outlier_insights", {"insights": 1}),
+        ("fetch_event_matchup", "outlier_matchup",
+         {"teamComparison": {"overall": {"home": 1, "away": 1}}}),
+    ],
+)
+def test_an_unindexable_payload_is_invalid_not_a_crash(feed, receipt_name, payload):
+    """A dict payload whose nested shape cannot be read must not abort a live run."""
+    client = _client()
+    getattr(client, feed).return_value = payload
+
+    capture = fetch_outlier_feeds(client, ["E1"])
+
+    statuses = _status(capture)
+    assert statuses[receipt_name] == "INVALID"
+    # Every other feed is untouched by the one failure.
+    assert [name for name, status in statuses.items() if status == "INVALID"] == [receipt_name]
+    assert all(not r.required for r in capture.receipts)
+
+
+def test_one_unindexable_event_keeps_the_other_events():
+    client = _client()
+    unindexable = {"teamComparison": {"overall": {"home": 1, "away": 1}}}
+    client.fetch_event_matchup.side_effect = (
+        lambda e: unindexable if e == "E1" else MATCHUP
+    )
+
+    capture = fetch_outlier_feeds(client, ["E1", "E2"])
+
+    assert _status(capture)["outlier_matchup"] == "INCOMPLETE"
+    assert set(capture.feeds["matchup"]) == {"E2"}
+
+
 def test_no_slate_events_skips_per_event_feeds_without_failing():
     client = _client()
 
