@@ -10,18 +10,9 @@ $python = "C:\Users\dasil\AppData\Local\Programs\Python\Python313\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }
 
 if (-not $Date) {
-    try {
-        $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time")
-        $nowEt = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz)
-        if ($nowEt.Hour -lt 12) {
-            $Date = $nowEt.AddDays(-1).ToString("yyyy-MM-dd")
-        } else {
-            $Date = $nowEt.ToString("yyyy-MM-dd")
-        }
-    }
-    catch {
-        $Date = (Get-Date).ToString("yyyy-MM-dd")
-    }
+    $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time")
+    $nowEt = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz)
+    $Date = $nowEt.AddDays(-1).ToString("yyyy-MM-dd")
 }
 
 try {
@@ -33,6 +24,17 @@ try {
     if ($freeGb -lt 5.0) {
         Write-Error "[NBA-SYS-001 VIOLATION] Host C: drive has only $freeGb GB free (< 5.0 GB minimum required). Aborting audit."
         exit 2
+    }
+
+    # Report verification is separate from research-ledger maintenance.
+    $verifyPregame = Join-Path $env:USERPROFILE ".gemini\config\skills\nba-master-betting-pipeline\scripts\verify_pregame_delivery.py"
+    $pregameVerified = $false
+    if (Test-Path -LiteralPath $verifyPregame -PathType Leaf) {
+        & $python $verifyPregame --date $Date
+        $pregameVerified = $LASTEXITCODE -eq 0
+    }
+    if (-not $pregameVerified) {
+        Write-Warning "NBA pregame evidence is unavailable or unverified for $Date."
     }
 
     # 1. Automated Scoreboard Health Verification (02:30 AM ET cron check)
@@ -66,13 +68,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "fetch_historical_boxscores.py failed with exit code $LASTEXITCODE" }
     }
 
-    # 4. Auto-correct and apply recommended audit upgrades immediately
-    $autoCorrectPy = Join-Path $outlierRepo "scripts\auto_correct_audit.py"
-    if (Test-Path -LiteralPath $autoCorrectPy) {
-        Write-Output "[$(Get-Date -Format 'o')] Executing auto-correction and audit upgrades..."
-        & $python $autoCorrectPy --sport NBA --date $Date
-        if ($LASTEXITCODE -ne 0) { throw "auto_correct_audit.py failed with exit code $LASTEXITCODE" }
-    }
+    # A verified report receipt establishes provenance only. Applying rules also
+    # requires a completed audit and historical validation. The legacy updater
+    # extracts narrative notes and does not enforce either condition.
 
     # 5. Organize Desktop Today Audits folder
     Write-Output "[$(Get-Date -Format 'o')] Organizing Desktop Today for NBA..."
@@ -82,7 +80,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "organize_desktop_today.py failed with exit code $LASTEXITCODE" }
     }
 
-    Write-Output "[$(Get-Date -Format 'o')] NBA Nightly Postgame Audit completed successfully for $Date."
+    if (-not $pregameVerified) {
+        Write-Warning "NBA research maintenance finished for $Date. Scheduled report audit incomplete."
+        exit 3
+    }
+    Write-Output "[$(Get-Date -Format 'o')] NBA pregame evidence verified and research maintenance finished for $Date."
 }
 catch {
     Write-Error "[$(Get-Date -Format 'o')] NBA Nightly Postgame Audit failed: $_"

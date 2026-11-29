@@ -5,7 +5,7 @@
     python -m outlier_nba.cli backfill --stage scoreboard|summary|build [--seasons A:B]
     python -m outlier_nba.cli ratings [--date D] [--no-refresh]   # refresh results, fit as of D
     python -m outlier_nba.cli run     [--date D] [--nba-dir DIR]  # price the slate, SHADOW only
-    python -m outlier_nba.cli slate   [--date D] [--draws N]      # 9-part report vs ESPN/DK lines
+    python -m outlier_nba.cli slate   [--date D] [--draws N]      # 9-part report with Outlier-first odds
     python -m outlier_nba.cli backtest [--seasons A:B] [--tune-season S]
 
 Exit codes: 0 OK, 1 auth/IO failure, 3 a required stage did not pass (publication
@@ -303,9 +303,9 @@ def _slate_summary(result, report: Path, data: Path) -> str:
 
 
 def run_slate_cmd(args: argparse.Namespace) -> int:
-    """Today's slate from the team model against single-book ESPN lines. No Outlier, no desk."""
+    """Simulate today’s slate with Outlier prices and an ESPN game-line fallback."""
     from outlier_nba import slate_report
-    from outlier_nba.ingest import espn, espn_slate
+    from outlier_nba.ingest import espn, espn_slate, pregame_odds
 
     if args.draws < MIN_SLATE_DRAWS:
         print(f"refused: --draws must be at least {MIN_SLATE_DRAWS} (got {args.draws})")
@@ -314,19 +314,34 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     out_dir = _bundle_root(args.out_dir, data_dirs.reports_dir)
     if out_dir is None:
         return 2
+    try:
+        board = espn_slate.fetch_scoreboard(day)
+    except espn.EspnError as exc:  # BlockedError (403/429) is one: stop rather than retry
+        print(f"blocked: schedule unavailable ({exc}); nothing written")
+        return 4
+    observed = _utc_now()
+    games, skipped = espn_slate.parse_slate(board)
+    games = [
+        dataclasses.replace(g, lines=dataclasses.replace(g.lines, captured_at=observed.isoformat()))
+        if g.lines is not None else g
+        for g in games
+    ]
+    if not games:
+        print(json.dumps({"no_games": day, "skipped": skipped}))
+        return EXIT_OK
+    games, price_audit = pregame_odds.capture(games, clock=_utc_now)
+    price_path = out_dir / f"market_prices_{day}_{observed:%H%M%S%f}UTC.json"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    price_path.write_text(json.dumps(price_audit, indent=1), encoding="utf-8")
+    print(f"Price capture receipt: {price_path}", file=sys.stderr)
     if not args.no_refresh:
         stop = _refresh_store(args, day)
         if stop is not None:
             return stop
     try:
-        board, injuries_raw = espn_slate.fetch_feeds(day)
-    except espn.EspnError as exc:  # BlockedError (403/429) is one: stop rather than retry
-        print(f"blocked: slate feed unavailable ({exc}); nothing written")
-        return 4
-    games, skipped = espn_slate.parse_slate(board)
-    if not games:
-        print(json.dumps({"no_games": day, "skipped": skipped}))
-        return EXIT_OK
+        injuries_raw = espn_slate.fetch_injuries()
+    except espn.EspnError:
+        injuries_raw = {}  # the report's injury gate blocks all bets on an unavailable feed
     state = _slate_team_state(args, day)
     if isinstance(state, int):
         return state
