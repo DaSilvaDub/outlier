@@ -10,6 +10,7 @@ Features:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import gzip
 import http.client
@@ -34,6 +35,7 @@ from outlier_nfl.constants import (
     EVENT_INSIGHTS_ENDPOINT,
     EVENT_MARKETS_ENDPOINT,
     EVENT_MATCHUP_ENDPOINT,
+    DEVIG_METHODS,
     EVENT_METADATA_ENDPOINT,
     LEAGUE_TOKEN,
     MARKET_DETAIL_ENDPOINT,
@@ -42,6 +44,8 @@ from outlier_nfl.constants import (
     MAX_RETRIES,
     NUMBER_PARAM_CANDIDATES,
     PAGINATION_MAX_PAGES,
+    POPULAR_BETS_ENDPOINT,
+    POSITIVE_EV_ENDPOINT,
     REQUEST_TIMEOUT_SECONDS,
     RETRYABLE_STATUS_CODES,
     TOKEN_PARAM_CANDIDATES,
@@ -364,6 +368,47 @@ def _extract_next_token_and_meta(payload: dict[str, Any]) -> tuple[str, dict[str
     if not token:
         token = str(payload.get("nextPageToken") or payload.get("pageToken") or "").strip()
     return token, meta
+
+
+def _positive_ev_query(
+    req_books: Sequence[str] | None,
+    weights: Sequence[float] | None,
+    min_books: int | None,
+    devig_method: str | None,
+) -> str:
+    """Validate positiveEV params and encode them; raises ValueError before any request.
+
+    Lists are comma-separated with literal commas, one weight per book. The server answers
+    400 for weights without reqBooks, a count mismatch or a zero weight, and 502 for an
+    unknown devigMethod (which ``fetch_json`` would retry), so all of that is checked here.
+    """
+    parts: list[str] = []
+    books: list[str] = []
+    if req_books is not None:
+        books = [str(book).strip().upper() for book in req_books]
+        if not books or not all(books):
+            raise ValueError("req_books must be a non-empty sequence of non-blank book ids")
+        parts.append("reqBooks=" + quote(",".join(books), safe=","))
+    if weights is not None:
+        if not books:
+            raise ValueError("weights requires req_books (the server answers 400 otherwise)")
+        if len(weights) != len(books):
+            raise ValueError("weights must have exactly one entry per req_books entry")
+        if any(weight <= 0 for weight in weights):
+            raise ValueError("weights must all be positive (the server rejects 0)")
+        parts.append("weights=" + quote(",".join(f"{weight:g}" for weight in weights), safe=","))
+    if min_books is not None:
+        if min_books < 1:
+            raise ValueError("min_books must be at least 1")
+        parts.append(f"minBooks={int(min_books)}")
+    if devig_method is not None:
+        method = devig_method.strip().upper()
+        if method not in DEVIG_METHODS:
+            raise ValueError(
+                f"devig_method must be one of {sorted(DEVIG_METHODS)}, got {devig_method!r}"
+            )
+        parts.append(f"devigMethod={method}")
+    return "&".join(parts)
 
 
 class OutlierNflApiClient:
@@ -708,3 +753,40 @@ class OutlierNflApiClient:
         """Fetch detailed market line movement and positive EV data."""
         endpoint = MARKET_DETAIL_ENDPOINT.format(market_id=quote(str(market_id)))
         return self.fetch_json(endpoint)
+
+    def fetch_popular_bets(self, league: str = LEAGUE_TOKEN) -> dict[str, Any]:
+        """Fetch the Popular tab: ``{"etag", "content": {"leagueId", "lastUpdated", "bets"}}``.
+
+        Returned unchanged. Each bet is a ``playerProps``-shaped outcome plus ``uniqueUsers``
+        and ``activityCounts``; the server returns at most 100, ordered by ``uniqueUsers``.
+        """
+        endpoint = POPULAR_BETS_ENDPOINT.format(league=quote(league.strip().upper()))
+        return self.fetch_json(endpoint)
+
+    def fetch_positive_ev(
+        self,
+        *,
+        req_books: Sequence[str] | None = None,
+        weights: Sequence[float] | None = None,
+        min_books: int | None = None,
+        devig_method: str | None = None,
+        league: str | None = LEAGUE_TOKEN,
+    ) -> dict[str, Any]:
+        """Fetch the EV+ tab, filtered to ``league`` after the fetch (default NFL).
+
+        The server returns every league and ignores any league param, so the filter is applied
+        here; pass ``league=None`` to keep all leagues. ``devig_method`` keeps only that method's
+        ``calculatedEV`` and opportunities at or above 1% EV; without it all seven methods come
+        back, including non-positive ones. ``req_books`` are reference books with one weight each.
+        """
+        query = _positive_ev_query(req_books, weights, min_books, devig_method)
+        payload = self.fetch_json(POSITIVE_EV_ENDPOINT + (f"?{query}" if query else ""))
+        if league is None:
+            return payload
+        token = league.strip().upper()
+        kept = [
+            row
+            for row in payload.get("opportunities") or []
+            if isinstance(row, dict) and str(row.get("leagueId") or "").upper() == token
+        ]
+        return {**payload, "opportunities": kept}

@@ -46,6 +46,14 @@ EVENT_INSIGHTS_ENDPOINT: str = "/sportsdata/events/{event_id}/insights"
 TEAM_INJURIES_ENDPOINT: str = f"/sportsdata/leagues/{LEAGUE_TOKEN}/teams/{{team_id}}/injuries"
 EVENT_METADATA_ENDPOINT: str = "/sportsdata/events/{event_id}"
 MARKET_DETAIL_ENDPOINT: str = "/sportsdata/markets/{market_id}"
+# Popular tab (``/{L}/trending/picks``). Live 2026-11-28: a top-100 list, no page token.
+POPULAR_BETS_ENDPOINT: str = "/sportsdata/leagues/{league}/popularBets"
+# EV+ tab (``/pro/ev``). No league in the path and no server-side league filter.
+POSITIVE_EV_ENDPOINT: str = "/sportsdata/marketOpportunities/positiveEV"
+# ``calculatedEV`` keys; an unknown ``devigMethod`` answers HTTP 502 (which the client retries).
+DEVIG_METHODS: frozenset[str] = frozenset(
+    {"MULTIPLICATIVE", "ADDITIVE", "POWER", "SHIN", "PROBIT", "WORSTCASE", "AVERAGE"}
+)
 
 # Timezone for NFL game slates (night games kick off across midnight UTC)
 SLATE_TIMEZONE: str = "America/New_York"
