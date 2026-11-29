@@ -223,6 +223,55 @@ def test_backtest_gives_the_tuning_dataset_the_same_target(monkeypatch) -> None:
     assert seen == [True, True]  # the tuning build and the full build
 
 
+LEVEL_OFFSET = 3.0  # pts/100 by which the alternative target sits above ESPN's full-game one
+
+
+def _offset_target(ds, shift: float) -> dict[str, tuple[float, float]]:
+    """ESPN per-100 plus a constant, per game: a target on a different level, same signal."""
+    return {
+        g.game_id: (h / p * 100.0 + shift, a / p * 100.0 + shift)
+        for g, h, a, p in zip(ds.games, ds.hp, ds.ap, ds.poss, strict=True)
+        if not np.isnan(p)
+    }
+
+
+def _total_residuals(alt_ds, params: TeamParams):
+    preds = bt.walk_forward(alt_ds, params)
+    return preds, preds["exp_total"] - (alt_ds.hp + alt_ds.ap)  # predicted - actual, full game
+
+
+def test_level_correction_absorbs_a_garbage_time_target_offset(ds, preds) -> None:
+    """A target on another level must not move full-game totals: the OOS correction removes it.
+
+    CTG per-100 drops garbage time, so it sits on a different level than the full-game scores
+    the simulator is judged on. This is the gate in the CTG plan (Task 11): if the correction
+    did not absorb a constant offset, the CTG target could not go anywhere near pricing.
+    """
+    alt_ds = build_dataset(list(ds.games), _offset_target(ds, LEVEL_OFFSET))
+    on, resid_on = _total_residuals(alt_ds, PARAMS)
+    off, resid_off = _total_residuals(alt_ds, replace(PARAMS, bias_weight=0.0))
+    # games where the correction is live (it needs MIN_BIAS_N games of history first)
+    live = np.isfinite(on["exp_total"]) & (on["bias"] != 0.0)
+    assert live.sum() > 300
+    assert abs(float(np.mean(on["bias"][live])) + LEVEL_OFFSET) < 0.5  # it learned about -3
+    assert abs(float(np.mean(resid_on[live]))) < 1.0  # the plan's gate: total bias absorbed
+    # Stronger than the gate: this synthetic data has its own ~0.8 residual (sd 19, n ~ 1000,
+    # SE ~ 0.6), so compare with the unshifted control on the same games. They match closely.
+    control = float(np.mean((preds["exp_total"] - (ds.hp + ds.ap))[live]))
+    assert float(np.mean(resid_on[live])) == pytest.approx(control, abs=0.25)
+    # with the correction off the same target over-predicts totals by 2 * offset * poss / 100
+    expected = 2.0 * LEVEL_OFFSET * float(np.nanmean(alt_ds.poss[live])) / 100.0
+    assert float(np.mean(resid_off[live])) == pytest.approx(expected, rel=0.25)
+    assert np.all(off["bias"][np.isfinite(off["exp_total"])] == 0.0)
+
+
+def test_unshifted_control_has_no_total_bias(ds, preds) -> None:
+    """Control for the test above: with no offset the same measurement reads about zero."""
+    resid = preds["exp_total"] - (ds.hp + ds.ap)
+    live = np.isfinite(preds["exp_total"]) & (preds["bias"] != 0.0)
+    assert live.sum() > 300 and abs(float(np.mean(resid[live]))) < 1.0
+
+
 def test_run_backtest_refuses_a_window_that_overlaps_tuning() -> None:
     with pytest.raises(ValueError, match="after the tuning season"):
         bt.run_backtest(
