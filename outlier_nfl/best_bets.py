@@ -40,7 +40,7 @@ Pure functions over plain dicts; no network access and no reasoning models.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from statistics import mean, median, pstdev
@@ -363,6 +363,9 @@ class TraceInputs:
     publication_evidence: dict[str, Any] | None = None
     # Shadow only (outlier_feeds.py): recorded on each pick, never read by any pillar.
     outlier_feeds: dict[str, Any] | None = None
+    # Shadow only: nflverse games per player (name key -> count). Recorded beside each pick,
+    # never passed to the historical pillar (the live trial is pre-registered on current scoring).
+    games_index: dict[str, int] | None = None
 
 
 WEEK_BOUND_SOURCES = ("ngs", "pbp")
@@ -1313,7 +1316,12 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "upgrade_b": _upgrade_b_summary(pillars, verdict, disqualified),
         "pillars": {name: p.to_dict() for name, p in pillars.items()},
         "trace": trace,
-        "shadow": {"outlier_feeds": shadow_for(prop, src.inputs.outlier_feeds)},
+        "shadow": {
+            "outlier_feeds": shadow_for(prop, src.inputs.outlier_feeds),
+            "games_played": _games_played_shadow(
+                prop, src.inputs.games_index, by_line, base, games_played, cfg
+            ),
+        },
     }
 
 
@@ -1611,11 +1619,61 @@ def _audit(inputs: TraceInputs, src: _Sources, picks: list[dict[str, Any]]) -> d
             "blocked_only_by": dict(sorted(blocked_only_by.items())),
         },
         "outlier_feeds": _outlier_feeds_audit(inputs, picks),
+        "games_played_shadow": _games_played_audit(inputs, picks),
         "injury_report_loaded": inputs.inactive_by_team is not None,
         "candidates_without_ngs": no_ngs,
         "candidate_players": len(candidate_players),
         "events_without_weather": sorted(e for e in events if e not in src.weather),
         "opponents_without_pbp_defense": sorted(o for o in opponents if o not in src.defense),
+    }
+
+
+def _games_played_shadow(
+    prop: Mapping[str, Any],
+    index: Mapping[str, int] | None,
+    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]],
+    base: float,
+    games_used: int | None,
+    cfg: GateConfig,
+) -> dict[str, Any]:
+    """The player's real nflverse game count and the base_p it would give. Never applied.
+
+    Without a usage or NGS count the historical pillar shrinks a season rate as a full assumed
+    window (17 games), however few games stand behind it. ``KNOWN`` means a real count was already
+    applied. A player with no games on record gets no invented probability.
+    """
+    out: dict[str, Any] = {
+        "version": 1, "source": "nflverse", "applied": False, "status": "MISSING",
+        "games_played": None, "base_p": round(base, 4), "would_base_p": None,
+    }
+    if index is None:
+        return out
+    games = int(index.get(_name_key(prop.get("player_name")), 0))
+    out["games_played"] = games
+    if games_used is not None:
+        out["status"], out["would_base_p"] = "KNOWN", out["base_p"]
+        return out
+    out["status"] = "OK"
+    if games > 0:
+        _pillar, would = _historical(prop, by_line, games_played=games, cfg=cfg)
+        out["would_base_p"] = None if would is None else round(would, 4)
+    return out
+
+
+def _games_played_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many picks the nflverse game count would have moved, and by how much."""
+    shadows = [(p.get("shadow") or {}).get("games_played") or {} for p in picks]
+    moves = [
+        abs(s["would_base_p"] - s["base_p"])
+        for s in shadows
+        if s.get("would_base_p") is not None and s.get("base_p") is not None
+    ]
+    return {
+        "loaded": inputs.games_index is not None,
+        "players_indexed": len(inputs.games_index or {}),
+        "status_counts": dict(sorted(Counter(s.get("status") for s in shadows).items())),
+        "would_move_gt_5pts": sum(1 for m in moves if m > 0.05),
+        "max_move": round(max(moves), 4) if moves else 0.0,
     }
 
 

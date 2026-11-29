@@ -39,7 +39,13 @@ from outlier_nfl.tape_nflverse import (
     load_tape_inactives,
     refresh_prior_week_tape,
 )
-from outlier_nfl.usage import append_signals, load_usage, usage_signals
+from outlier_nfl.usage import (
+    append_signals,
+    fetch_player_weeks,
+    games_played_index,
+    load_usage,
+    usage_signals,
+)
 from outlier_nfl.weather import apply_weather, load_slate_weather
 from outlier_nfl.matchup import (
     _event_team_codes,
@@ -547,6 +553,7 @@ class NflPipeline:
 
         weather_records: list[dict[str, Any]] = []
         usage_players: list[dict[str, Any]] = []
+        games_index: dict[str, int] | None = None
 
         # Game-day weather: open-air forecasts add pass-volume haircut signals.
         if offline_fixtures_dir is None and matchup_scripts:
@@ -606,6 +613,14 @@ class NflPipeline:
                     latest=False,
                 )
                 logger.info("Usage: %d profiles, %d signals", len(profiles), len(usage))
+                try:  # shadow only: a failure here never touches usage or the card
+                    games_index = games_played_index(
+                        fetch_player_weeks(ctx.season, self.inputs.fetch_rows)
+                        if self.inputs is not None else fetch_player_weeks(ctx.season),
+                        before_week,
+                    )
+                except Exception as exc:
+                    logger.warning("Games-played shadow index skipped: %s", exc)
                 sources.append(SourceRecord(
                     "usage", "AVAILABLE", rows_admitted=len(profiles),
                     max_week_admitted=(before_week - 1) if before_week else None))
@@ -799,6 +814,7 @@ class NflPipeline:
             publish_latest=publish_latest,
             writer=writer,
             outlier_feeds=outlier_feeds,
+            games_index=games_index,
         )
         if best_bets.get("error"):
             receipts.append(
@@ -1124,6 +1140,7 @@ class NflPipeline:
         publish_latest: bool,
         writer: RunWriter,
         outlier_feeds: dict[str, Any] | None = None,
+        games_index: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """Snapshot this run's prices, then trace every candidate through all six pillars."""
         try:
@@ -1155,6 +1172,7 @@ class NflPipeline:
                 publication_allowed=publish,
                 publication_evidence=publication_evidence,
                 outlier_feeds=outlier_feeds,
+                games_index=games_index,
             )
             payload = build_best_bets(trace_inputs)
             payload["trial"] = trial.to_dict()
