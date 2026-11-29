@@ -8775,3 +8775,10 @@ this sandbox cannot import.
 - Last implementation commit: ac5c42c1e8e8f81db95c5b82c64e6d5ba6f9af3b
 - Files: shared NFL master pipeline skill and the four agent entry-point documents.
 - Next: review the PR. The historical drive simulator remains research-only regulation. Verify the V2 execution gaps in the next run.
+
+# NBA pregame export fix
+
+- Owning implementation: nba-master-betting-pipeline commit 484397c, PR https://github.com/DaSilvaDub/nba-master-betting-pipeline/pull/1.
+- Files touched: scripts/export_deliverables.py, scripts/pregame_report_export.py, tests/test_pregame_report_export.py in the installed NBA master skill checkout. Outlier change is this handoff.
+- Verified five focused tests, fixture writes and readback on Desktop and mounted Drive, and rejection of the completed November 27 slate.
+- Next: verify a live pre-tip run with original reports. The Outlier scheduled data refresh has no official master report generator. Existing audit still requires integration with snapshot receipts.
