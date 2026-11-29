@@ -8807,3 +8807,10 @@ this sandbox cannot import.
 - Files touched: scripts/run_nba_audit.ps1.
 - Validation: Windows PowerShell parser and three mocked scheduler runs (verified, invalid, missing verifier).
 - Next: integrate full 17-part audit after frozen report retrieval and final score verification. Replace the legacy updater only with historically validated promotion logic.
+
+## NFL publication checks
+
+- Implementation base: 3ef91e49140200b154c1a241bd10a1aba626e541. Branch: fix/nfl-publication-checks.
+- Files: best_bets.py, pipeline.py, alt_floors.py, trace_capture.py and focused tests.
+- Landed in this branch: candidate-level publication checks, stake caps, and live alternate-floor inventory gating.
+- Next: integrate dated official availability and quote sources, and extend the exact-line checks to a decision-grade game-line publication path. Verify with a pinned Denver–Pittsburgh replay before release.

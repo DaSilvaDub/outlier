@@ -354,6 +354,8 @@ class TraceInputs:
     before_week: int | None = None
     gate_config: GateConfig = field(default_factory=GateConfig)
     stake_policy: StakePolicy = field(default_factory=StakePolicy)
+    publication_capture_utc: str | None = None
+    publication_allowed: bool = True
 
 
 WEEK_BOUND_SOURCES = ("ngs", "pbp")
@@ -1261,6 +1263,7 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "player_name": prop.get("player_name"),
         "market": prop.get("market"),
         "position": position,
+        "scope": prop.get("scope"),
         "line": prop.get("line"),
         "best_odds": price.get("best_odds", prop.get("best_odds")),
         "best_book": _best_book(prop),
@@ -1368,6 +1371,62 @@ def trace_settings(
     }
 
 
+def apply_publication_checks(
+    picks: list[dict[str, Any]], inputs: TraceInputs,
+) -> None:
+    """Apply official-card constraints after ranking the evidence-qualified props."""
+    if inputs.publication_capture_utc is None:
+        return  # Historical model evaluation retains its original policy.
+    from outlier_nfl.run_context import parse_utc, try_parse_utc
+
+    captured = parse_utc(inputs.publication_capture_utc)
+    by_game: dict[str, float] = {}
+    slate = 0.0
+    approved_players: set[tuple[str, str]] = set()
+    for pick in picks:
+        if pick["verdict"] != VALIDATED:
+            continue
+        event = str(pick.get("event_id") or "")
+        kickoff = try_parse_utc(pick.get("event_starts_at"))
+        identity = (event, _name_key(pick.get("player_name")))
+        reason = None
+        if not inputs.publication_allowed or not kickoff or captured >= kickoff:
+            reason = "publication:PRE_GAME_CAPTURE_REQUIRED"
+        elif not event or not pick.get("best_book") or not pick.get("best_odds"):
+            reason = "publication:EXACT_QUOTE_REQUIRED"
+        elif pick.get("scope") != "full_game":
+            reason = "publication:UNSUPPORTED_SETTLEMENT_SCOPE"
+        elif pick["market"] in TD_MARKETS and pick["position"] == "UNDER":
+            reason = "publication:TOUCHDOWN_UNDER_EXCLUDED"
+        elif (pick.get("ev_per_unit") or 0) < 0.05:
+            reason = "publication:PROP_EV_BELOW_FLOOR"
+        elif pick["final_p"] - 1 / american_to_decimal(pick["best_odds"]) < 0.02:
+            reason = "publication:BREAK_EVEN_ADVANTAGE_BELOW_FLOOR"
+
+        if reason is None and identity in approved_players:
+            reason = "correlation:CORRELATED_SAME_PLAYER"
+
+        if reason is None:
+            game_used = by_game.get(event, 0.0)
+            requested = float(pick["stake_fraction"])
+            stake = round(max(0.0, min(
+                requested, pick["kelly_stake_fraction"], 0.01,
+                0.015 - game_used, 0.03 - slate,
+            )), 8)
+            if stake > 0:
+                pick["stake_fraction"] = stake
+                by_game[event] = round(game_used + stake, 8)
+                slate = round(slate + stake, 8)
+                approved_players.add(identity)
+                continue
+            reason = "publication:EXPOSURE_CAP_OR_ZERO_STAKE"
+
+        pick["verdict"] = PROVISIONAL
+        pick["stake_fraction"] = 0.0
+        pick["kelly_stake_fraction"] = 0.0
+        pick["gaps"].append(reason)
+
+
 def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
     """Trace and rank every candidate; returns the ``nfl_best_bets`` payload."""
     src = _Sources(inputs)
@@ -1387,7 +1446,7 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
     # CORRELATION_CHECKED gate: allow at most 1 VALIDATED pick per (event_id, player_name)
     seen_validated_players: set[tuple[str, str]] = set()
     for pick in picks:
-        if pick["verdict"] != VALIDATED:
+        if inputs.publication_capture_utc is not None or pick["verdict"] != VALIDATED:
             continue
         pkey = (str(pick.get("event_id") or ""), _name_key(pick.get("player_name")))
         if pkey in seen_validated_players:
@@ -1397,6 +1456,7 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
         else:
             seen_validated_players.add(pkey)
 
+    apply_publication_checks(picks, inputs)
     picks.sort(key=_rank_key)
     for rank, pick in enumerate(picks, 1):
         pick["rank"] = rank
