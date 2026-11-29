@@ -8793,3 +8793,9 @@ this sandbox cannot import.
 - Skill implementation 3c821d3 in nba-master-betting-pipeline PR https://github.com/DaSilvaDub/nba-master-betting-pipeline/pull/1. The generator uses the date-driven Outlier shadow team engine and issues a zero-stake NO BET card.
 - November 29 staging verified 11 matching pre-tip reports across Desktop and mounted Drive, including 10 matchup reports at 50,000 draws. The retrieval verifier checked both immutable snapshots.
 - Runner hooks installed in the existing canonical Windows task entry points. Originals backed up under %LOCALAPPDATA%\outlier\runner-backups\nba-pregame-20261128. The first scheduled production run and subsequent nightly retrieval are pending.
+
+## NBA nightly evidence guard
+- Last implementation commit: 8fb132415188a3de691caa5f29c90005450ea697
+- Files touched: scripts/run_nba_audit.ps1.
+- Validation: Windows PowerShell parser and three mocked scheduler runs (verified, invalid, missing verifier).
+- Next: integrate full 17-part audit after frozen report retrieval and final score verification. Replace the legacy updater only with historically validated promotion logic.
