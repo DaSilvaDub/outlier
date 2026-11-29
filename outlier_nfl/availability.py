@@ -55,7 +55,7 @@ def official_game_day_status(
 
 def capture_outlier_injuries(
     events: list[dict[str, Any]],
-    fetch: Callable[[str], dict[str, Any]],
+    fetch: Callable[[str], object],
     clock: Callable[[], datetime],
 ) -> list[dict[str, Any]]:
     """Fetch the two team injury feeds once each for upcoming, scoped events."""

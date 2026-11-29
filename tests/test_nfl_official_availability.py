@@ -59,3 +59,14 @@ def test_rejects_future_edits_unrelated_teams_and_after_kickoff():
                                   unrelated, CAPTURED, None) is None
     assert parse_game_day_article(url, article("Week 12 inactives", body), EVENT,
                                   CAPTURED.replace(hour=20), None) is None
+
+
+
+def test_rejects_old_articles_and_hypothetical_starters():
+    url = CLUB_NEWS["PIT"] + "week-12-inactives"
+    title = "Steelers inactives vs. Broncos"
+    old = article(title, "The Steelers head into today's game with Mason Rudolph starting at quarterback.")
+    old = old.replace("2026-11-27T18:30:00Z", "2026-11-26T18:30:00Z")
+    assert parse_game_day_article(url, old, EVENT, CAPTURED, "PIT") is None
+    hypothetical = article(title, "If they go with Mason Rudolph starting at quarterback, the plan changes.")
+    assert parse_game_day_article(url, hypothetical, EVENT, CAPTURED, "PIT") is None

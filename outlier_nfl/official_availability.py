@@ -37,8 +37,9 @@ class _NewsHtml(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
-        if tag == "a" and values.get("href"):
-            self.links.append(values["href"])
+        href = values.get("href")
+        if tag == "a" and href:
+            self.links.append(href)
         if tag == "script" and values.get("type") == "application/ld+json":
             self._script = []
 
@@ -61,7 +62,9 @@ class _NewsHtml(HTMLParser):
 def fetch_official_page(url: str) -> str:
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urlopen(request, timeout=7) as response:
-        if urlsplit(response.geturl()).hostname not in _NEWS_HOSTS:
+        effective = urlsplit(response.geturl())
+        if (effective.scheme != "https" or effective.hostname not in _NEWS_HOSTS
+                or effective.hostname != urlsplit(url).hostname):
             raise ValueError("Official news page redirected outside the supported hosts")
         return response.read(3_000_000).decode("utf-8", errors="replace")
 
@@ -96,6 +99,7 @@ def parse_game_day_article(
         published = try_parse_utc(article.get("datePublished"))
         modified = try_parse_utc(article.get("dateModified")) or published
         if (not published or not modified or not published <= modified <= captured
+                or to_eastern_date(published) != to_eastern_date(kickoff)
                 or to_eastern_date(modified) != to_eastern_date(kickoff)):
             continue
         body = unescape(article["articleBody"])
@@ -108,8 +112,8 @@ def parse_game_day_article(
             active = re.findall(
                 r"|".join((
                     r"\bback ([A-Z][A-Za-z.\x27-]*(?: [A-Z][A-Za-z.\x27-]*){1,3}) is officially poised to make his return to game action",
-                    r"\bwith ([A-Z][A-Za-z.\x27-]*(?: [A-Z][A-Za-z.\x27-]*){1,3}) starting at quarterback",
-                )), body,
+                    rf"^(?:The )?{re.escape(nicknames[club])} head into today[^\r\n.]*? with ([A-Z][A-Za-z.\x27-]*(?: [A-Z][A-Za-z.\x27-]*){{1,3}}) starting at quarterback\.",
+                )), body, flags=re.MULTILINE,
             )
             names = [(club, name, "active") for pair in active for name in pair if name]
             starters = [(club, pair[1]) for pair in active if pair[1]]

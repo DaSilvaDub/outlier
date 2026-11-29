@@ -1097,7 +1097,7 @@ class NflPipeline:
         before_week: int | None,
         props_dict: list[dict[str, Any]],
         scripts_records: list[dict[str, Any]],
-        publication_evidence: dict[str, Any] | None,
+        publication_evidence: dict[str, Any] | None = None,
         external_metrics: list[dict[str, Any]],
         usage_players: list[dict[str, Any]],
         weather_records: list[dict[str, Any]],
