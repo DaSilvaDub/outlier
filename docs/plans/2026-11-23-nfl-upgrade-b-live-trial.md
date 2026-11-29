@@ -159,3 +159,14 @@ never applied**: pillars, deltas, caps, VALIDATED, stakes, gates and `stop_crite
 unchanged, and a test pins that a card is identical with the feeds present, absent or empty.
 Design: `docs/plans/2026-11-29-nfl-outlier-feeds-shadow-design.md`. Promoting any of it to an
 applied gate needs calibration evidence and a recorded decision after the review.
+
+## Note 2026-11-29: shadow games-played count (no change to the trial)
+
+Each best-bets pick now carries `shadow.games_played`: the player's real regular-season game count
+from nflverse and the `base_p` it would give. It is **recorded, never applied**. Reason: with no
+usage or NGS profile (usage needs 2 games and skips quarterbacks) the historical pillar shrinks a
+season hit rate as a full assumed 17-game window, so a 100% rate over 1-3 games reads as strong
+evidence (for example Anthony Richardson Sr. INT UNDER: base 0.750, 0.483 with his 2 real games).
+Replaying the 2026-11-29 card's saved inputs, 183 of 5,720 picks (23 players) would move by more
+than 5 points. Picks, `final_p`, pillars, caps, VALIDATED and stakes are unchanged, and a test pins
+that. Applying it is a scoring change and needs a recorded decision after the review.
