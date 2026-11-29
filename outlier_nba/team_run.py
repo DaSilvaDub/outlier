@@ -692,7 +692,15 @@ def run_team_shadow(
             for e in state["events"]
             if e.get("eventId") or e.get("id")
         ]
-        capture = fetch_outlier_feeds(client, event_ids)
+        team_ids = {
+            str(e.get("eventId") or e.get("id")): (
+                str((e.get("home") or {}).get("teamId") or ""),
+                str((e.get("away") or {}).get("teamId") or ""),
+            )
+            for e in state["events"]
+            if e.get("eventId") or e.get("id")
+        }
+        capture = fetch_outlier_feeds(client, event_ids, team_ids=team_ids)
         state["outlier_feeds"] = capture.feeds
         for name, payload in capture.raw.items():
             if payload:

@@ -53,6 +53,20 @@ class _FeedClient(fx.FakeClient):
             ]
         }
 
+    def fetch_team_injuries(self, league: str, team_id: str) -> dict[str, Any]:
+        return {
+            "players": [
+                {
+                    "playerId": "p1",
+                    "injury": {"status": "Out", "lastUpdated": "2026-10-21T12:00:00Z"},
+                },
+                {
+                    "playerId": "p2",
+                    "injury": {"status": "Questionable", "lastUpdated": "2026-10-21T13:00:00Z"},
+                },
+            ]
+        }
+
     def fetch_event_matchup(self, *_a: Any, **_k: Any) -> dict[str, Any]:
         return {
             "lineups": {
@@ -112,3 +126,23 @@ def test_fixture_runs_skip_the_feeds(tmp_path, games, promo):  # noqa: F811
     skipped = next(r for r in result.receipts if r.name == "outlier_feeds")
     assert skipped.status == "EMPTY" and not skipped.required
     assert not (_bundle(tmp_path, result) / "team_outlier_shadow.csv").exists()
+
+
+def test_live_run_carries_outlier_injuries_into_the_shadow_csv(tmp_path, games, promo):  # noqa: F811
+    probe = _run(tmp_path / "a", games, promo)
+    row = next(r for r in _rows(tmp_path / "a", probe) if r["model_prob"])
+    result = _run(
+        tmp_path / "b", games, promo, client=_FeedClient(row["outcome_id"], row["event_id"])
+    )
+
+    bundle = _bundle(tmp_path / "b", result)
+    rows = list(
+        csv.DictReader(io.StringIO((bundle / "team_outlier_shadow.csv").read_text("utf-8")))
+    )
+    hit = next(r for r in rows if r["event_id"] == row["event_id"])
+    assert (hit["inj_home_out"], hit["inj_home_uncertain"]) == ("1", "1")
+    assert (hit["inj_away_out"], hit["inj_away_uncertain"]) == ("1", "1")
+    assert hit["inj_latest_update"] == "2026-10-21T13:00:00Z"
+    assert (bundle / "raw" / "outlier_injuries.json").exists()
+    injuries = next(r for r in result.receipts if r.name == "outlier_injuries")
+    assert injuries.status == "OK" and not injuries.required
