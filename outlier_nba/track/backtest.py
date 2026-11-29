@@ -356,8 +356,14 @@ def run_backtest(
     tune_params: bool = True,
     market: Mapping[str, float] | None = None,
     market_lines: Mapping[str, Any] | None = None,
+    alt_eff: Mapping[str, tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
-    """Tune on seasons up to ``tune_season``, walk forward over everything, score the window."""
+    """Tune on seasons up to ``tune_season``, walk forward over everything, score the window.
+
+    ``alt_eff`` (ESPN game_id -> CTG (home, away) per-100) swaps the ridge's fitting target on the
+    games it covers. It goes to the tuning dataset and the scoring dataset alike, so tuning and
+    scoring see the same target; scoring still compares against full-game ESPN outcomes.
+    """
     from outlier_nba.ratings.possessions import build_dataset, describe
     from outlier_nba.track.tune import tune_all
 
@@ -368,9 +374,9 @@ def run_backtest(
     params = start_params or TeamParams()
     trails: dict[str, Any] = {}
     if tune_params:
-        tune_ds = build_dataset([g for g in games if g.season <= tune_season])
+        tune_ds = build_dataset([g for g in games if g.season <= tune_season], alt_eff)
         params, trails = tune_all(tune_ds, params, tune_season=tune_season)
-    ds = build_dataset(list(games))
+    ds = build_dataset(list(games), alt_eff)
     preds = walk_forward(ds, params)
     season_arr = np.array(ds.season)
     sim = run_sim(preds, season_arr >= tune_season, n_draws=n_draws, seed=seed)
@@ -393,6 +399,9 @@ def run_backtest(
             "n_draws": n_draws,
             "data": describe(ds),
             "noise_final": preds.noise.to_dict(),
+            "efficiency_source": "ctg" if alt_eff is not None else "espn",
         }
     )
+    if alt_eff is not None and ds.alt_home is not None:
+        report["data"]["alt_target_games"] = int(np.sum(~np.isnan(ds.alt_home)))
     return report
