@@ -47,6 +47,9 @@ NUMBER_PARAM_CANDIDATES = ("pageNumber", "page", "pageNo", "page_number")
 # EV+ feed. Verified live 2026-11-28 (docs/popular_ev_api_map.md): the path carries no league
 # and no query param filters by league (league/leagueId/leagues/leagueIds were all ignored).
 POSITIVE_EV_PATH = "/sportsdata/marketOpportunities/positiveEV"
+# Arbitrage tab. Same shape of problem: no params, every league in one list, and a league
+# param is ignored by the server (verified live 2026-11-28, docs/popular_ev_api_map.md §7).
+ARBITRAGE_PATH = "/sportsdata/marketOpportunities/arbitrage"
 # Keys seen in every opportunity's ``calculatedEV``. Passing one as ``devigMethod`` keeps only
 # that key and drops opportunities under +1% EV; an unknown value returns HTTP 502, which this
 # client treats as retryable, so values are validated before any request is made.
@@ -393,15 +396,31 @@ class OutlierApiClient:
         """
         query = _positive_ev_query(req_books, weights, min_books, devig_method)
         payload = self.fetch_json(POSITIVE_EV_PATH + (f"?{query}" if query else ""))
-        if league is None:
-            return payload
-        token = league.strip().upper()
-        kept = [
-            row
-            for row in payload.get("opportunities") or []
-            if isinstance(row, dict) and str(row.get("leagueId") or "").upper() == token
-        ]
-        return {**payload, "opportunities": kept}
+        return _filter_opportunities_by_league(payload, league)
+
+    def fetch_arbitrage(self, *, league: str | None = None) -> dict[str, Any]:
+        """The app's Arbitrage tab: ``{"opportunities": [...]}`` across every league.
+
+        Each opportunity has ``percent`` (the guaranteed return), the ``event``, and two ``bets``
+        legs with ``stake``/``profit`` and the book to place each at. The endpoint takes no
+        params and ignores a league param, so ``league`` is applied here after the fetch.
+        """
+        return _filter_opportunities_by_league(self.fetch_json(ARBITRAGE_PATH), league)
+
+
+def _filter_opportunities_by_league(
+    payload: dict[str, Any], league: str | None
+) -> dict[str, Any]:
+    """Keep only ``opportunities`` rows for ``league``; a copy, never mutating ``payload``."""
+    if league is None:
+        return payload
+    token = league.strip().upper()
+    kept = [
+        row
+        for row in payload.get("opportunities") or []
+        if isinstance(row, dict) and str(row.get("leagueId") or "").upper() == token
+    ]
+    return {**payload, "opportunities": kept}
 
 
 def _positive_ev_query(

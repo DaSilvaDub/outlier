@@ -31,6 +31,7 @@ import zlib
 from outlier_nfl.constants import (
     API_BASE_URL,
     APP_ORIGIN,
+    ARBITRAGE_ENDPOINT,
     BASE_DELAY_SECONDS,
     EVENT_INSIGHTS_ENDPOINT,
     EVENT_MARKETS_ENDPOINT,
@@ -368,6 +369,21 @@ def _extract_next_token_and_meta(payload: dict[str, Any]) -> tuple[str, dict[str
     if not token:
         token = str(payload.get("nextPageToken") or payload.get("pageToken") or "").strip()
     return token, meta
+
+
+def _filter_opportunities_by_league(
+    payload: dict[str, Any], league: str | None
+) -> dict[str, Any]:
+    """Keep only ``opportunities`` rows for ``league``; a copy, never mutating ``payload``."""
+    if league is None:
+        return payload
+    token = league.strip().upper()
+    kept = [
+        row
+        for row in payload.get("opportunities") or []
+        if isinstance(row, dict) and str(row.get("leagueId") or "").upper() == token
+    ]
+    return {**payload, "opportunities": kept}
 
 
 def _positive_ev_query(
@@ -781,12 +797,13 @@ class OutlierNflApiClient:
         """
         query = _positive_ev_query(req_books, weights, min_books, devig_method)
         payload = self.fetch_json(POSITIVE_EV_ENDPOINT + (f"?{query}" if query else ""))
-        if league is None:
-            return payload
-        token = league.strip().upper()
-        kept = [
-            row
-            for row in payload.get("opportunities") or []
-            if isinstance(row, dict) and str(row.get("leagueId") or "").upper() == token
-        ]
-        return {**payload, "opportunities": kept}
+        return _filter_opportunities_by_league(payload, league)
+
+    def fetch_arbitrage(self, league: str | None = LEAGUE_TOKEN) -> dict[str, Any]:
+        """Fetch the Arbitrage tab, filtered to ``league`` after the fetch (default NFL).
+
+        Each opportunity has ``percent`` (the guaranteed return), the ``event``, and two
+        ``bets`` legs with ``stake``/``profit`` and the book for each. The server takes no
+        params and returns every league, so pass ``league=None`` to keep them all.
+        """
+        return _filter_opportunities_by_league(self.fetch_json(ARBITRAGE_ENDPOINT), league)

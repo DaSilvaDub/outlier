@@ -50,6 +50,8 @@ MARKET_DETAIL_ENDPOINT: str = "/sportsdata/markets/{market_id}"
 POPULAR_BETS_ENDPOINT: str = "/sportsdata/leagues/{league}/popularBets"
 # EV+ tab (``/pro/ev``). No league in the path and no server-side league filter.
 POSITIVE_EV_ENDPOINT: str = "/sportsdata/marketOpportunities/positiveEV"
+# Arbitrage tab (``/pro/arbitrage``). No params; every league in one list, league param ignored.
+ARBITRAGE_ENDPOINT: str = "/sportsdata/marketOpportunities/arbitrage"
 # ``calculatedEV`` keys; an unknown ``devigMethod`` answers HTTP 502 (which the client retries).
 DEVIG_METHODS: frozenset[str] = frozenset(
     {"MULTIPLICATIVE", "ADDITIVE", "POWER", "SHIN", "PROBIT", "WORSTCASE", "AVERAGE"}

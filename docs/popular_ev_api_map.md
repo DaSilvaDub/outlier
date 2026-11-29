@@ -161,6 +161,11 @@ opportunities[]:
 The page also fetches `/sportsdata/events/{eventId}` once per opportunity, but each
 row already embeds `event`, so those calls look redundant for a client.
 
+Client support: `OutlierApiClient.fetch_arbitrage(league=None)` and
+`OutlierNflApiClient.fetch_arbitrage(league="NFL")` return this payload, applying the
+league filter after the fetch (pass `league=None` on the NFL client to keep all
+leagues). Boosts and Middle Bets have no fetchers yet because their row shapes are unknown.
+
 **Boosts** (`promos`) and **Middle Bets** returned `{ "promos": [] }` and
 `{ "opportunities": [] }`, so their row shapes are **unknown**. This may be a quiet slate
 rather than a permanent state; re-probe when the app's Boosts or Middle Bets page shows
