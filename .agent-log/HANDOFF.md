@@ -8830,3 +8830,11 @@ this sandbox cannot import.
 - Files: availability.py, best_bets.py, pipeline.py, evidence documentation and availability tests.
 - Outlier team injury records are captured for scoped pregame events. Official NFL and club source attestations resolve availability at candidate scope.
 - Next: connect an upstream extractor for official game-day announcements and validate an upcoming live capture. Starter evidence is archived separately.
+
+
+## NFL official news collection
+
+- Base: 0047f2d. Branch: fix/nfl-publication-evidence (PR #429).
+- Files: official_availability.py, pipeline.py, evidence documentation and collector tests.
+- Collector reads NFL news and the Denver and Pittsburgh club indexes in the two-hour pregame window. It archives admitted articles, maps explicit player statuses, and preserves starter evidence separately.
+- Next: verify a naturally timed live pregame capture and extend club sources if needed.

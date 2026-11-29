@@ -27,6 +27,7 @@ if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
 from outlier_nfl.availability import capture_outlier_injuries
+from outlier_nfl.official_availability import collect_official_availability
 from outlier_nfl.api import IncompletePaginationError, OutlierNflApiClient
 from outlier_nfl.archive import record_run
 from outlier_nfl.constants import (
@@ -492,6 +493,12 @@ class NflPipeline:
                 evidence["outlier_injuries"] = capture_outlier_injuries(
                     slate_events, fetch_injuries, self.clock,
                 )
+                official = collect_official_availability(
+                    slate_events, (prop.to_dict() for prop in all_player_props), self.clock,
+                )
+                for field, rows in official.items():
+                    if rows:
+                        evidence[field] = [*evidence.get(field, []), *rows]
         if evidence:
             writer.stage_json("raw/publication_evidence.json", evidence)
 
