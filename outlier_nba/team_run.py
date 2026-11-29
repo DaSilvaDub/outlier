@@ -26,6 +26,7 @@ import structlog
 from outlier_nba.identity import resolve_team
 from outlier_nba.ingest import outlier as ingest
 from outlier_nba.ingest.espn import GameRow, load_games
+from outlier_nba.outlier_feeds import fetch_outlier_feeds, shadow_csv
 from outlier_nba.market.devig import american_to_prob
 from outlier_nba.pipeline import NbaPipeline, PipelineResult, Stage
 from outlier_nba.pricing import blend, team_markets
@@ -670,6 +671,28 @@ def run_team_shadow(
             ),
         )
 
+    def outlier_feeds(
+        ctx: RunContext, writer: RunWriter, state: dict[str, Any]
+    ) -> StageReceipt | list[StageReceipt]:
+        # Shadow only: live pregame runs, because these are snapshots that cannot be replayed as of
+        # an earlier time. Optional receipts; read by nothing but team_outlier_shadow.csv.
+        state["outlier_feeds"] = None
+        if ctx.mode != "live":
+            return receipt(
+                "outlier_feeds", "EMPTY", required=False, reason=f"skipped: {ctx.mode} run"
+            )
+        event_ids = [
+            str(e.get("eventId") or e.get("id"))
+            for e in state["events"]
+            if e.get("eventId") or e.get("id")
+        ]
+        capture = fetch_outlier_feeds(client, event_ids)
+        state["outlier_feeds"] = capture.feeds
+        for name, payload in capture.raw.items():
+            if payload:
+                writer.stage_json(f"raw/outlier_{name}.json", payload)
+        return capture.receipts
+
     def price(ctx: RunContext, writer: RunWriter, state: dict[str, Any]) -> StageReceipt:
         records = state["records"]
         state["shadow_rows"] = []  # the ledger stage reads this even when nothing was priced
@@ -690,6 +713,8 @@ def run_team_shadow(
         )
         state["shadow_rows"] = rows
         writer.stage_text("team_shadow.csv", rows_to_csv(rows))
+        if state.get("outlier_feeds") is not None:
+            writer.stage_text("team_outlier_shadow.csv", shadow_csv(rows, state["outlier_feeds"]))
         ladders = fair_ladders(event_teams(state["events"], records), draws_by_event)
         writer.stage_text(
             "team_fair_ladders.csv",
@@ -738,6 +763,7 @@ def run_team_shadow(
         Stage("feeds", True, feeds),
         Stage("team_state", True, team_state),
         Stage("normalize", True, normalize),
+        Stage("outlier_feeds", False, outlier_feeds),
         Stage("price_team_markets", True, price),
     ]
     if ledger_db is not None:
