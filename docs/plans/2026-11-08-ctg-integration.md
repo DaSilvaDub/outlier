@@ -1088,6 +1088,8 @@ CTG per-100 excludes garbage time, while scores and totals do not. The OOS level
 
 ### Task 12: Pre-registered evaluation (run only after data access is settled)
 
+**Status: DONE as a pilot (2026-11-29).** Run on 2025-26 only (rules 1, 2 and 4; rule 3 not run, no SBRO overlap), untuned and tuned, with `outlier_nba/track/ctg_ab.py`. Result: **CTG target not adopted** (rules 1 and 2 fail in every window). Write-up: `docs/nba/phase2d-ctg-target.md`. Still open: a full multi-season decision needs earlier-season CTG logs (Task 0).
+
 **Files:**
 - Create: `docs/nba/phase2d-ctg-target.md`
 
@@ -1115,6 +1117,8 @@ Run them `--no-tune` first, so the arms differ only in the target. Then run with
 **Step 4:** Commit: `git commit -m "docs(nba): CTG garbage-filtered target - pre-registered A/B result"`
 
 ### Task 13: Forward-captured season snapshots as diagnostics (optional, after Task 12)
+
+**Status: DONE (2026-11-29), `8a3d585`.** `outlier_nba/ctg_diag.py` plus `team_run.ratings_rows`; tests in `tests/test_nba_ctg_diag.py`. Verified only on synthetic fixtures: no real SUMMARY or FOURFACTORS capture exists yet, so the columns are blank in practice. The Task 0 condition (ongoing manual exports) is still undecided.
 
 Only if Task 0 allows ongoing manual exports. A weekly `FOURFACTORS` + `SUMMARY` import becomes a timestamped snapshot series. Add **diagnostic-only** columns to `team_ratings.csv` through `ratings_rows` in `team_run.py:187`: `ctg_net_raw`, `ctg_l2w_net_raw`, `ctg_asof`, `ctg_gp`. They are read with `snapshot_asof` for the slate date. Columns stay blank when no snapshot exists. **They change no probability.**
 
