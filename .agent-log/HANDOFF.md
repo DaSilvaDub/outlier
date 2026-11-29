@@ -8793,3 +8793,11 @@ this sandbox cannot import.
 - Skill implementation 3c821d3 in nba-master-betting-pipeline PR https://github.com/DaSilvaDub/nba-master-betting-pipeline/pull/1. The generator uses the date-driven Outlier shadow team engine and issues a zero-stake NO BET card.
 - November 29 staging verified 11 matching pre-tip reports across Desktop and mounted Drive, including 10 matchup reports at 50,000 draws. The retrieval verifier checked both immutable snapshots.
 - Runner hooks installed in the existing canonical Windows task entry points. Originals backed up under %LOCALAPPDATA%\outlier\runner-backups\nba-pregame-20261128. The first scheduled production run and subsequent nightly retrieval are pending.
+
+## NBA pregame odds capture
+
+- **Last implementation commit** `289f2df5a75ba3513cefc19923b2f7901b543e67`
+- **Files touched** NBA slate CLI and odds ingestion, slate report source labels, scheduled team report ordering, documentation and regression tests.
+- **Pull request** https://github.com/DaSilvaDub/outlier/pull/425
+- **Verification** 99 focused tests passed. Outlier supplied all three November 28 game boards in replay and both upcoming game boards in a live capture.
+- **Next steps** Merge and sync the canonical checkout before the scheduled task uses the change. OddsTrader returned HTTP 403 in the automated check. The independent prop publication still requires its own quote verification.
