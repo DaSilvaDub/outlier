@@ -41,6 +41,9 @@ SHADOW_FIELDS: tuple[str, ...] = (
     "ev_multiplicative",
     "fair_american",
     "vig",
+    "ev_bet_book",
+    "ev_bet_american",
+    "ev_offers",
     "arb_percent",
     "insight_hit_rate",
     "insight_split",
@@ -62,14 +65,34 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _shin_ev(row: Mapping[str, Any]) -> float:
+    ev = _mapping(_mapping(row.get("calculatedEV")).get("SHIN")).get("ev")
+    return float(ev) if isinstance(ev, (int, float)) and not isinstance(ev, bool) else float("-inf")
+
+
 def _index_ev(payload: Mapping[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+    """One entry per outcome: the best offer by SHIN EV.
+
+    Each opportunity is one bettable book's price on an outcome (its ``books`` names that book
+    and ``odds`` carries the price and max bet), so an outcome repeats once per book. Keeping the
+    last row would depend on feed order; the best offer, with how many books quote it, does not.
+    """
+    best: dict[str, Mapping[str, Any]] = {}
+    offers: dict[str, int] = {}
     for row in payload.get("opportunities") or []:
         if not isinstance(row, Mapping) or not row.get("outcomeId"):
             continue
+        key = str(row["outcomeId"])
+        offers[key] = offers.get(key, 0) + 1
+        if key not in best or _shin_ev(row) > _shin_ev(best[key]):
+            best[key] = row
+    out: dict[str, Any] = {}
+    for key, row in best.items():
         calc = _mapping(row.get("calculatedEV"))
         stats = _mapping(row.get("devigOddsStatistics"))
-        out[str(row["outcomeId"])] = {
+        price = _mapping(row.get("odds"))
+        books = _mapping(row.get("books"))
+        out[key] = {
             "methods": {
                 str(m): {"ev": v.get("ev"), "kelly": v.get("kelly")}
                 for m, v in calc.items()
@@ -78,6 +101,10 @@ def _index_ev(payload: Mapping[str, Any]) -> dict[str, Any]:
             "fair_american": _mapping(row.get("deVigOdds")).get("american"),
             "vig": row.get("vig"),
             "ref_books": list(stats.get("books") or []),
+            "bet_book": next(iter(books), None),
+            "bet_american": price.get("american"),
+            "max_bet": price.get("maxBet"),
+            "n_offers": offers[key],
         }
     return out
 
@@ -265,6 +292,9 @@ def shadow_columns(row: Mapping[str, Any], feeds: Mapping[str, Any] | None) -> d
     put("ev_multiplicative", mult.get("ev"))
     put("fair_american", ev.get("fair_american"))
     put("vig", ev.get("vig"))
+    put("ev_bet_book", ev.get("bet_book"))
+    put("ev_bet_american", ev.get("bet_american"))
+    put("ev_offers", ev.get("n_offers"))
     put("arb_percent", _mapping((feeds.get("arbitrage") or {}).get(outcome_id)).get("percent"))
     put("insight_hit_rate", insight.get("hit_rate"))
     put("insight_split", insight.get("split_type"))

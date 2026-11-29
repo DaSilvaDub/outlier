@@ -175,3 +175,46 @@ def test_a_client_without_the_feed_methods_fails_soft():
     assert set(_status(capture).values()) == {"FAILED"}
     assert all(not r.required for r in capture.receipts)
     assert capture.feeds["popular"] == {} and capture.feeds["insight"] == {}
+
+
+def _offer(book, odds, shin_ev, max_bet):
+    return {
+        "outcomeId": "o1", "marketType": "PLAYER_PROP", "vig": 0.05,
+        "deVigOdds": {"american": "-158"},
+        "calculatedEV": {"SHIN": {"ev": shin_ev, "kelly": shin_ev / 2}},
+        "devigOddsStatistics": {"books": ["PS3838"]},
+        "books": {book: {"american": odds}},
+        "odds": {"american": odds, "maxBet": max_bet},
+    }
+
+
+def test_ev_keeps_the_best_offer_when_several_books_quote_the_same_outcome():
+    ev = {"opportunities": [
+        _offer("NOVIG", "-138", 0.0069, 58.0),
+        _offer("PROPHETX", "-136", 0.0134, 200.0),
+        _offer("BETRIVERS", "-140", 0.0020, 100.0),
+    ]}
+    client = _client()
+    client.fetch_positive_ev.return_value = ev
+
+    row = fetch_outlier_feeds(client, ["E1"]).feeds["ev"]["o1"]
+
+    assert row["methods"]["SHIN"]["ev"] == 0.0134
+    assert (row["bet_book"], row["bet_american"], row["max_bet"]) == ("PROPHETX", "-136", 200.0)
+    assert row["n_offers"] == 3
+
+
+def test_ev_best_offer_does_not_depend_on_row_order():
+    rows = [_offer("NOVIG", "-138", 0.0069, 58.0), _offer("PROPHETX", "-136", 0.0134, 200.0)]
+    forward, backward = _client(), _client()
+    forward.fetch_positive_ev.return_value = {"opportunities": rows}
+    backward.fetch_positive_ev.return_value = {"opportunities": rows[::-1]}
+
+    assert (fetch_outlier_feeds(forward, []).feeds["ev"]["o1"]
+            == fetch_outlier_feeds(backward, []).feeds["ev"]["o1"])
+
+
+def test_ev_rows_without_book_or_price_fields_still_index():
+    row = fetch_outlier_feeds(_client(), ["E1"]).feeds["ev"]["o1"]
+
+    assert row["bet_book"] is None and row["bet_american"] is None and row["n_offers"] == 1
