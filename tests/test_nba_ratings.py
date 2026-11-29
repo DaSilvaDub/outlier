@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -169,3 +170,37 @@ def test_integer_hyperparameters_do_not_zero_the_stress_penalty() -> None:
     few = ds.mask_before(int(ds.day.min()) + 1)
     fit = _fit(ds, few, lam=10, lam_mu=5, lam_h=100, lam_po=100)
     assert np.isfinite(fit.mu) and fit.h_stress == 0.0
+
+
+def test_alt_efficiency_defaults_to_none_and_changes_nothing() -> None:
+    ds = P.build_dataset([_game()])
+    assert ds.alt_home is None and ds.alt_away is None
+
+
+def test_alt_efficiency_replaces_only_matched_games_in_the_target() -> None:
+    a = _game(game_id="a")
+    b = _game(game_id="b", start_utc=START + timedelta(days=1))
+    ds = P.build_dataset([a, b], alt_eff={"a": (120.0, 90.0)})
+    assert ds.alt_home is not None and ds.alt_away is not None
+    assert ds.alt_home[0] == 120.0 and ds.alt_away[0] == 90.0
+    assert math.isnan(ds.alt_home[1]) and math.isnan(ds.alt_away[1])
+    assert _fit(ds).mu != _fit(P.build_dataset([a, b])).mu  # the target moved
+
+
+def test_alt_efficiency_survives_a_rebuild_from_a_subset() -> None:
+    games = [_game(game_id="a"), _game(game_id="b", start_utc=START + timedelta(days=1))]
+    ds = P.build_dataset(games[:1], alt_eff={"a": (120.0, 90.0), "b": (1.0, 1.0)})
+    assert ds.alt_home is not None and list(ds.alt_home) == [120.0]
+
+
+def test_alt_target_equal_to_espn_per100_reproduces_the_baseline_fit() -> None:
+    games = make_season(make_league(1), "2018-19", START, seed=3)
+    base_ds = P.build_dataset(games)
+    same = {
+        g.game_id: (h / p * 100.0, a / p * 100.0)
+        for g, h, a, p in zip(base_ds.games, base_ds.hp, base_ds.ap, base_ds.poss, strict=True)
+        if not math.isnan(p)
+    }
+    base, alt = _fit(base_ds), _fit(P.build_dataset(games, alt_eff=same))
+    assert alt.mu == pytest.approx(base.mu) and np.allclose(alt.off, base.off)
+    assert np.allclose(alt.deff, base.deff)
