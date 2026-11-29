@@ -8822,3 +8822,11 @@ this sandbox cannot import.
 - Files: best_bets.py, matchup.py, pipeline.py, trace_capture.py, documentation and focused tests.
 - Verified: 141 offline tests and the sealed Denver-Pittsburgh trace replay. The six archived validated props all held with zero exposure when evidence was absent.
 - Next: configure a trusted producer for the dated evidence input and validate the live feed. Game-line leans are research. Retain shadow status for new models until validation.
+
+
+## NFL availability source reconciliation
+
+- Branch: fix/nfl-publication-evidence, PR #429.
+- Files: availability.py, best_bets.py, pipeline.py, evidence documentation and availability tests.
+- Outlier team injury records are captured for scoped pregame events. Official NFL and club source attestations resolve availability at candidate scope.
+- Next: connect an upstream extractor for official game-day announcements and validate an upcoming live capture. Starter evidence is archived separately.

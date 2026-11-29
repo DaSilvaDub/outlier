@@ -26,6 +26,7 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None) if sys.stdout els
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
+from outlier_nfl.availability import capture_outlier_injuries
 from outlier_nfl.api import IncompletePaginationError, OutlierNflApiClient
 from outlier_nfl.archive import record_run
 from outlier_nfl.constants import (
@@ -176,9 +177,9 @@ class NflPipeline:
         if publication_evidence is not None and (
             not isinstance(publication_evidence, dict)
             or any(not isinstance(publication_evidence.get(key, []), list)
-                   for key in ("availability", "quotes"))
+                   for key in ("availability", "quotes", "starters"))
         ):
-            raise ValueError("Publication evidence must contain availability and quotes lists.")
+            raise ValueError("Publication evidence must contain lists for availability, quotes and starters when present.")
         now_dt = parse_utc(self.clock())
         now_utc = now_dt.isoformat()
         target_date = date or to_eastern_date(now_dt) or "2026-09-13"
@@ -483,6 +484,17 @@ class NflPipeline:
         writer.stage_json("raw/schedule.json", schedule_raw)
         writer.stage_json("raw/event_markets.json", raw_markets)
         writer.stage_json("raw/player_props.json", raw_props)
+        evidence = dict(publication_evidence or {})
+        if ctx.mode == "live" and self.inputs is None and publish:
+            client = self._get_client()
+            fetch_injuries = getattr(client, "fetch_team_injuries", None)
+            if callable(fetch_injuries):
+                evidence["outlier_injuries"] = capture_outlier_injuries(
+                    slate_events, fetch_injuries, self.clock,
+                )
+        if evidence:
+            writer.stage_json("raw/publication_evidence.json", evidence)
+
 
         # =====================================================================
         # 1.5 Per-matchup tape analysis, then consensus + calibration
@@ -754,7 +766,7 @@ class NflPipeline:
             before_week=before_week,
             props_dict=props_dict,
             scripts_records=scripts_to_records(matchup_scripts),
-            publication_evidence=(publication_evidence or {}) if ctx.mode != "fixture" else None,
+            publication_evidence=evidence if ctx.mode != "fixture" else None,
             external_metrics=external_metrics,
             usage_players=usage_players,
             weather_records=weather_records,

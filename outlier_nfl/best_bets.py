@@ -46,6 +46,8 @@ from datetime import datetime, timedelta
 from statistics import mean, median, pstdev
 from typing import Any, Iterable, Mapping
 
+from outlier_nfl.availability import official_game_day_status, outlier_injury_status
+from outlier_nfl.run_context import parse_utc
 from outlier_nfl.calibration import (
     compute_shrunk_empirical_model_p,
     effective_trials,
@@ -859,6 +861,33 @@ def _injury_weather(
     else:
         pillar.notes.append("injury report not loaded")
 
+    supplied = src.inputs.publication_evidence
+    captured = src.inputs.publication_capture_utc
+    if supplied is not None and captured:
+        decision = parse_utc(captured)
+        official, rows = official_game_day_status(supplied, {**prop, "team": team}, decision)
+        if official:
+            pillar.evidence["official_game_day"] = rows
+            if official == "active":
+                injury_ok = True
+                disqualified = False
+                is_questionable = False
+                pillar.notes.append("Official game-day active status supersedes weekly designations")
+            elif official == "inactive":
+                injury_ok = True
+                disqualified = True
+            else:
+                is_questionable = True
+                pillar.notes.append("Official game-day sources disagree")
+        else:
+            outlier_status = outlier_injury_status(supplied, prop, decision)
+            if outlier_status:
+                pillar.evidence["outlier_injury"] = outlier_status
+                if outlier_status["status"] in {"out", "doubtful", "questionable",
+                                                "injured reserve", "suspended"}:
+                    is_questionable = True
+                    pillar.notes.append("Outlier injury designation requires game-day confirmation")
+
     weather = src.weather.get(str(prop.get("event_id")))
     weather_ok = weather_verifies(weather)
     if weather:
@@ -1388,14 +1417,18 @@ def _publication_evidence_holds(
             and decision_utc - max_age <= captured <= decision_utc < expires
         )
 
+    official, _ = official_game_day_status(evidence, pick, decision_utc)
     availability = [
         row for row in evidence.get("availability", [])
-        if isinstance(row, Mapping) and current(row, timedelta(hours=24))
+        if isinstance(row, Mapping) and not row.get("kind")
+        and current(row, timedelta(hours=24))
         and all(row.get(k) == pick.get(k) for k in ("event_id", "team", "player_id"))
     ]
-    if not pick.get("player_id") or not availability or any(
+    if official in ("inactive", "conflict") or not pick.get("player_id"):
+        return "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"
+    if official is None and (not availability or any(
         row.get("status") != "active" for row in availability
-    ):
+    )):
         return "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"
 
     fields = ("event_id", "player_id", "market", "position", "scope", "line", "best_book")
@@ -1415,7 +1448,7 @@ def apply_publication_checks(
     """Apply official-card constraints after ranking the evidence-qualified props."""
     if inputs.publication_capture_utc is None:
         return  # Historical model evaluation retains its original policy.
-    from outlier_nfl.run_context import parse_utc, try_parse_utc
+    from outlier_nfl.run_context import try_parse_utc
 
     captured = parse_utc(inputs.publication_capture_utc)
     by_game: dict[str, float] = {}
