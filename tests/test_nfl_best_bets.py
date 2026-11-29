@@ -882,3 +882,30 @@ def test_publication_checks_hold_affected_rows_and_cap_exposure():
     ))
     assert post_kickoff["gaps"] == ["publication:PRE_GAME_CAPTURE_REQUIRED"]
     assert post_kickoff["stake_fraction"] == 0
+
+
+def test_publication_evidence_is_scoped_to_player_and_exact_price():
+    from datetime import datetime, timezone
+
+    from outlier_nfl.best_bets import _publication_evidence_holds
+
+    decision = datetime(2026, 11, 27, 19, 55, tzinfo=timezone.utc)
+    pick = {
+        "event_id": "den-pit", "team": "PIT", "player_id": "warren",
+        "market": "REC", "position": "OVER", "scope": "full_game",
+        "line": 1.5, "best_book": "HARDROCK", "best_odds": -110,
+    }
+    provenance = {
+        "observed_at": "2026-11-27T19:50:00Z", "expires_at": "2026-11-27T20:00:00Z",
+        "source": "fixture",
+    }
+    active = {**pick, **provenance, "status": "active"}
+    quote = {**pick, **provenance}
+    evidence = {"availability": [active], "quotes": [quote]}
+    assert _publication_evidence_holds(pick, evidence, decision) is None
+    evidence["availability"].append({**active, "player_id": "pittman", "status": "inactive"})
+    assert _publication_evidence_holds(pick, evidence, decision) is None
+    evidence["quotes"].append({**quote, "best_odds": -120})
+    assert _publication_evidence_holds(pick, evidence, decision) == "publication:EXACT_PRICE_UNVERIFIED"
+    evidence["availability"].append({**active, "status": "inactive"})
+    assert _publication_evidence_holds(pick, evidence, decision) == "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"

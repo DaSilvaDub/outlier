@@ -8814,3 +8814,27 @@ this sandbox cannot import.
 - Files: best_bets.py, pipeline.py, alt_floors.py, trace_capture.py and focused tests.
 - Landed in this branch: candidate-level publication checks, stake caps, and live alternate-floor inventory gating.
 - Next: integrate dated official availability and quote sources, and extend the exact-line checks to a decision-grade game-line publication path. Verify with a pinned Denver–Pittsburgh replay before release.
+
+
+## NFL publication evidence follow-up
+
+- Base: 089da957a8f0c761ba42d92ab5dd0608e12cc33b. Branch: fix/nfl-publication-evidence.
+- Files: best_bets.py, matchup.py, pipeline.py, trace_capture.py, documentation and focused tests.
+- Verified: 141 offline tests and the sealed Denver-Pittsburgh trace replay. The six archived validated props all held with zero exposure when evidence was absent.
+- Next: configure a trusted producer for the dated evidence input and validate the live feed. Game-line leans are research. Retain shadow status for new models until validation.
+
+
+## NFL availability source reconciliation
+
+- Branch: fix/nfl-publication-evidence, PR #429.
+- Files: availability.py, best_bets.py, pipeline.py, evidence documentation and availability tests.
+- Outlier team injury records are captured for scoped pregame events. Official NFL and club source attestations resolve availability at candidate scope.
+- Next: connect an upstream extractor for official game-day announcements and validate an upcoming live capture. Starter evidence is archived separately.
+
+
+## NFL official news collection
+
+- Base: 0047f2d. Branch: fix/nfl-publication-evidence (PR #429).
+- Files: official_availability.py, pipeline.py, evidence documentation and collector tests.
+- Collector reads NFL news and the Denver and Pittsburgh club indexes in the two-hour pregame window. It archives admitted articles, maps explicit player statuses, and preserves starter evidence separately.
+- Next: verify a naturally timed live pregame capture and extend club sources if needed.

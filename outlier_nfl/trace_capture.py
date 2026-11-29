@@ -25,7 +25,7 @@ CAPTURE_SCHEMA = 1
 _PLAIN_FIELDS = (
     "props", "run_date", "scripts", "external_metrics", "usage_players", "weather",
     "inactive_by_team", "questionable_by_team", "tapes", "as_of_utc", "before_week",
-    "publication_capture_utc", "publication_allowed",
+    "publication_capture_utc", "publication_allowed", "publication_evidence",
 )
 
 
@@ -60,6 +60,7 @@ def trace_inputs_from_dict(raw: dict[str, Any]) -> TraceInputs:
         before_week=int(before_week) if before_week is not None else None,
         publication_capture_utc=raw.get("publication_capture_utc"),
         publication_allowed=raw.get("publication_allowed", True),
+        publication_evidence=raw.get("publication_evidence"),
     )
 
 
