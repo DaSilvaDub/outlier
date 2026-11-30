@@ -49,7 +49,7 @@ def update_file_invariants(file_path: Path) -> bool:
     if INVARIANT_HEADER in content:
         # Replace existing invariants block
         new_content = re.sub(
-            r"HOUSE RULE — MLB PROP EXTRACTION & DRIVE SYNC INVARIANTS:.*?(?=\Z|\n\n#|\n\n##|\Z)",
+            r"HOUSE RULE — MLB PROP EXTRACTION & DRIVE SYNC INVARIANTS:.*?(?=\n\n|\Z)",
             COMMON_INVARIANTS_BLOCK,
             content,
             flags=re.DOTALL
