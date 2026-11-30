@@ -93,3 +93,6 @@ cache/
 /calibration/alerts/nfl_weekly_status.json
 /docs/remediation/
 /tmp_pytest/
+
+# NFL reports published by scheduled tasks (OUTLIER_NFL_REPORTS_DIR); see outlier_nfl/constants.py.
+/reports/NFL_generated/

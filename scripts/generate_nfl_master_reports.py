@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from outlier_nfl.constants import resolve_reports_dir  # noqa: E402
 from outlier_nfl.master_reports import generate_nfl_master_reports_for_date  # noqa: E402
 from outlier_nfl.utils import to_eastern_datetime  # noqa: E402
 
@@ -28,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--home", default=None, help="Optional home team filter for single-matchup run.")
     parser.add_argument("--run-type", default="manual", choices=["scheduled", "manual", "single_matchup"])
     parser.add_argument("--normalized-dir", type=Path, default=REPO_ROOT / "data" / "NFL" / "normalized")
-    parser.add_argument("--reports-dir", type=Path, default=REPO_ROOT / "reports" / "NFL")
+    parser.add_argument("--reports-dir", type=Path, default=resolve_reports_dir(REPO_ROOT / "reports" / "NFL"))
     args = parser.parse_args(argv)
 
     now_et = to_eastern_datetime(datetime.now(timezone.utc))

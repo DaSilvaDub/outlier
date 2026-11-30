@@ -22,6 +22,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $outlierRepo = "C:\Users\dasil\Dev\GitHub\outlier"
+# Scheduled runs publish NFL reports to an untracked folder so they never dirty the canonical checkout.
+if (-not $env:OUTLIER_NFL_REPORTS_DIR) { $env:OUTLIER_NFL_REPORTS_DIR = Join-Path $outlierRepo "reports\NFL_generated" }
 $python = "C:\Users\dasil\AppData\Local\Programs\Python\Python313\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }
 

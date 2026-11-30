@@ -31,6 +31,7 @@ import csv
 import datetime
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -333,7 +334,7 @@ def nfl_sources(repo_root: Path, slate_date: str) -> list[Source]:
     norm_dir = repo_root / "data" / "NFL" / "normalized"
     for pattern in (f"*_{slate_date}.*", "nfl_best_bets_latest.json", "summary_latest.json"):
         sources += [(f, "02_Full_Pipeline") for f in _files(norm_dir, pattern)]
-    rep_dir = repo_root / "reports" / "NFL"
+    rep_dir = Path(os.environ.get("OUTLIER_NFL_REPORTS_DIR", "").strip() or repo_root / "reports" / "NFL")
     for pattern in (
         f"{slate_date}_*",
         "Top_*.md",
