@@ -135,6 +135,8 @@ def verify_zip(run_dir: Path, zip_path: Path) -> None:
 
 def write_zip(run_dir: Path, zip_path: Path) -> None:
     """Write and verify ``zip_path`` via a temp file; the final name only appears if verified."""
+    if zip_path.exists():
+        raise ArchiveError(f"{zip_path.name} already exists; refusing to overwrite")
     tmp_path = zip_path.with_name(zip_path.name + ".tmp")
     try:
         with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
@@ -165,6 +167,11 @@ def _remove_tree(path: Path, retries: int = 5, delay: float = 0.5) -> None:
             time.sleep(delay * attempt)
 
 
+def _is_archived_shell(run: Path) -> bool:
+    """Empty folder left behind after archiving (sync filters can block removing it)."""
+    return (run.parent / f"{run.name}.zip").is_file() and not _run_files(run)
+
+
 def _candidates(
     today_root: Path, keep_days: int, now: datetime.datetime, sports: Iterable[str] | None
 ) -> list[tuple[str, Path]]:
@@ -183,6 +190,8 @@ def _candidates(
         baseline = next((p for p in reversed(runs) if (p / MANIFEST_NAME).is_file()), None)
         for run in runs:
             run_time = parse_run_time(run.name)
+            if _is_archived_shell(run):
+                continue
             if run != baseline and run_time is not None and run_time < cutoff:
                 found.append((sport_dir.name, run))
     return found
@@ -211,7 +220,12 @@ def _archive_one(
     else:
         _check_free_space(today_root, raw, min_free_gb, disk_usage)
         write_zip(run, zip_path)
-    _remove_tree(run)
+    try:
+        _remove_tree(run)
+    except OSError:
+        if _run_files(run):  # files still there: a real failure
+            raise
+        # only an empty folder the sync filter refuses to delete; the zip is verified
     return raw, zip_path.stat().st_size
 
 

@@ -217,3 +217,41 @@ def test_cli_dry_run_exit_zero_and_apply_error_exit_one(tmp_path, capsys):
 def test_cli_rejects_bad_keep_days(tmp_path, bad):
     with pytest.raises(SystemExit):
         arc.main(["--today-root", str(tmp_path), "--keep-days", bad])
+
+
+def test_write_zip_refuses_to_overwrite_existing_zip(tmp_path):
+    run = _seed_run(tmp_path, "Run_2026-11-09_043025")
+    zip_path = tmp_path / "Older_Data" / "NFL" / "Run_2026-11-09_043025.zip"
+    zip_path.write_bytes(b"keep me")
+
+    with pytest.raises(arc.ArchiveError):
+        arc.write_zip(run, zip_path)
+
+    assert zip_path.read_bytes() == b"keep me"
+
+
+def test_empty_leftover_folder_with_zip_is_not_a_candidate(tmp_path):
+    old = _seed_run(tmp_path, "Run_2026-11-09_043025")
+    _seed_run(tmp_path, "Run_2026-11-29_163142")
+    _apply(tmp_path)
+    old.mkdir()  # simulate the shell a sync filter would not let us delete
+
+    summary = _apply(tmp_path)
+
+    assert summary.planned == 0 and summary.errors == []
+
+
+def test_undeletable_empty_folder_after_verified_zip_counts_as_zipped(tmp_path, monkeypatch):
+    old = _seed_run(tmp_path, "Run_2026-11-09_043025")
+    _seed_run(tmp_path, "Run_2026-11-29_163142")
+
+    def fake_remove(path, **_k):
+        for f in sorted(path.rglob("*"), reverse=True):
+            f.unlink() if f.is_file() else f.rmdir()
+        raise PermissionError("[WinError 5] Access is denied")
+
+    monkeypatch.setattr(arc, "_remove_tree", fake_remove)
+    summary = _apply(tmp_path)
+
+    assert summary.zipped == 1 and summary.errors == []
+    assert old.is_dir() and not any(old.iterdir())
