@@ -47,6 +47,8 @@ The NFL subsystem within this repository is the primary source of original quant
 
 `C:\Users\dasil\Dev\GitHub\outlier\reports\NFL\`
 
+`C:\Users\dasil\Dev\GitHub\outlier\reports\NFL_generated\` (scheduled NFL runs publish here since PR #445; check this folder first, then the one above)
+
 Retrieve applicable files matching the audited slate.
 
 | Filename Pattern | Audit Purpose |
@@ -495,6 +497,8 @@ Search these locations:
 **Priority 3 â€” Original NFL Engine Reports**
 
 `C:\Users\dasil\Dev\GitHub\outlier\reports\NFL\`
+
+`C:\Users\dasil\Dev\GitHub\outlier\reports\NFL_generated\` (scheduled NFL runs publish here since PR #445; check this folder first, then the one above)
 
 **Priority 4 â€” Original Normalized NFL Payloads**
 
@@ -1044,6 +1048,8 @@ Use original historical NFL datasets and archived predictions to evaluate propos
 
 `C:\Users\dasil\Dev\GitHub\outlier\reports\NFL\`
 
+`C:\Users\dasil\Dev\GitHub\outlier\reports\NFL_generated\` (scheduled NFL runs publish here since PR #445; check this folder first, then the one above)
+
 `C:\Users\dasil\Dev\GitHub\outlier\reports\NFL\05_Audits\`
 
 `C:\Users\dasil\Dev\GitHub\Sports_Analytics\Sports_Analytics\01_Active\NFL_Active\`
@@ -1418,6 +1424,8 @@ Do not describe an incomplete audit or failed configuration update as fully succ
 3. Recover missing reports from the original NFL engine:
 
    `C:\Users\dasil\Dev\GitHub\outlier\reports\NFL\`
+
+`C:\Users\dasil\Dev\GitHub\outlier\reports\NFL_generated\` (scheduled NFL runs publish here since PR #445; check this folder first, then the one above)
 
 4. Retrieve the original candidate exports from:
 
