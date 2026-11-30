@@ -26,16 +26,10 @@ try {
         exit 2
     }
 
-    # Report verification is separate from research-ledger maintenance.
-    $verifyPregame = Join-Path $env:USERPROFILE ".gemini\config\skills\nba-master-betting-pipeline\scripts\verify_pregame_delivery.py"
-    $pregameVerified = $false
-    if (Test-Path -LiteralPath $verifyPregame -PathType Leaf) {
-        & $python $verifyPregame --date $Date
-        $pregameVerified = $LASTEXITCODE -eq 0
-    }
-    if (-not $pregameVerified) {
-        Write-Warning "NBA pregame evidence is unavailable or unverified for $Date."
-    }
+    # The generator verifies pre-tip evidence and final boxes before writing a report.
+    $reportAudit = Join-Path $outlierRepo "scripts\generate_scheduled_nba_audit.py"
+    & $python $reportAudit --date $Date
+    $reportAuditComplete = $LASTEXITCODE -eq 0
 
     # 1. Automated Scoreboard Health Verification (02:30 AM ET cron check)
     $healthCheckPy = Join-Path $outlierRepo "scripts\verify_espn_boxscore_health.py"
@@ -80,11 +74,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "organize_desktop_today.py failed with exit code $LASTEXITCODE" }
     }
 
-    if (-not $pregameVerified) {
+    if (-not $reportAuditComplete) {
         Write-Warning "NBA research maintenance finished for $Date. Scheduled report audit incomplete."
         exit 3
     }
-    Write-Output "[$(Get-Date -Format 'o')] NBA pregame evidence verified and research maintenance finished for $Date."
+    Write-Output "[$(Get-Date -Format 'o')] NBA report audit and research maintenance finished for $Date."
 }
 catch {
     Write-Error "[$(Get-Date -Format 'o')] NBA Nightly Postgame Audit failed: $_"
