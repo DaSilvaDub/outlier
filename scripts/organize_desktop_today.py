@@ -48,7 +48,7 @@ from outlier_scrapers.publication_hold import (  # noqa: E402
     publication_hold_active,
 )
 
-DESKTOP_TODAY = Path(r"C:\Users\dasil\Desktop\Today")
+DESKTOP_TODAY = Path(r"C:\Users\dasil\OneDrive\Desktop\Today")
 DRIVE_ROOTS = [
     Path(r"G:\My Drive\today"),
     Path(r"C:\Users\dasil\My Drive (dasilvadub@gmail.com)\today"),
@@ -316,7 +316,10 @@ def nba_sources(repo_root: Path, slate_date: str) -> list[Source]:
             if (
                 data.get("slate_date") != slate_date
                 or data.get("after_rows") != verify_nba_csv(pack, slate_date)
-                or ("csv_sha256" in data and data["csv_sha256"] != hashlib.sha256(pack.read_bytes()).hexdigest())
+                or (
+                    "csv_sha256" in data
+                    and data["csv_sha256"] != hashlib.sha256(pack.read_bytes()).hexdigest()
+                )
             ):
                 raise OrganizerError(f"NBA summary disagrees with CSV or slate date: {summary}")
         except (OSError, ValueError, TypeError) as exc:
@@ -331,7 +334,12 @@ def nfl_sources(repo_root: Path, slate_date: str) -> list[Source]:
     for pattern in (f"*_{slate_date}.*", "nfl_best_bets_latest.json", "summary_latest.json"):
         sources += [(f, "02_Full_Pipeline") for f in _files(norm_dir, pattern)]
     rep_dir = repo_root / "reports" / "NFL"
-    for pattern in (f"{slate_date}_*", "Top_*.md", "Alt_Floors_latest.md", "Matchup_Boost_Rankings.csv"):
+    for pattern in (
+        f"{slate_date}_*",
+        "Top_*.md",
+        "Alt_Floors_latest.md",
+        "Matchup_Boost_Rankings.csv",
+    ):
         sources += [
             (f, "05_Audits" if "audit" in f.name.lower() else "04_Reports")
             for f in _files(rep_dir, pattern)
@@ -372,7 +380,9 @@ def ncaa_sources(repo_root: Path, cfb_root: Path, slate_date: str) -> list[Sourc
         d_rep = cfb_root / "data" / "reports" / d
         sources += [(f, _cfb_report_subdir(f)) for f in _files(d_rep)]
         sources += [(f, "03_Early_Pipeline") for f in _files(d_rep / "snapshots")]
-    sources += [(f, "05_Audits") for f in _files(cfb_root / "docs" / "scorecards", "lessons_learned.md")]
+    sources += [
+        (f, "05_Audits") for f in _files(cfb_root / "docs" / "scorecards", "lessons_learned.md")
+    ]
     return sources
 
 
@@ -409,7 +419,10 @@ def populate_sport_deliverables(
         if sp == "NBA":
             for src, subdir in sources:
                 dst = fresh / subdir / src.name
-                if hashlib.sha256(dst.read_bytes()).digest() != hashlib.sha256(src.read_bytes()).digest():
+                if (
+                    hashlib.sha256(dst.read_bytes()).digest()
+                    != hashlib.sha256(src.read_bytes()).digest()
+                ):
                     raise OrganizerError(f"NBA destination differs from source: {dst}")
                 if dst.suffix.lower() == ".csv":
                     verify_nba_csv(dst, slate_date)
@@ -420,7 +433,11 @@ def populate_sport_deliverables(
                 if (
                     summary_data.get("slate_date") != slate_date
                     or summary_data.get("after_rows") != verify_nba_csv(pack, slate_date)
-                    or ("csv_sha256" in summary_data and summary_data["csv_sha256"] != hashlib.sha256(pack.read_bytes()).hexdigest())
+                    or (
+                        "csv_sha256" in summary_data
+                        and summary_data["csv_sha256"]
+                        != hashlib.sha256(pack.read_bytes()).hexdigest()
+                    )
                 ):
                     raise OrganizerError(f"NBA destination summary disagrees with CSV: {summary}")
     return copied
