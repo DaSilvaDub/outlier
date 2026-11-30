@@ -613,7 +613,10 @@ class NflPipeline:
                     latest=False,
                 )
                 logger.info("Usage: %d profiles, %d signals", len(profiles), len(usage))
-                try:  # shadow only: a failure here never touches usage or the card
+                # Gate nflverse_games_played (on by default since 2026-11-29) reads this
+                # index, so a failure here does not stop the run but does send the card back
+                # to the assumed 17-game window; audit.games_played_shadow.loaded says which.
+                try:
                     games_index = games_played_index(
                         fetch_player_weeks(ctx.season, self.inputs.fetch_rows)
                         if self.inputs is not None else fetch_player_weeks(ctx.season),
