@@ -15,6 +15,8 @@ $ErrorActionPreference = "Stop"
 #   powershell -ExecutionPolicy Bypass -File scripts\run_nfl_weekly_snapshots.ps1 -Install
 
 $repoRoot = "C:\Users\dasil\Dev\GitHub\outlier"
+# Scheduled runs publish NFL reports to an untracked folder so they never dirty the canonical checkout.
+if (-not $env:OUTLIER_NFL_REPORTS_DIR) { $env:OUTLIER_NFL_REPORTS_DIR = Join-Path $repoRoot "reports\NFL_generated" }
 $alertsDir = Join-Path $repoRoot "calibration\alerts"
 $statusPath = Join-Path $alertsDir "nfl_weekly_status.json"
 $scriptPath = Join-Path $repoRoot "scripts\run_nfl_weekly_snapshots.ps1"

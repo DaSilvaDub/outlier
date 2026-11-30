@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 from typing import Any, Mapping, Sequence
 
+from outlier_nfl.constants import resolve_reports_dir
 from outlier_nfl.utils import safe_read_json
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -422,7 +423,7 @@ def generate_nfl_master_reports_for_date(
     norm_dir = (
         Path(normalized_dir) if normalized_dir else (REPO_ROOT / "data" / "NFL" / "normalized")
     )
-    rep_dir = Path(reports_dir) if reports_dir else (REPO_ROOT / "reports" / "NFL")
+    rep_dir = Path(reports_dir) if reports_dir else resolve_reports_dir(REPO_ROOT / "reports" / "NFL")
     rep_dir.mkdir(parents=True, exist_ok=True)
 
     # Also write to top-level reports/ when using the repo's default reports/NFL directory

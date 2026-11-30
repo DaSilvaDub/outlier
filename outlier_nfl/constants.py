@@ -7,6 +7,24 @@ outlier_scrapers.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+# Where NFL reports (alt floors, matchup rankings, game scripts, weekly cards) are
+# published. Scheduled tasks set OUTLIER_NFL_REPORTS_DIR to an untracked folder so a
+# run never rewrites tracked files in the canonical checkout.
+REPORTS_DIR_ENV: str = "OUTLIER_NFL_REPORTS_DIR"
+DEFAULT_REPORTS_DIR: str = "reports/NFL"
+
+
+def resolve_reports_dir(default: Path | str | None = None) -> Path:
+    """``OUTLIER_NFL_REPORTS_DIR`` when set, else ``default`` (or ``reports/NFL``)."""
+    override = os.environ.get(REPORTS_DIR_ENV, "").strip()
+    if override:
+        return Path(override)
+    return Path(default) if default is not None else Path(DEFAULT_REPORTS_DIR)
+
+
 # Outlier API Base Configuration
 API_BASE_URL: str = "https://api.outlier.bet"
 APP_ORIGIN: str = "https://app.outlier.bet"

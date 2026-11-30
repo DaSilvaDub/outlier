@@ -31,6 +31,7 @@ from outlier_nfl.official_availability import collect_official_availability
 from outlier_nfl.api import IncompletePaginationError, OutlierNflApiClient
 from outlier_nfl.archive import record_run
 from outlier_nfl.constants import (
+    resolve_reports_dir,
     MARKET_TYPE_GAMELINE,
     MARKET_TYPE_TEAM_PROP,
 )
@@ -1004,7 +1005,7 @@ class NflPipeline:
             "errors": errors + ([best_bets["error"]] if best_bets.get("error") else []),
         }
 
-        report_root = Path(reports_dir) if reports_dir is not None else Path("reports/NFL")
+        report_root = Path(reports_dir) if reports_dir is not None else resolve_reports_dir()
         # Optional Game Script Generation — one markdown file per matchup
         if generate_game_script and all_game_lines:
             try:
