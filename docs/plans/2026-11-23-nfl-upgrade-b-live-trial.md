@@ -170,3 +170,26 @@ evidence (for example Anthony Richardson Sr. INT UNDER: base 0.750, 0.483 with h
 Replaying the 2026-11-29 card's saved inputs, 183 of 5,720 picks (23 players) would move by more
 than 5 points. Picks, `final_p`, pillars, caps, VALIDATED and stakes are unchanged, and a test pins
 that. Applying it is a scoring change and needs a recorded decision after the review.
+
+## Decision 2026-11-29: apply the real nflverse game count (gate `nflverse_games_played`)
+
+**Decided by the repo owner, during Week 13, instead of waiting for the review.** This is a scoring
+change inside the trial, recorded here as the trial doc requires.
+
+- **What changes.** When a pick's player has no usage or NGS game count, the historical pillar now
+  shrinks the hit rate by the player's real nflverse regular-season game count (as of the slate's
+  cutoff week) instead of the assumed 17-game window. A player with no games on record keeps the old
+  behaviour. Nothing else in the scoring changes.
+- **Switch.** New gate `nflverse_games_played`, on by default, so it is on under the trial's
+  `gates.disabled: []`. Add it to `disabled` to turn it off. `GateConfig.legacy()` has it off.
+  Every card records it in `settings.gates.enabled` and per pick in
+  `pillars.historical.evidence.games_played_source` (`nflverse`, `usage_or_ngs`, `assumed_window`),
+  with `shadow.games_played.prior_base_p` holding the value the assumed window gave.
+- **Trial bookkeeping.** `stop_criteria`, flat stakes and the other gates are untouched. Picks from
+  runs before this merge were scored without the gate; picks after it were scored with it. Judge the
+  two groups separately, or ablate it with the backtest arm `all_but:nflverse_games_played`.
+- **Measured effect (replay of the saved 2026-11-29 card, 5,720 picks).** The count was applied to
+  2,133 picks; 183 moved `final_p` by more than 5 points (largest 43); 46 went PROVISIONAL to
+  REJECTED; VALIDATED stayed 0. That card had no price history, so it cannot show whether a normal
+  run would lose a VALIDATED pick that leaned on the assumed window; the first run after this merge
+  should be compared against `shadow.games_played.prior_base_p`.

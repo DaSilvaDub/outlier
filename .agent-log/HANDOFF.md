@@ -1,3 +1,75 @@
+# Session Handoff: Outlier feeds wired into NFL and NBA, real game count applied (2026-11-29, agent `claude`)
+
+1. **Merged this session**: #430 client fetchers for Popular (`popularBets`), EV+ (`positiveEV`) and
+   Arbitrage on both `OutlierApiClient` and `OutlierNflApiClient` (plus `docs/popular_ev_api_map.md`);
+   #433 NFL shadow feeds (`outlier_nfl/outlier_feeds.py`); #435 NBA shadow feeds
+   (`outlier_nba/outlier_feeds.py`, `team_outlier_shadow.csv`); #437 EV+ keeps the best offer per
+   outcome (the feed has one row per bettable book); #438 NFL shadow games-played.
+   **On branch `claude/nfl-apply-games-played`** (see "Uncommitted" below): the owner decided to apply
+   the real game count, and NBA Outlier injuries were added as shadow columns.
+
+2. **Decision, 2026-11-29 (owner)**: apply the real nflverse game count to `best_bets` now, inside the
+   Upgrade B live trial. New gate `nflverse_games_played`, on by default; add it to
+   `config/nfl_upgrade_b_trial.json` `gates.disabled` to turn it off. It only replaces the assumed
+   17-game window when usage/NGS has no count and nflverse has at least one game. Recorded in
+   `docs/plans/2026-11-23-nfl-upgrade-b-live-trial.md`; stop criteria untouched. **Judge picks before
+   and after the merge separately**, or ablate with the backtest arm `all_but:nflverse_games_played`.
+   Replay of the saved 2026-11-29 card: applied to 2,133 picks, 183 moved `final_p` more than 5
+   points (max 43), 46 went PROVISIONAL to REJECTED, VALIDATED 0 to 0 (that card had no price
+   history, so it cannot show a VALIDATED flip; compare the first normal run against
+   `shadow.games_played.prior_base_p`).
+
+3. **Findings worth knowing**
+   - Outlier hit rates are **per line**, and a missing `l5/l10/l20` means fewer than 5 games. The
+     pipeline assumed 17 games without a usage/NGS count (usage needs 2 games and skips QBs), so a
+     100% rate over 1-3 games looked strong: 22 of the card's top 25 rows came from six such players.
+   - **Pro-Football-Reference cannot be scraped**: Cloudflare challenge (HTTP 403, even `robots.txt`).
+     Do not try to bypass it. nflverse already carries PFR advanced stats (`pfr_advstats`) and the
+     game counts. PFR terms were not read (blocked), so "no scraping" is unverified beyond that.
+   - **Correction**: my early audit said NFL did not use Outlier injuries. That was a stale `master`;
+     PR #429 (another agent) already wires `fetch_team_injuries` into the NFL pipeline and reconciles
+     it with official availability. **NBA** was the real gap: it used ESPN only.
+   - EV+ rows repeat per bettable book (up to 3 per outcome); `positiveEV` and `arbitrage` have no
+     server-side league filter (filter client-side); an unknown `devigMethod` returns HTTP 502, which
+     the client would retry, so values are validated first; `PROBIT` looks suspect (max EV 141%).
+   - NBA Popular is all player props, so it is not captured. NBA insights join only the game-line rows.
+   - The Outlier schedule endpoint throttles bursts (transient HTTP 403); a retry a minute later worked.
+
+4. **Where outputs go** (nothing was written to the repo's `data\` or `calibration\`):
+   NFL runs `~/outlier_nfl_data/NFL/runs/<run_id>/` (card `nfl_best_bets.md`/`.json`, raw feeds under
+   `raw/outlier_*.json`); NBA team bundles `~/outlier_nba_data/bundles/team/runs/<run_id>/`
+   (`team_outlier_shadow.csv`); NBA slate reports `~/outlier_nba_data/reports/`. The NFL folder started
+   empty, so its market pillar had no price history.
+
+5. **Verification**: all merged PRs passed CI (`core`, `typecheck`, `provider`). For the branch above:
+   NFL suites 270 passed, NBA feed tests 26 passed, `mypy outlier_scrapers outlier_nfl outlier_nba`
+   clean, `pyright` 0 errors on changed modules, `ruff` clean on changed files. No reasoning or desk
+   runs (house rule). Live runs of both pipelines worked; the NFL card has 0 VALIDATED.
+
+6. **Uncommitted / not yet merged** (check `git status` on `claude/nfl-apply-games-played`): the
+   `nflverse_games_played` gate in `best_bets.py` and its tests, the trial-doc decision record, and the
+   NBA injuries shadow (`outlier_nba/outlier_feeds.py`, `team_run.py`: per-team fetch,
+   `inj_home_out/uncertain`, `inj_away_out/uncertain`, `inj_latest_update`; timestamps compared as
+   instants because Outlier uses offsets like `-0800`).
+
+7. **Next steps**
+   - NCAAF (`cfb-analytics`, separate repo, dirty branch `fix/settlement-audit-week2-4`): none of the
+     feeds are wired, and it has no client fetchers. Re-check the 2026-09-05 probe live: Popular
+     returned NCAAFB rows with a `playerId`.
+   - NBA: decide whether Outlier injuries should feed the slate report's F10 gate (it rejected all 60
+     outcomes on 2026-11-29). `docs/nba/slate-report.md` still says "No Outlier call" and single-book
+     DraftKings, but the report now calls Outlier the primary price source; reconcile the doc.
+   - Re-probe Boosts (`/sportsdata/promos?promoType=BOOST`) and Middle Bets
+     (`/sportsdata/marketOpportunities/middleBets`) when the app shows rows; both were empty.
+   - After the trial review (after 2026-12-22): calibrate and decide whether the Outlier-feed shadows
+     (`shadow.outlier_feeds`, `would_delta`) earn an applied gate. They are recorded, never applied.
+   - Housekeeping: delete merged branches (`claude/superpowers-data-coverage-audit-6ecd53`,
+     `claude/nfl-outlier-feeds-shadow`, `claude/nba-outlier-feeds-shadow`,
+     `claude/outlier-ev-best-offer`, `claude/nfl-games-played-shadow`). Copilot reviews failed on every
+     PR with a quota notice, so none of these PRs had a review.
+
+---
+
 # Session Handoff: Daily Debug Review (2026-11-28, agent `claude`)
 
 1. **Work**: Automated daily debug/code-health review on branch

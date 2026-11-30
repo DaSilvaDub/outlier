@@ -144,6 +144,7 @@ UPGRADE_B_GATES: tuple[str, ...] = (
     "min_opportunity_games",
     "inverted_pass_epa",
     "market_prior_shrinkage",
+    "nflverse_games_played",
 )
 
 
@@ -1246,7 +1247,17 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         games_played = int(ngs_wks)
 
     cfg = src.inputs.gate_config
+    games_from_profile = games_played
+    games_source = "usage_or_ngs" if games_played is not None else "assumed_window"
+    if games_played is None and cfg.on("nflverse_games_played"):
+        # Gate (decision 2026-11-29): without a usage/NGS count the pillar assumed a full 17-game
+        # window however few games stood behind the hit rate. Use the real nflverse count; a player
+        # with no games on record keeps the old behaviour (nothing to count).
+        real = (src.inputs.games_index or {}).get(_name_key(prop.get("player_name")), 0)
+        if real > 0:
+            games_played, games_source = int(real), "nflverse"
     historical, base = _historical(prop, by_line, games_played=games_played, cfg=cfg)
+    historical.evidence["games_played_source"] = games_source
     if base is None:
         return None
     for sig in src.matched_signals.get("historical", []):
@@ -1319,7 +1330,8 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "shadow": {
             "outlier_feeds": shadow_for(prop, src.inputs.outlier_feeds),
             "games_played": _games_played_shadow(
-                prop, src.inputs.games_index, by_line, base, games_played, cfg
+                prop, src.inputs.games_index, by_line, base, games_from_profile,
+                games_source == "nflverse", cfg,
             ),
         },
     }
@@ -1633,25 +1645,32 @@ def _games_played_shadow(
     index: Mapping[str, int] | None,
     by_line: Mapping[tuple[Any, ...], Mapping[str, Any]],
     base: float,
-    games_used: int | None,
+    games_from_profile: int | None,
+    applied: bool,
     cfg: GateConfig,
 ) -> dict[str, Any]:
-    """The player's real nflverse game count and the base_p it would give. Never applied.
+    """The player's real nflverse game count and what it did, or would do, to ``base_p``.
 
-    Without a usage or NGS count the historical pillar shrinks a season rate as a full assumed
-    window (17 games), however few games stand behind it. ``KNOWN`` means a real count was already
-    applied. A player with no games on record gets no invented probability.
+    ``APPLIED``: gate ``nflverse_games_played`` used the count (``prior_base_p`` is the value the
+    assumed 17-game window gave). ``KNOWN``: usage/NGS already supplied a count. ``OK``: the gate
+    is off, so the count is recorded only. ``MISSING``: no index. A player with no games on
+    record gets no invented probability.
     """
     out: dict[str, Any] = {
-        "version": 1, "source": "nflverse", "applied": False, "status": "MISSING",
+        "version": 1, "source": "nflverse", "applied": applied, "status": "MISSING",
         "games_played": None, "base_p": round(base, 4), "would_base_p": None,
     }
     if index is None:
         return out
     games = int(index.get(_name_key(prop.get("player_name")), 0))
     out["games_played"] = games
-    if games_used is not None:
+    if games_from_profile is not None:
         out["status"], out["would_base_p"] = "KNOWN", out["base_p"]
+        return out
+    if applied:
+        out["status"], out["would_base_p"] = "APPLIED", out["base_p"]
+        _pillar, prior = _historical(prop, by_line, games_played=None, cfg=cfg)
+        out["prior_base_p"] = None if prior is None else round(prior, 4)
         return out
     out["status"] = "OK"
     if games > 0:
@@ -1661,18 +1680,19 @@ def _games_played_shadow(
 
 
 def _games_played_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
-    """How many picks the nflverse game count would have moved, and by how much."""
+    """How many picks the nflverse game count moved (applied) or would move (gate off), by how much."""
     shadows = [(p.get("shadow") or {}).get("games_played") or {} for p in picks]
-    moves = [
-        abs(s["would_base_p"] - s["base_p"])
-        for s in shadows
-        if s.get("would_base_p") is not None and s.get("base_p") is not None
-    ]
+    moves = []
+    for s in shadows:
+        other = s.get("prior_base_p") if s.get("applied") else s.get("would_base_p")
+        if other is not None and s.get("base_p") is not None:
+            moves.append(abs(other - s["base_p"]))
     return {
         "loaded": inputs.games_index is not None,
         "players_indexed": len(inputs.games_index or {}),
         "status_counts": dict(sorted(Counter(s.get("status") for s in shadows).items())),
-        "would_move_gt_5pts": sum(1 for m in moves if m > 0.05),
+        "applied": sum(1 for s in shadows if s.get("applied")),
+        "moved_gt_5pts": sum(1 for m in moves if m > 0.05),
         "max_move": round(max(moves), 4) if moves else 0.0,
     }
 

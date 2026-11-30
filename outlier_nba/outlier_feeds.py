@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+from datetime import UTC, datetime
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -49,6 +50,11 @@ SHADOW_FIELDS: tuple[str, ...] = (
     "insight_split",
     "lineup_home_status",
     "lineup_away_status",
+    "inj_home_out",
+    "inj_home_uncertain",
+    "inj_away_out",
+    "inj_away_uncertain",
+    "inj_latest_update",
 )
 
 
@@ -150,6 +156,38 @@ def _index_lineups(payload: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+OUT_STATUSES = frozenset({"out", "out for season", "injured reserve", "suspended"})
+UNCERTAIN_STATUSES = frozenset({"questionable", "doubtful", "day-to-day", "game time decision"})
+
+
+def _instant(text: Any) -> datetime | None:
+    """An ISO timestamp as an aware UTC instant (a naive one is taken as UTC), else None."""
+    try:
+        parsed = datetime.fromisoformat(str(text))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _latest(*stamps: Any) -> str | None:
+    """The latest of several timestamps by instant, returned as written; None if none parse."""
+    dated = [(i, str(s)) for s in stamps if (i := _instant(s)) is not None]
+    return max(dated)[1] if dated else None
+
+
+def _injury_summary(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Counts of players ruled out and of uncertain ones, and the newest ``lastUpdated``."""
+    out = uncertain = 0
+    stamps: list[Any] = []
+    for player in payload.get("players") or []:
+        injury = _mapping(_mapping(player).get("injury"))
+        status = str(injury.get("status") or "").strip().lower()
+        out += status in OUT_STATUSES
+        uncertain += status in UNCERTAIN_STATUSES
+        stamps.append(injury.get("lastUpdated"))
+    return {"out": out, "uncertain": uncertain, "latest_update": _latest(*stamps)}
+
+
 def _league_feed(
     name: str, call: Any, index: Any, raw: dict[str, Any]
 ) -> tuple[dict[str, Any], StageReceipt]:
@@ -221,10 +259,19 @@ def _event_feed(
     return merged, receipt(receipt_name, "OK", required=False, expected=len(ids), received=ok)
 
 
-def fetch_outlier_feeds(client: Any, event_ids: Iterable[str]) -> FeedCapture:
-    """Fetch every feed, each isolated; returns the index, raw payloads and optional receipts."""
+def fetch_outlier_feeds(
+    client: Any,
+    event_ids: Iterable[str],
+    *,
+    team_ids: Mapping[str, Sequence[str]] | None = None,
+) -> FeedCapture:
+    """Fetch every feed, each isolated; returns the index, raw payloads and optional receipts.
+
+    ``team_ids`` maps an event id to its ``(home, away)`` Outlier team ids; injuries are fetched
+    once per distinct team and summarised per event side.
+    """
     ids = [str(e) for e in event_ids]
-    raw: dict[str, Any] = {"ev": {}, "arbitrage": {}, "insights": {}, "lineups": {}}
+    raw: dict[str, Any] = {"ev": {}, "arbitrage": {}, "insights": {}, "lineups": {}, "injuries": {}}
     receipts: list[StageReceipt] = []
 
     ev, r = _league_feed(
@@ -264,7 +311,28 @@ def fetch_outlier_feeds(client: Any, event_ids: Iterable[str]) -> FeedCapture:
         raw,
     )
     receipts.append(r)
-    feeds = {"ev": ev, "arbitrage": arbitrage, "insight": insight, "lineups": lineups}
+    teams = {str(e): tuple(str(t) for t in pair) for e, pair in (team_ids or {}).items()}
+    distinct = sorted({t for pair in teams.values() for t in pair if t})
+    by_team, r = _event_feed(
+        "injuries",
+        "outlier_injuries",
+        lambda t: client.fetch_team_injuries(LEAGUE, t),
+        _injury_summary,
+        distinct,
+        raw,
+    )
+    receipts.append(r)
+    injuries: dict[str, Any] = {}
+    for event_id, pair in teams.items():
+        if len(pair) == 2:
+            injuries[event_id] = {"home": by_team.get(pair[0]), "away": by_team.get(pair[1])}
+    feeds = {
+        "ev": ev,
+        "arbitrage": arbitrage,
+        "insight": insight,
+        "lineups": lineups,
+        "injuries": injuries,
+    }
     return FeedCapture(feeds=feeds, raw=raw, receipts=receipts)
 
 
@@ -300,6 +368,13 @@ def shadow_columns(row: Mapping[str, Any], feeds: Mapping[str, Any] | None) -> d
     put("insight_split", insight.get("split_type"))
     put("lineup_home_status", _mapping(lineups.get("home")).get("status"))
     put("lineup_away_status", _mapping(lineups.get("away")).get("status"))
+    inj = _mapping((feeds.get("injuries") or {}).get(str(row.get("event_id") or "")))
+    home, away = _mapping(inj.get("home")), _mapping(inj.get("away"))
+    put("inj_home_out", home.get("out"))
+    put("inj_home_uncertain", home.get("uncertain"))
+    put("inj_away_out", away.get("out"))
+    put("inj_away_uncertain", away.get("uncertain"))
+    put("inj_latest_update", _latest(home.get("latest_update"), away.get("latest_update")))
     return out
 
 
