@@ -144,3 +144,31 @@ def test_a_team_outlier_answered_with_no_listings_is_clear_not_espn():
     merged = oi.merge_injuries(espn, {"SAS": []})
 
     assert merged["SAS"] == []
+
+
+def test_malformed_player_responses_are_failures_not_clear_answers():
+    for bad in ({}, {"players": None}, {"players": [None]}, {"players": "x"}, {"players": [1]}):
+        client = _Client({})
+        client.fetch_team_injuries = lambda league, team_id, bad=bad: bad
+
+        notes, failed = oi.fetch_injury_notes(client, {"SAS": "t-sas"})
+
+        assert failed == ["SAS"] and "SAS" not in notes, bad
+
+
+def test_an_explicit_empty_player_list_is_still_a_clear_answer():
+    client = _Client({"t-sas": []})
+
+    notes, failed = oi.fetch_injury_notes(client, {"SAS": "t-sas"})
+
+    assert failed == [] and notes["SAS"] == []
+
+
+def test_ruled_out_statuses_are_normalised_to_out_so_f10_sees_them(draws):  # noqa: F811
+    for raw in ("Out For Season", "Injured Reserve", "Suspended"):
+        client = _Client({"t-sas": [_player("A", "B", raw, 1, updated=FRESH.isoformat())]})
+        notes, _ = oi.fetch_injury_notes(client, {"SAS": "t-sas"})
+
+        assert notes["SAS"][0].status == "Out", raw
+        cands = sr.evaluate_game(draws, _game(), notes["SAS"], (), now=NOW, cfg=CFG)
+        assert all(_f10(cands)), raw

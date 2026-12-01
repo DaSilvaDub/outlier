@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from outlier_nba.identity import resolve_team
 from outlier_nba.ingest.espn_slate import InjuryNote
+from outlier_nba.outlier_feeds import OUT_STATUSES
 
 LEAGUE = "NBA"
 # Outlier spellings mapped onto the statuses F10 recognises.
@@ -39,6 +40,8 @@ def team_ids_from_schedule(schedule: Mapping[str, Any]) -> dict[str, str]:
 
 def _status(raw: Any) -> str:
     text = str(raw or "").strip()
+    if text.lower() in OUT_STATUSES:  # out for season, injured reserve, suspended: all ruled out
+        return "Out"
     return _STATUS_ALIASES.get(text.lower(), text)
 
 
@@ -52,6 +55,17 @@ def _instant(raw: Any) -> datetime | None:
 
 def _priority(raw: Any) -> int | None:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+
+
+class MalformedInjuries(ValueError):
+    """The response is not an explicit list of player mappings, so it proves nothing."""
+
+
+def _parse_players(payload: Mapping[str, Any]) -> list[InjuryNote]:
+    players = payload.get("players")
+    if not isinstance(players, list) or not all(isinstance(p, Mapping) for p in players):
+        raise MalformedInjuries("players is missing or not a list of objects")
+    return [_note(p) for p in players]
 
 
 def _note(player: Mapping[str, Any]) -> InjuryNote:
@@ -74,11 +88,9 @@ def fetch_injury_notes(
     failed: list[str] = []
     for code, team_id in team_ids.items():
         try:
-            payload = client.fetch_team_injuries(LEAGUE, team_id)
-        except Exception:  # one team failing must not take the slate down
+            notes[code] = _parse_players(client.fetch_team_injuries(LEAGUE, team_id))
+        except Exception:  # a failed or malformed answer must not clear ESPN's listings
             failed.append(code)
-            continue
-        notes[code] = [_note(p) for p in (payload.get("players") or []) if isinstance(p, Mapping)]
     return notes, failed
 
 
