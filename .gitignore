@@ -96,3 +96,5 @@ cache/
 
 # NFL reports published by scheduled tasks (OUTLIER_NFL_REPORTS_DIR); see outlier_nfl/constants.py.
 /reports/NFL_generated/
+# Central analysis audit log appended by scripts/analysis_audit_logger.py (runtime output)
+/reports/audit_log/
