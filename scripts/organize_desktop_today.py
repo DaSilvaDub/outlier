@@ -469,7 +469,11 @@ def resolve_staging_roots(
 
 
 def compress_older_data(
-    today_root: Path, keep_days: int, sports: list[str], min_free_gb: float
+    today_root: Path,
+    keep_days: int,
+    sports: list[str],
+    min_free_gb: float,
+    max_seconds: float | None = None,
 ) -> None:
     """Zip old Older_Data runs. Best effort: a failure here never fails the organizer pass."""
     scripts_dir = str(Path(__file__).resolve().parent)
@@ -485,13 +489,15 @@ def compress_older_data(
             min_free_gb=min_free_gb,
             sports=sports,
             log=print,
+            max_seconds=max_seconds,
         )
     except Exception as exc:  # noqa: BLE001 - housekeeping must not break the daily run
         print(f"[WARN] Older_Data compression skipped: {exc}", file=sys.stderr)
         return
     print(
         f"[OK] Older_Data: zipped {summary.zipped}/{summary.planned} old runs "
-        f"({summary.skipped_cloud_only} cloud-only skipped, {len(summary.errors)} errors)"
+        f"({summary.skipped_cloud_only} cloud-only skipped, {summary.deferred} deferred, "
+        f"{len(summary.errors)} errors)"
     )
     for err in summary.errors:
         print(f"[WARN] Older_Data compression: {err}", file=sys.stderr)
@@ -531,6 +537,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Zip Older_Data runs older than this many days after organizing",
     )
     parser.add_argument(
+        "--compress-budget-seconds",
+        type=float,
+        default=600.0,
+        help="Stop starting new Older_Data zips after this long (backlog drains over later runs)",
+    )
+    parser.add_argument(
         "--no-compress",
         action="store_true",
         help="Skip zipping old Older_Data runs (scripts/archive_older_data.py)",
@@ -565,7 +577,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_compress:
         compress_older_data(
-            args.today_root, args.compress_keep_days, target_sports, args.min_free_gb
+            args.today_root,
+            args.compress_keep_days,
+            target_sports,
+            args.min_free_gb,
+            args.compress_budget_seconds,
         )
 
     if failures:

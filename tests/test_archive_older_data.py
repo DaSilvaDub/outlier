@@ -255,3 +255,17 @@ def test_undeletable_empty_folder_after_verified_zip_counts_as_zipped(tmp_path, 
 
     assert summary.zipped == 1 and summary.errors == []
     assert old.is_dir() and not any(old.iterdir())
+
+
+def test_time_budget_defers_remaining_runs(tmp_path):
+    for name in ("Run_2026-11-09_043025", "Run_2026-11-10_043025", "Run_2026-11-11_043025"):
+        _seed_run(tmp_path, name)
+    _seed_run(tmp_path, "Run_2026-11-29_163142")  # newest, protected
+    ticks = iter([0.0, 0.0, 100.0, 100.0, 100.0, 100.0])
+
+    summary = _apply(tmp_path, max_seconds=50, clock=lambda: next(ticks))
+
+    assert summary.planned == 3
+    assert summary.zipped == 1
+    assert summary.deferred == 2
+    assert len(list((tmp_path / "Older_Data" / "NFL").glob("*.zip"))) == 1

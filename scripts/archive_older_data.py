@@ -71,6 +71,7 @@ class ArchiveSummary:
     bytes_before: int
     bytes_after: int
     errors: list[str]
+    deferred: int = 0  # eligible runs left for a later pass when the time budget ran out
 
 
 def parse_run_time(name: str) -> datetime.datetime | None:
@@ -239,13 +240,25 @@ def archive_older_data(
     disk_usage: DiskUsageFn | None = None,
     sports: Iterable[str] | None = None,
     log: LogFn | None = None,
+    max_seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> ArchiveSummary:
+    """Zip eligible runs. ``max_seconds`` stops starting new runs once spent (apply mode only).
+
+    A large OneDrive backlog can take hours; the budget lets it drain over several daily passes
+    instead of blocking the caller. A run already started is always finished.
+    """
     disk_usage = disk_usage or shutil.disk_usage
+    started = clock()
+    deferred = 0
     emit = log or (lambda _msg: None)
     planned = zipped = skipped = before = after = 0
     errors: list[str] = []
     for sport, run in _candidates(today_root, keep_days, now or datetime.datetime.now(), sports):
         planned += 1
+        if apply and max_seconds is not None and clock() - started >= max_seconds:
+            deferred += 1
+            continue
         try:
             if any(_is_cloud_placeholder(p) for p in _run_files(run)):
                 skipped += 1
@@ -262,7 +275,9 @@ def archive_older_data(
             continue
         zipped, before, after = zipped + 1, before + raw, after + packed
         emit(f"[ZIPPED] {sport}/{run.name}: {raw / 2**20:.0f} MB -> {packed / 2**20:.0f} MB")
-    return ArchiveSummary(planned, zipped, skipped, before, after, errors)
+    if deferred:
+        emit(f"[BUDGET] {max_seconds:.0f}s spent; {deferred} run(s) deferred to the next pass")
+    return ArchiveSummary(planned, zipped, skipped, before, after, errors, deferred)
 
 
 def _keep_days(value: str) -> int:
@@ -282,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sport", action="append", choices=["NBA", "NFL", "NCAA"])
     parser.add_argument("--min-free-gb", type=float, default=DEFAULT_MIN_FREE_GB)
     parser.add_argument("--apply", action="store_true", help="write zips and remove folders")
+    parser.add_argument("--max-seconds", type=float, default=None, help="stop starting new runs after this long")
     args = parser.parse_args(argv)
 
     summary = archive_older_data(
@@ -291,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         min_free_gb=args.min_free_gb,
         sports=args.sport,
         log=print,
+        max_seconds=args.max_seconds,
     )
     mode = "APPLIED" if args.apply else "DRY RUN (nothing changed; pass --apply to archive)"
     gb = 1 / _GB
