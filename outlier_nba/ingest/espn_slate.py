@@ -64,6 +64,18 @@ class InjuryNote:
     status: str
     reported: datetime | None
     note: str
+    priority: int | None = None  # Outlier's importance rank (1 = star); ESPN listings have none
+
+    def blocks_game(self, now: datetime, hours: float, max_priority: int | None) -> bool:
+        """Fresh news about a player important enough to move the game (F10).
+
+        ``max_priority=None`` is the blanket rule: any fresh blocking listing counts. Otherwise
+        a listing blocks when its priority is at most ``max_priority``; a listing with no
+        priority fails closed and blocks, so ESPN-only data behaves exactly as before.
+        """
+        if not self.is_fresh(now, hours):
+            return False
+        return max_priority is None or self.priority is None or self.priority <= max_priority
 
     def is_fresh(self, now: datetime, hours: float) -> bool:
         """New lineup-changing news: a blocking status reported within ``hours`` of ``now``.

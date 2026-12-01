@@ -53,6 +53,9 @@ class SlateConfig:
     cap_game: float = 1.5
     cap_day: float = 3.0
     fresh_injury_hours: float = 48.0
+    # F10 blocks on a fresh listing only for a player ranked at most this (Outlier priority, 1 =
+    # star). A listing with no rank still blocks; None restores the blanket any-listing rule.
+    max_blocking_priority: int | None = 2
     blend_weight: float = 0.175  # fitted on earlier seasons (docs/nba/phase2-market-backtest.md)
 
 
@@ -273,7 +276,10 @@ def evaluate_game(
     if game.lines is None:
         return []
     started = _started(game, now, cfg)
-    fresh = any(n.is_fresh(now, cfg.fresh_injury_hours) for n in (*injuries_home, *injuries_away))
+    fresh = any(
+        n.blocks_game(now, cfg.fresh_injury_hours, cfg.max_blocking_priority)
+        for n in (*injuries_home, *injuries_away)
+    )
     out: list[Candidate] = []
     for market, side, line, odds, other in _quotes(game.lines):
         implied = (american_to_prob(odds), american_to_prob(other))

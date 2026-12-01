@@ -21,7 +21,12 @@ nine-section report. No Outlier call, no reasoning model, no desk.
 - **Possession counts, not possessions.** The sim draws possessions and per-100 efficiency with
   noise fitted to real margins and totals; it does not play out each possession.
 - **Injuries are a filter, not an input.** A blocking listing (Out/Doubtful/Questionable/Day-To-Day)
-  dated within 48 h on either team rejects the game; an empty injury feed rejects everything.
+  dated within 48 h on either team rejects the game only when the player is important: Outlier's
+  `priority` is 1 or 2 (stars and key rotation), or the listing has no priority. Depth players
+  (priority 3) do not block. A team Outlier cannot answer for keeps ESPN's unranked listings, which
+  block as before; an empty injury feed rejects everything. `SlateConfig.max_blocking_priority=None`
+  restores the old any-listing rule. The per-team Outlier answer is saved as
+  `outlier_injuries_<day>_<HHMM>ET.json`.
 
 ## Gates
 
@@ -29,7 +34,7 @@ F1 pre-tip (10 min buffer) · F2 results fresh (≤7 days, enforced by `compute_
 F3 teams resolved and neutral-site flag known · F4 −250 ≤ price < +150 · F5 probabilities available ·
 F6 EV ≥ 2% and quarter-Kelly ≥ 0.5u · F7 EV ≤ 10% (larger is treated as model error) ·
 F8 |model − devigged market| ≤ 7 points · F9 EV still positive after a 0.75-point adverse shift ·
-F10 no fresh injury news and a usable feed · F11 overround 1.00–1.10 ·
+F10 no fresh injury news on an important (priority ≤2) or unranked player, and a usable feed · F11 overround 1.00–1.10 ·
 F12 caps 1.0u/bet, 1.5u/game, 3.0u/day, one exposure per side per game, never both sides.
 
 These are this command's gates, not a house standard; thresholds live in `SlateConfig`.

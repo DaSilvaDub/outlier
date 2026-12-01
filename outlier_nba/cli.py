@@ -285,6 +285,40 @@ def _slate_team_state(args: argparse.Namespace, day: str):
         return 3
 
 
+def _slate_injuries(espn_notes: dict, games: list) -> tuple[dict, dict]:
+    """ESPN listings with Outlier's ranked listings laid over them, plus a receipt.
+
+    F10 needs to know who is hurt, not only that someone is: Outlier ranks each injured player.
+    Any failure here (no session, schedule or team fetch error) leaves that team on ESPN's
+    unranked listings, which block exactly as before, so a feed problem never loosens F10.
+    """
+    from outlier_nba.ingest import outlier_injuries, pregame_odds
+
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    receipt: dict = {"source": "espn_only", "answered": [], "failed": [], "error": None}
+    try:
+        client = pregame_odds._client()
+        ids = outlier_injuries.team_ids_from_schedule(client.fetch_schedule("NBA"))
+        wanted = {code: ids[code] for code in slate_teams if code in ids}
+        notes, failed = outlier_injuries.fetch_injury_notes(client, wanted)
+    except Exception as exc:  # no session, network or schedule failure: keep ESPN's blanket rule
+        receipt["error"] = f"{type(exc).__name__}: {exc}"
+        return espn_notes, receipt
+    receipt.update(
+        source="outlier_ranked" if notes else "espn_only",
+        answered=sorted(notes),
+        failed=sorted(failed + [c for c in slate_teams if c not in ids]),
+        players={
+            code: [
+                {"player": n.player, "status": n.status, "priority": n.priority}
+                for n in listing
+            ]
+            for code, listing in notes.items()
+        },
+    )
+    return outlier_injuries.merge_injuries(espn_notes, notes), receipt
+
+
 def _slate_summary(result, report: Path, data: Path) -> str:
     plays = [c for c in result.candidates if c.units > 0]
     return json.dumps(
@@ -345,19 +379,29 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     state = _slate_team_state(args, day)
     if isinstance(state, int):
         return state
+    injuries, injury_receipt = _slate_injuries(
+        espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)), games
+    )
+    slate_teams = {t for g in games for t in (g.home, g.away)}
     result = slate_report.run_slate(
         state,
         games,
-        espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)),
+        injuries,
         now=_utc_now(),
         day=day,
         cfg=slate_report.SlateConfig(n_draws=args.draws),
         skipped=tuple(f"event {e}: unresolved team" for e in skipped),
-        injuries_verified=espn_slate.injury_feed_usable(injuries_raw),
+        # Outlier answering for every slate team is a usable feed even when ESPN's is empty.
+        injuries_verified=espn_slate.injury_feed_usable(injuries_raw)
+        or slate_teams <= set(injury_receipt["answered"]),
     )
     report, data = slate_report.write_outputs(result, out_dir)
-    for name, payload in (("scoreboard", board), ("injuries", injuries_raw)):
-        raw = out_dir / f"espn_{name}_{day}_{slate_report.run_stamp(result)}.json"
+    for name, payload in (
+        ("espn_scoreboard", board),
+        ("espn_injuries", injuries_raw),
+        ("outlier_injuries", injury_receipt),
+    ):
+        raw = out_dir / f"{name}_{day}_{slate_report.run_stamp(result)}.json"
         raw.write_text(json.dumps(payload), encoding="utf-8")
     print(_slate_summary(result, report, data))
     return EXIT_OK
