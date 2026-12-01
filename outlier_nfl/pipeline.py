@@ -482,14 +482,12 @@ class NflPipeline:
 
         from outlier_nfl.external.drives import matchup_receipts
 
-        writer.stage_json("nfl_drive_simulations.json", {
-            "run_id": run_id,
-            "records": matchup_receipts(
-                slate_events, drive_history,
-                [row for row in external_metrics if row.get("source") == "schedule"],
-                ctx.as_of_utc, _event_team_codes,
-            ),
-        })
+        drive_receipts = matchup_receipts(
+            slate_events, drive_history,
+            [row for row in external_metrics if row.get("source") == "schedule"],
+            ctx.as_of_utc, _event_team_codes,
+        )
+        writer.stage_json("nfl_drive_simulations.json", {"run_id": run_id, "records": drive_receipts})
         writer.stage_json("raw/schedule.json", schedule_raw)
         writer.stage_json("raw/event_markets.json", raw_markets)
         writer.stage_json("raw/player_props.json", raw_props)
@@ -1010,9 +1008,28 @@ class NflPipeline:
         if generate_game_script and all_game_lines:
             try:
                 from scripts.nfl_game_script import NflGameScriptGenerator
+                from outlier_nfl.report_depth import DEPTH_FILENAME, render_matchup_evidence
 
                 generator = NflGameScriptGenerator(data_dir=self.normalized_dir)
                 written: list[str] = []
+                evidence_name = f"{suffix}_{DEPTH_FILENAME}"
+                evidence_link = ""
+                if matchup_scripts:
+                    try:
+                        evidence_md = render_matchup_evidence(
+                            run_id=run_id, as_of=ctx.as_of_iso, started_at=now_utc, mode=ctx.mode,
+                            scripts=scripts_to_records(matchup_scripts), game_lines=games_dict,
+                            props=props_dict, picks=best_bets.get("picks", []),
+                            weather=weather_records, simulations=drive_receipts, rosters=rosters,
+                            external_metrics=external_metrics,
+                        )
+                        evidence_file = writer.staged_path(f"reports/{evidence_name}")
+                        evidence_file.write_text(evidence_md, encoding="utf-8")
+                        summary["matchup_evidence_file"] = str(evidence_file)
+                        evidence_link = f"\n[Matchup evidence and market rechecks]({evidence_name})\n"
+                    except (KeyError, OSError, TypeError, ValueError) as exc:
+                        logger.warning("Matchup evidence report unavailable: %s", exc)
+                        summary["matchup_evidence_error"] = str(exc)
                 for script in matchup_scripts:
                     slug = f"{script.away_team}_{script.home_team}".replace(" ", "_")
                     report_file = writer.staged_path(f"reports/{suffix}_{slug}_Game_Script.md")
@@ -1029,7 +1046,10 @@ class NflPipeline:
                         props=event_props,
                         date=target_date,
                     )
-                    report_file.write_text(report_md, encoding="utf-8")
+                    report_file.write_text(
+                        report_md + evidence_link,
+                        encoding="utf-8",
+                    )
                     written.append(str(report_file))
                 if written:
                     summary["game_script_file"] = written[0]
@@ -1077,6 +1097,8 @@ class NflPipeline:
         if "game_script_files" in summary:
             summary["game_script_files"] = [writer.resolve(f) for f in summary["game_script_files"]]
             summary["game_script_file"] = summary["game_script_files"][0]
+        if "matchup_evidence_file" in summary:
+            summary["matchup_evidence_file"] = writer.resolve(summary["matchup_evidence_file"])
         stage("summary", summary)
         pointers = [norm / f"nfl_run_pointer_{suffix}.json"] if publish else []
         if publish_latest:

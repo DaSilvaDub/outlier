@@ -57,6 +57,15 @@ Use all nine sections in this order for every scope. Keep sections visible when 
 
 For actionable parlays, require one eligible book's complete executable ticket with exact legs, price, quote time and settlement rules. Evaluate compatible regulation-score legs on shared draws and require a validated joint player-stat model for player-prop tickets. Price pushes and voids under the ticket rules. Report unsupported constructions as unstaked research without actionable ROI. For alternate floors, show exact-line hit counts, sample windows, role changes and overlap where verified.
 
+### Matchup and candidate deep dives
+
+Link the run's `matchup_evidence_file` from sections B, D and F and carry it into the Desktop index. The game-script run creates it from the same event IDs and receipts. For an existing sealed run, regenerate it with `python -m outlier_nfl.report_depth <run-dir> --out <new-report-path>`. Keep a matchup read for every game even when the official card is empty.
+
+- Put both sides of the moneyline, spread, game total and team totals together where captured. Use the same book and exact threshold for any no-vig calculation. Compare line movement only to a timestamped comparable quote.
+- Explain the football matchup and contrasting lead, close-game and trailing scripts. For material cases identify what changes in play mix and which player roles to recheck. Label the evidence behind each claim. Show current-team QB appearances, exact-line player hits, pushes and eligible games, and role changes when verified. Distinguish outlook from simulated final-margin frequency.
+- Deep-dive the strongest evidence-backed provisional or approved candidates with the six pillars. Show exact retail alternatives, line or price sensitivity, the blocker and what new evidence would clear it. Name material rejects and explain why the apparent edge fails. Keep provisional and rejected candidates at zero stake and out of the official market winners and portfolio.
+- Call out material downside and correlation across candidate angles. Document weather or role stress tests, out-of-sample results against a market benchmark and period distributions when supported by reproducible receipts. Mark those checks unavailable until there is evidence for the requested market and settlement scope.
+
 ## Save and verify the run bundle
 
 Save a dated, non-overwriting Desktop copy under the actual configured Windows Desktop folder, using a run-specific suffix if needed. Include README with slate, scope, kickoff window, Eastern timestamp, run ID, publication verdict, source and output index, and missing stages. Include the scoped report, execution report, best-bets and alternate-floor reports when produced, and organize copied artifacts into `Game_Scripts/`, `Matchup_Rankings/`, and `Raw_Outputs/`. Copy the manifest, summary, relevant weather evidence and sanitized execution or simulation receipts. Link large intermediates to their original run directory. If an earlier run is included for comparison, label it separately with its own date and run ID.
