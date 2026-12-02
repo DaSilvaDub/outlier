@@ -116,3 +116,82 @@ def test_generate_nfl_master_reports_creates_daily_and_matchup_files(tmp_path: P
     assert (rep_dir / "2026-11-09_master_daily_report.md").exists()
     assert (rep_dir / "2026-11-09_BUF_at_MIN_master.md").exists()
     assert result["matchup_filenames"] == ["2026-11-09_BUF_at_MIN_master.md"]
+
+
+_GAMES_PAYLOAD = {
+    "date": "2026-11-09",
+    "records": [
+        {
+            "event_id": "evt_1",
+            "matchup": "BUF @ MIN",
+            "away_team": "BUF",
+            "home_team": "MIN",
+            "primary_spread_line": 3.5,
+            "primary_total_line": 46.5,
+        }
+    ],
+}
+
+
+def _seed_normalized(tmp_path: Path) -> Path:
+    norm_dir = tmp_path / "data" / "NFL" / "normalized"
+    norm_dir.mkdir(parents=True, exist_ok=True)
+    (norm_dir / "nfl_games_2026-11-09.json").write_text(
+        json.dumps(_GAMES_PAYLOAD), encoding="utf-8"
+    )
+    return norm_dir
+
+
+def test_env_redirected_reports_dir_still_exports_and_registers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A scheduled run redirected by OUTLIER_NFL_REPORTS_DIR is still a real publish.
+
+    Regression: the Desktop/Drive export and the audit-ledger registration used to be gated on
+    the reports directory being the tracked ``reports/NFL``, so pointing scheduled runs at
+    ``reports/NFL_generated`` silently dropped both (and with them the nightly postgame audit's
+    only record of the run).
+    """
+    norm_dir = _seed_normalized(tmp_path)
+    out_dir = tmp_path / "reports" / "NFL_generated"
+    monkeypatch.setenv("OUTLIER_NFL_REPORTS_DIR", str(out_dir))
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        aal, "log_report_generation", lambda **kwargs: calls.append(kwargs) or dict(kwargs)
+    )
+
+    generate_nfl_master_reports_for_date(
+        "2026-11-09",
+        normalized_dir=norm_dir,
+        run_type="scheduled",
+        print_summary=False,
+    )
+
+    assert (out_dir / "2026-11-09_master_daily_report.md").exists()
+    assert (out_dir / "2026-11-09_BUF_at_MIN_master.md").exists()
+    assert {c["report_kind"] for c in calls} == {"matchup_master", "master_daily_slate"}
+    assert all(c["export_to_fresh_data"] for c in calls)
+
+
+def test_caller_supplied_reports_dir_stays_out_of_the_audit_ledger(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A caller that names its own reports_dir must not touch Desktop/Drive or the ledger."""
+    norm_dir = _seed_normalized(tmp_path)
+    rep_dir = tmp_path / "elsewhere" / "NFL"
+    monkeypatch.delenv("OUTLIER_NFL_REPORTS_DIR", raising=False)
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        aal, "log_report_generation", lambda **kwargs: calls.append(kwargs) or dict(kwargs)
+    )
+
+    generate_nfl_master_reports_for_date(
+        "2026-11-09",
+        normalized_dir=norm_dir,
+        reports_dir=rep_dir,
+        run_type="scheduled",
+        print_summary=False,
+    )
+
+    assert (rep_dir / "2026-11-09_master_daily_report.md").exists()
+    assert calls == []
