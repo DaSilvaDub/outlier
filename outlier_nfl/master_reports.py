@@ -423,20 +423,32 @@ def generate_nfl_master_reports_for_date(
     norm_dir = (
         Path(normalized_dir) if normalized_dir else (REPO_ROOT / "data" / "NFL" / "normalized")
     )
-    rep_dir = Path(reports_dir) if reports_dir else resolve_reports_dir(REPO_ROOT / "reports" / "NFL")
+    default_rep_dir = REPO_ROOT / "reports" / "NFL"
+    publish_dir = resolve_reports_dir(default_rep_dir)
+    rep_dir = Path(reports_dir) if reports_dir else publish_dir
     rep_dir.mkdir(parents=True, exist_ok=True)
 
     # Also write to top-level reports/ when using the repo's default reports/NFL directory
     root_reports_dir: Path | None = None
     try:
-        if rep_dir.resolve() == (REPO_ROOT / "reports" / "NFL").resolve():
+        if rep_dir.resolve() == default_rep_dir.resolve():
             root_reports_dir = REPO_ROOT / "reports"
             root_reports_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         root_reports_dir = None
 
-    # Only export to real Desktop/Drive Fresh_Data when writing to the canonical repo reports directory
-    is_canonical_reports = root_reports_dir is not None
+    # Export to real Desktop/Drive Fresh_Data and register in the audit ledger only for a real
+    # publish: the repo's default reports/NFL, or the folder OUTLIER_NFL_REPORTS_DIR redirects it
+    # to (scheduled runs publish there so they never dirty the canonical checkout). A caller that
+    # names its own reports_dir -- tests, ad-hoc runs -- stays off Desktop/Drive and out of the
+    # ledger, which is what the old "equals reports/NFL" check was really guarding.
+    try:
+        is_canonical_reports = rep_dir.resolve() in {
+            publish_dir.resolve(),
+            default_rep_dir.resolve(),
+        }
+    except OSError:
+        is_canonical_reports = root_reports_dir is not None
     do_export = export_to_fresh_data and is_canonical_reports
 
     scripts = _unwrap_records(safe_read_json(norm_dir / f"nfl_matchup_scripts_{slate_date}.json"))
@@ -660,7 +672,11 @@ def generate_nfl_master_reports_for_date(
             sport="NFL",
             slate_date=slate_date,
             matchup_filenames=matchup_filenames if matchup_filter else all_matchup_fnames,
-            master_report_rel=f"reports/{master_fname}",
+            # The top-level reports/ copy only exists for the default directory; name the file
+            # that was actually written otherwise.
+            master_report_rel=(
+                f"reports/{master_fname}" if root_reports_dir is not None else master_out.as_posix()
+            ),
         )
 
     return {
