@@ -75,7 +75,7 @@ ENFORCEMENT_CODES = frozenset(
         "actionable_not_asserted",
     }
 )
-PACK_ONLY_PASSES = frozenset({"A", "D"})
+PACK_ONLY_PASSES = frozenset({"A", "D", "M"})
 VALID_SOURCE_TIERS = frozenset({1, 2, 3})
 
 
@@ -703,11 +703,11 @@ def _check_evidence(
                 "BET carries no evidence item.",
                 severity=severity,
             )
-        if pass_ == "D" and not (getattr(record, "contradictions", ()) or ()):
+        if pass_ in ("D", "M") and not (getattr(record, "contradictions", ()) or ()):
             # D is the red team: a BET it cannot argue against was not red-teamed.
             add(
                 "bet_missing_contradictions",
-                "pass D BET carries no contradiction.",
+                f"pass {pass_} BET carries no contradiction.",
                 severity=severity,
             )
 

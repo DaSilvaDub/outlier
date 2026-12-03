@@ -1070,8 +1070,13 @@ def publish_verdict_pass(
     team_totals_sha256: str,
     model: str,
     now: datetime | None = None,
+    extra_status: dict[str, Any] | None = None,
 ) -> PublishResult:
-    """Parse a verdict envelope, gate it, and publish. Raises RunnerError on fail."""
+    """Parse a verdict envelope, gate it, and publish. Raises RunnerError on fail.
+
+    ``extra_status`` is merged into ``status_fragment.json`` (e.g. which provider
+    actually produced a master-pass result); it never overrides the gate fields.
+    """
     from outlier_scrapers import pack_index, paths, verdicts
     from outlier_scrapers.verdict_gate import load_verdict_policy, validate_envelope
 
@@ -1108,6 +1113,8 @@ def publish_verdict_pass(
         "repair_attempts": 0,
         "structured_output_native": True,
     }
+    for key, value in (extra_status or {}).items():
+        status.setdefault(key, value)
     lines = [f"# Pass {pass_}", ""]
     for rec in parsed.envelope.verdicts:
         lines.append(

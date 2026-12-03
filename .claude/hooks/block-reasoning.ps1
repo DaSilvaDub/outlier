@@ -31,9 +31,13 @@ $LogPath = Join-Path $env:USERPROFILE '.claude\reasoning-guard.log'
 # Paid/networked reasoning surface. Derived from the AGENTS.md forbidden list.
 # - "-m outlier_scrapers.<runner>" covers python, py, python3, uv run, poetry run
 # - run_desk2? covers both the run_desk and run_desk2 orchestrators
+# - daily_job --analysis-profile openai|full is the A / A-E desk; the default
+#   "master" profile and "local" are deliberately NOT matched (master is the
+#   sanctioned pipeline reasoning path)
 # - [^;|]* keeps a match anchored to one command, not across a pipe/chain
 $ReasoningPattern = '-m\s+outlier_scrapers\.(reasoning|gemini_research|c_research|claude_reasoning|claude_synthesis|run_desk2?)\b' +
                     '|daily_job\b[^;|]*--run-reasoning' +
+                    '|daily_job\b[^;|]*--analysis-profile[=\s]+[''"]?(openai|full)\b' +
                     '|pytest\b[^;|]*test_(reasoning|gemini_research|claude_reasoning|claude_synthesis|c_research)'
 
 $BypassToken = 'DESK_OK'

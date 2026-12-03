@@ -1,3 +1,10 @@
+# Handoff
+
+## 2026-12-02 - master single-pass reasoning mode (claude)
+- Branch claude/frosty-goodall-d2753d; PR opened to master (see PR link in the session report).
+- Added prompts/Master.md, outlier_scrapers/master_reasoning.py (OpenAI -> Anthropic -> Gemini chain), pass `M` in desk_snapshot / verdict_report / verdict_store / verdict_gate, `--analysis-profile master` (new default), hook now blocks `--analysis-profile openai|full`.
+- Not done / next: scripts/run_daily_pipeline.ps1 still pins `local`; other ents' home files (~/.grok, ~/.codex, ~/.gemini) were not re-synced (run scripts/sync_agent_docs.py from canonical after merge); first live master run has never been exercised (all tests mock providers).
+
 # Session Handoff: Outlier feeds wired into NFL and NBA, real game count applied (2026-11-29, agent `claude`)
 
 1. **Merged this session**: #430 client fetchers for Popular (`popularBets`), EV+ (`positiveEV`) and
