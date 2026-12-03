@@ -511,7 +511,7 @@ def test_run_command_threads_the_ledger_choice_through(tmp_path, monkeypatch) ->
         seen.update(kwargs)
         return cli.PipelineResult("r", "OK", 0, True, None, [])
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(team_run, "run_team_shadow", fake)
     db = tmp_path / "l.sqlite3"
     cli.main(["run", "--db", str(db), "--nba-dir", str(tmp_path)])

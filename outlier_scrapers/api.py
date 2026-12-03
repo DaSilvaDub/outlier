@@ -6,6 +6,7 @@ import random
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -136,13 +137,19 @@ class OutlierApiClient:
         self,
         *,
         storage_state: dict[str, Any] | None = None,
+        session_path: Path | None = None,
         opener: Callable[..., Any] = urlopen,
         retry_policy: RetryPolicy | None = None,
         max_retries: int | None = None,
         timeout: int | None = None,
         base_url: str = API_BASE_URL,
     ) -> None:
+        if session_path is not None:
+            if storage_state is not None:
+                raise ValueError("Specify either a saved session path or a storage state.")
+            storage_state = json.loads(session_path.read_text(encoding="utf-8"))
         self.storage_state = storage_state if storage_state is not None else load_storage_state()
+        self._session_path = session_path
         self.opener = opener
         default_policy = RetryPolicy()
         self.retry_policy = retry_policy or RetryPolicy(
@@ -162,13 +169,33 @@ class OutlierApiClient:
     def url_for(self, path: str) -> str:
         return path if path.startswith("http") else f"{self.base_url}{path}"
 
+    def _renew_expiring_session(self, headers: dict[str, str]) -> dict[str, str]:
+        from outlier_nfl.session import SessionRefreshError, refresh_saved_session, token_needs_refresh
+
+        path = self._session_path
+        token = headers.get("Authorization", "").removeprefix("Bearer ")
+        if path is None or not token_needs_refresh(token):
+            return headers
+        try:
+            _, self.storage_state = refresh_saved_session(
+                path, token, opener=self.opener, timeout=self.timeout
+            )
+        except SessionRefreshError:
+            raise AuthRequiredError(
+                "Saved Outlier session expired and could not be renewed. Sign in again."
+            ) from None
+        return build_api_headers(self.storage_state)
+
     def fetch_json(self, path: str) -> dict[str, Any]:
         url = self.url_for(path)
         policy = self.retry_policy
         last_error: Exception | None = None
         
         for attempt in range(1, policy.max_retries + 1):
-            request = Request(url, headers=build_api_headers(self.storage_state))
+            headers = build_api_headers(self.storage_state)
+            if self._session_path is not None:
+                headers = self._renew_expiring_session(headers)
+            request = Request(url, headers=headers)
             start_time = time.monotonic()
             
             try:

@@ -526,6 +526,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Stage Fresh_Data locally only; never write to Google Drive",
     )
     parser.add_argument(
+        "--nba-local-fallback",
+        action="store_true",
+        help="Stage NBA under the local Desktop when the synced Desktop is unavailable",
+    )
+    parser.add_argument(
         "--no-stage",
         action="store_true",
         help="Archive only; skip copying current artifacts into Fresh_Data",
@@ -550,19 +555,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     slate_date = args.date or resolve_eastern_today()
-    stage = not args.no_stage and Path(args.today_root).resolve() == DESKTOP_TODAY.resolve()
+    today_root = args.today_root
+    stage = not args.no_stage and today_root.resolve() == DESKTOP_TODAY.resolve()
+    if args.nba_local_fallback and (args.sport != "NBA" or not stage):
+        parser.error("--nba-local-fallback requires --sport NBA and default Desktop staging")
     target_sports = SPORTS if args.sport == "ALL" else [args.sport]
     failures = 0
     drive_held = False
     for sp in target_sports:
         try:
-            result = archive_and_refresh_sport(
-                sp, slate_date, today_root=args.today_root, min_free_gb=args.min_free_gb
-            )
+            try:
+                result = archive_and_refresh_sport(
+                    sp, slate_date, today_root=today_root, min_free_gb=args.min_free_gb
+                )
+                copied = populate_sport_deliverables(sp, slate_date, [today_root]) if stage else 0
+            except OSError as exc:
+                if not args.nba_local_fallback:
+                    raise
+                today_root = Path.home() / "Desktop" / "Today"
+                print(f"[WARN] {sp}: synced Desktop unavailable ({type(exc).__name__}); using {today_root}")
+                result = archive_and_refresh_sport(
+                    sp, slate_date, today_root=today_root, min_free_gb=args.min_free_gb
+                )
+                copied = populate_sport_deliverables(sp, slate_date, [today_root])
             if stage:
-                roots, held = resolve_staging_roots(args.today_root, skip_drive=args.skip_drive)
+                roots, held = resolve_staging_roots(today_root, skip_drive=args.skip_drive)
                 drive_held = drive_held or held
-                copied = populate_sport_deliverables(sp, slate_date, roots)
+                if roots[1:]:
+                    copied += populate_sport_deliverables(sp, slate_date, roots[1:])
                 print(f"[OK] {sp}: staged {copied} file copies into {len(roots)} root(s)")
         except (OrganizerError, OSError) as exc:  # shutil.Error subclasses OSError
             failures += 1
@@ -577,7 +597,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.no_compress:
         compress_older_data(
-            args.today_root,
+            today_root,
             args.compress_keep_days,
             target_sports,
             args.min_free_gb,

@@ -147,7 +147,7 @@ def test_attempt_marker_round_trips(tmp_path):
 def test_cli_only_if_due_skips_without_touching_auth(tmp_path, monkeypatch, capsys):
     db = _ledger(tmp_path, [("NBA", NOW - timedelta(hours=1), NOW + timedelta(hours=4))])
     monkeypatch.setattr(
-        "outlier_scrapers.api.OutlierApiClient", lambda: (_ for _ in ()).throw(AssertionError)
+        "outlier_nba.ingest.outlier.session_client", lambda: (_ for _ in ()).throw(AssertionError)
     )
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW)
     assert cli.main(["capture", "--db", str(db), "--only-if-due"]) == 0
@@ -159,7 +159,7 @@ def test_cli_only_if_due_skips_without_touching_auth(tmp_path, monkeypatch, caps
 def test_cli_only_if_due_captures_and_records_the_attempt(tmp_path, monkeypatch):
     db = _ledger(tmp_path, [("NBA", NOW - timedelta(hours=3), NOW + timedelta(minutes=20))])
     ran = []
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW)
     monkeypatch.setattr(
         cli,
@@ -173,7 +173,7 @@ def test_cli_only_if_due_captures_and_records_the_attempt(tmp_path, monkeypatch)
 def test_raising_capture_leaves_an_empty_ledger_due(tmp_path, monkeypatch):
     db = tmp_path / "empty.sqlite3"
     sqlite3.connect(db).close()
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW)
 
     def _raise(client, **kwargs):

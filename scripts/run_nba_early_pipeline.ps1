@@ -8,9 +8,9 @@
     1. ratings --date tomorrow  (refresh results, fit model for tomorrow)
     2. slate --date tomorrow    (price tomorrow's slate with 50k MC sims)
     3. capture --only-if-due    (closing-line snapshot if games in progress)
-    4. organize_desktop_today   (stage locally, no Drive publish)
+    4. snapshot_nba_repo       (stage locally, no Drive publish)
 
-  This is a provisional advance lookahead — it does NOT publish to Drive.
+  This is a provisional advance lookahead - it does NOT publish to Drive.
 
 .PARAMETER Date
   Override the target date YYYY-MM-DD (default: tomorrow in America/New_York).
@@ -85,23 +85,16 @@ try {
     Write-Output "[$(Get-Date -Format 'o')] Step 3: capture --only-if-due..."
     Invoke-CheckedPython @("-m", "outlier_nba.cli", "capture", "--db", $ledger, "--only-if-due")
 
-    # Step 4: Organize Desktop locally (no Drive)
-    $organizerPy = Join-Path $outlierRepo "scripts\organize_desktop_today.py"
-    if (Test-Path -LiteralPath $organizerPy) {
-        Write-Output "[$(Get-Date -Format 'o')] Step 4: Organizing Desktop Today for NBA (local only)..."
-        Invoke-CheckedPython @($organizerPy, "--sport", "NBA", "--date", $Date, "--skip-drive")
-    }
-
-    # Step 5: Snapshot all NBA data to Desktop\NBA REPO
-    Write-Output "[$(Get-Date -Format 'o')] Step 5: Snapshotting NBA data to Desktop..."
+    # Step 4: Snapshot the lookahead separately from the rolling same-day pack.
+    Write-Output "[$(Get-Date -Format 'o')] Step 4: Snapshotting NBA data to Desktop..."
     $snapshotScript = Join-Path $outlierRepo "scripts\snapshot_nba_repo.ps1"
-    $snapshotArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $snapshotScript, "-Date", $Date, "-Label", "early")
+    $snapshotArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $snapshotScript, "-Date", $Date, "-Label", "early", "-SkipPropExports")
     & powershell.exe @snapshotArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "snapshot_nba_repo.ps1 exited with code $LASTEXITCODE; pipeline data is still valid."
     }
 
-    Write-Output "[$(Get-Date -Format 'o')] NBA Early Pipeline completed successfully for $Date (advance/provisional — not published to Drive)."
+    Write-Output "[$(Get-Date -Format 'o')] NBA Early Pipeline completed successfully for $Date (advance/provisional - not published to Drive)."
 }
 catch {
     Write-Error "[$(Get-Date -Format 'o')] NBA Early Pipeline failed: $_"

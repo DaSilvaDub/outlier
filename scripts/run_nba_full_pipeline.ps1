@@ -84,23 +84,30 @@ try {
     if ($Date) { $refreshArgs += @("-Date", $Date) }
     if ($SkipDrive) { $refreshArgs += @("-SkipDrive") }
     & powershell.exe @refreshArgs
-    if ($LASTEXITCODE -ne 0) { throw "run_nba_pack_refresh.ps1 failed with exit code $LASTEXITCODE" }
-    Write-Output "[$(Get-Date -Format 'o')] Stage 2 complete."
-
-    if ($shadowExit -ne 0 -or $pregameExit -ne 0) {
-        throw "NBA stages failed (shadow=$shadowExit, pregame report=$pregameExit)."
+    $refreshExit = $LASTEXITCODE
+    if ($refreshExit -ne 0) {
+        Write-Warning "run_nba_pack_refresh.ps1 exited with code $refreshExit. Snapshotting available outputs."
+    } else {
+        Write-Output "[$(Get-Date -Format 'o')] Stage 2 complete."
     }
 
     # Stage 3: Snapshot all NBA data to Desktop\NBA REPO
     Write-Output "[$(Get-Date -Format 'o')] Stage 3: Snapshotting NBA data to Desktop..."
     $snapshotScript = Join-Path $outlierRepo "scripts\snapshot_nba_repo.ps1"
     $snapshotArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $snapshotScript, "-Date", $Date)
+    if ($shadowExit -ne 0 -or $pregameExit -ne 0 -or $refreshExit -ne 0) {
+        $snapshotArgs += @("-Label", "partial")
+    }
+    if ($refreshExit -ne 0) { $snapshotArgs += "-SkipPropExports" }
     & powershell.exe @snapshotArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "snapshot_nba_repo.ps1 exited with code $LASTEXITCODE; pipeline data is still valid."
     }
     Write-Output "[$(Get-Date -Format 'o')] Stage 3 complete."
 
+    if ($shadowExit -ne 0 -or $pregameExit -ne 0 -or $refreshExit -ne 0) {
+        throw "NBA stages failed (shadow=$shadowExit, pregame report=$pregameExit, prop refresh=$refreshExit)."
+    }
     Write-Output "[$(Get-Date -Format 'o')] NBA Full Pipeline completed successfully for $Date."
 }
 catch {

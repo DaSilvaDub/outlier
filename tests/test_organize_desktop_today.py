@@ -480,3 +480,44 @@ def test_compression_failure_never_fails_the_organizer(tmp_path, monkeypatch, ca
 
     assert org.main(["--sport", "NBA", "--date", "2026-11-04", "--today-root", str(tmp_path)]) == 0
     assert "compression skipped" in capsys.readouterr().err
+
+
+def test_nba_stages_verified_empty_pack_when_synced_archive_is_unreadable(tmp_path, monkeypatch):
+    slate_date = "2026-12-03"
+    synced = tmp_path / "OneDrive" / "Today"
+    local = tmp_path / "Desktop" / "Today"
+    drive = tmp_path / "drive"
+    repo = tmp_path / "repo"
+    pack = repo / "data" / "NBA" / "exports" / "nba_only.csv"
+    _seal_nba(pack, slate_date)
+    stale = synced / "Fresh_Data" / "NBA" / "01_Packs" / "older.csv"
+    _touch(stale, "existing archive input")
+
+    real_copytree = org.shutil.copytree
+
+    def copy_archive(source, destination, **kwargs):
+        if source.is_relative_to(synced):
+            raise org.shutil.Error([(str(stale), str(destination), "Invalid argument")])
+        return real_copytree(source, destination, **kwargs)
+
+    real_populate = org.populate_sport_deliverables
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(org, "DESKTOP_TODAY", synced)
+    monkeypatch.setattr(org.shutil, "disk_usage", _plenty)
+    monkeypatch.setattr(org.shutil, "copytree", copy_archive)
+    monkeypatch.setattr(org, "get_drive_today", lambda: drive)
+    monkeypatch.setattr(org, "publication_hold_active", lambda _root: False)
+    monkeypatch.setattr(
+        org,
+        "populate_sport_deliverables",
+        lambda sport, date, roots: real_populate(sport, date, roots, repo_root=repo),
+    )
+
+    assert org.main([
+        "--sport", "NBA", "--date", slate_date, "--today-root", str(synced),
+        "--nba-local-fallback", "--no-compress",
+    ]) == 0
+    assert stale.read_text() == "existing archive input"
+    assert not list((synced / "Older_Data" / "NBA").glob("Run_*"))
+    for root in (local, drive):
+        assert org.verify_nba_csv(root / "Fresh_Data" / "NBA" / "01_Packs" / pack.name, slate_date) == 0

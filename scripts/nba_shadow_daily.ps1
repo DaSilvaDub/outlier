@@ -34,6 +34,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$python = "C:\Users\dasil\AppData\Local\Programs\Python\Python313\python.exe"
+if (-not (Test-Path -LiteralPath $python)) { $python = "python" }
 Set-Location $repo
 if (-not $Ledger) { $Ledger = Join-Path $DataDir 'ledger\feedback.sqlite3' }
 $store = Join-Path $DataDir 'store\nba_games.sqlite3'
@@ -54,10 +56,19 @@ if (-not (Test-Path $link) -and $SessionDir) {
 
 function Invoke-Step([string]$Name, [string[]]$CliArgs) {
   Write-Host "== $Name"
-  $out = & python -m outlier_nba.cli @CliArgs 2>&1
-  $code = $LASTEXITCODE
-  $last = ($out | Select-Object -Last 1)
-  if ($code -ne 0) { throw "$Name failed (exit $code): $last" }
+  # Windows PowerShell 5.1 wraps redirected native stderr as ErrorRecords.
+  $null = Get-Command $python -ErrorAction Stop
+  $previousPreference = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $out = @(& $python -m outlier_nba.cli @CliArgs 2>&1)
+    $code = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $previousPreference }
+  if ($code -ne 0) {
+    $detail = ($out | Select-Object -Last 8) -join [Environment]::NewLine
+    throw "$Name failed (exit $code): $detail"
+  }
+  $last = $out | Where-Object { $_ -is [string] } | Select-Object -Last 1
   try {
     $j = $last | ConvertFrom-Json
     if ($j.run_id) {

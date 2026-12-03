@@ -362,9 +362,9 @@ def export_nba_pack(
             f"[AWAITING ODDS] Export produced 0 candidate rows for date '{slate_date}'. "
             f"Source={src_path} had {len(raw_rows)} total rows; rejected={dict(rejected)}."
         )
-        print(warning, file=sys.stderr)
         if fail_on_empty:
             raise RuntimeError(warning)
+        print(warning)
     return len(rows)
 
 

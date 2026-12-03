@@ -71,7 +71,7 @@ def test_run_and_capture_default_to_the_durable_roots(monkeypatch, tmp_path) -> 
         seen["capture"] = kw["nba_dir"]
         return cli.PipelineResult("r", "OK", 0, True, None, [])
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(team_run, "run_team_shadow", fake_team)
     monkeypatch.setattr(cli, "run_capture", fake_capture)
     db = str(tmp_path / "l.sqlite3")

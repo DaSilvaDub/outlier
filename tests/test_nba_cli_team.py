@@ -153,7 +153,7 @@ def test_run_command_passes_arguments_and_returns_the_exit_code(tmp_path, monkey
         seen.update(kwargs)
         return cli.PipelineResult("r9", "OK", 0, True, None, [])
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(team_run, "run_team_shadow", fake)
     code = cli.main(["run", "--date", "2026-10-21", "--nba-dir", str(tmp_path), "--draws", "500"])
     assert code == 0 and seen["slate_date"] == "2026-10-21" and seen["n_draws"] == 500
@@ -164,7 +164,7 @@ def test_run_command_without_auth_exits_one(monkeypatch, capsys) -> None:
     def boom():
         raise RuntimeError("no session")
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", boom)
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", boom)
     assert cli.main(["run"]) == 1
     assert "auth_required" in capsys.readouterr().out
 

@@ -40,7 +40,8 @@
 param(
     [string]$Date = "",
     [string]$Label = "",
-    [string]$PipelineLog = ""
+    [string]$PipelineLog = "",
+    [switch]$SkipPropExports
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,7 +69,13 @@ $desktopNbaRepo = Join-Path ([Environment]::GetFolderPath("Desktop")) "NBA REPO"
 $runDir = Join-Path $desktopNbaRepo $folderName
 
 Write-Output "[$(Get-Date -Format 'o')] Snapshot: creating $runDir"
-New-Item -ItemType Directory -Path $runDir -Force | Out-Null
+try {
+    New-Item -ItemType Directory -Path $runDir -Force | Out-Null
+} catch {
+    $runDir = Join-Path (Join-Path $env:USERPROFILE "Desktop\NBA REPO") $folderName
+    Write-Warning "Synced Desktop unavailable. Creating NBA snapshot at $runDir."
+    New-Item -ItemType Directory -Path $runDir -Force | Out-Null
+}
 
 function Copy-TreeSafe {
     param(
@@ -131,10 +138,20 @@ if (Test-Path -LiteralPath $repoReports) {
     Write-Output "  [ok] Reports"
 }
 
+# The slate CLI stores its dated report and price receipt outside the repo.
+$localReports = Join-Path $nbaDataDir "reports"
+if (Test-Path -LiteralPath $localReports) {
+    foreach ($pattern in @("NBA_Master_Report_${Date}_*.md", "nba_master_${Date}_*.json", "market_prices_${Date}_*.json")) {
+        Get-ChildItem -LiteralPath $localReports -Filter $pattern -File | ForEach-Object {
+            if (Copy-FileSafe $_.FullName (Join-Path $reportsDir $_.Name)) { $totalFiles++ }
+        }
+    }
+}
+
 # --- 2. Exports (nba_only.csv, prop edges, filter summaries) ---
 $exportsDir = Join-Path $runDir "Exports"
 $repoExports = Join-Path $outlierRepo "data\NBA\exports"
-if (Test-Path -LiteralPath $repoExports) {
+if (-not $SkipPropExports -and (Test-Path -LiteralPath $repoExports)) {
     New-Item -ItemType Directory -Path $exportsDir -Force | Out-Null
     Get-ChildItem -LiteralPath $repoExports -File -ErrorAction SilentlyContinue | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $exportsDir $_.Name) -Force
@@ -146,7 +163,7 @@ if (Test-Path -LiteralPath $repoExports) {
 # --- 3. Raw_Outputs (upstream evidence refresh) ---
 $rawDir = Join-Path $runDir "Raw_Outputs"
 $upstreamDir = Join-Path $repoExports "upstream_$Date"
-if (Test-Path -LiteralPath $upstreamDir) {
+if (-not $SkipPropExports -and (Test-Path -LiteralPath $upstreamDir)) {
     $n = Copy-TreeSafe $upstreamDir $rawDir
     $totalFiles += $n
     Write-Output "  [ok] Raw_Outputs ($n files)"
@@ -156,6 +173,7 @@ if (Test-Path -LiteralPath $upstreamDir) {
 $runDataDir = Join-Path $runDir "run\NBA"
 $repoNbaData = Join-Path $outlierRepo "data\NBA"
 foreach ($sub in @("exports", "model", "runs", "team")) {
+    if ($SkipPropExports -and $sub -eq "exports") { continue }
     $src = Join-Path $repoNbaData $sub
     if (Test-Path -LiteralPath $src) {
         $n = Copy-TreeSafe $src (Join-Path $runDataDir $sub)
