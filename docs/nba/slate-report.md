@@ -49,3 +49,14 @@ locations, so pass the same `--store` and `--cache-dir` to all three if they sho
 
 Exit codes: 0 ok (including "no games today"), 2 refused location, 3 team state unavailable
 (stale or missing store: run `backfill`), 4 ESPN feed blocked.
+
+## CTG on/off injury impact (shadow)
+
+`slate` also writes `ctg_onoff_impact_<day>_<HHMM>ET.json`: for each slate team, the expected change in
+team net rating (points per 100 possessions) from its *fresh* absences, built from the hub's
+`ONOFF_<date>.json` (`outlier_nba/ingest/ctg_onoff.py`, read-only). Each player's on/off `Diff #` is
+shrunk by minutes (`m / (m + 500)`), scaled by his share of team minutes and weighted by status
+(Out 1.0, Doubtful 0.75, Questionable and Day-To-Day 0.5). A team with no valid file, or with a file
+scraped from another team's page, gets `null` and a reason, never a guess. **It changes no bet.**
+It is unvalidated: no absence history exists locally to backtest it, and it does not yet blend in
+last season's on/off.

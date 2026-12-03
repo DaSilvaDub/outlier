@@ -319,6 +319,23 @@ def _slate_injuries(espn_notes: dict, games: list) -> tuple[dict, dict]:
     return outlier_injuries.merge_injuries(espn_notes, notes), receipt
 
 
+def _slate_ctg_impact(injuries: dict, games: list) -> dict:
+    """Shadow receipt of CTG on/off injury impact per slate team; never changes a decision."""
+    from outlier_nba import slate_report
+    from outlier_nba.ingest import ctg_hub, ctg_onoff
+
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    try:
+        return ctg_onoff.slate_receipt(
+            ctg_hub.nba_root(),
+            {code: injuries.get(code, []) for code in sorted(slate_teams)},
+            now=_utc_now(),
+            fresh_hours=slate_report.SlateConfig().fresh_injury_hours,
+        )
+    except Exception as exc:  # shadow only: a hub or parse problem must not stop the slate
+        return {"source": "ctg_onoff_shadow", "teams": {}, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def _slate_summary(result, report: Path, data: Path) -> str:
     plays = [c for c in result.candidates if c.units > 0]
     return json.dumps(
@@ -400,6 +417,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         ("espn_scoreboard", board),
         ("espn_injuries", injuries_raw),
         ("outlier_injuries", injury_receipt),
+        ("ctg_onoff_impact", _slate_ctg_impact(injuries, games)),
     ):
         raw = out_dir / f"{name}_{day}_{slate_report.run_stamp(result)}.json"
         raw.write_text(json.dumps(payload), encoding="utf-8")

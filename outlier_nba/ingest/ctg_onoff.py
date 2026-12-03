@@ -1,0 +1,202 @@
+"""CTG player on/off from the NBA Drive hub, turned into a shadow injury-impact number.
+
+``nba-props-pipeline`` writes ``ONOFF_<date>.json`` per team. Each row holds a player's minutes and
+``Diff #``, the team's net rating (points per 100 possessions) with him on the floor minus off. This
+module only reads those files (never writes the hub) and turns a team's fresh injury listings into
+an expected change in team net rating. Nothing here moves a bet; it is shadow data.
+
+Early-season samples are noisy (a 40-minute sample can read -25), so the diff is shrunk toward zero
+by minutes, then scaled by the share of team minutes the player plays.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from outlier_nba.identity import name_key
+from outlier_nba.ingest.espn_slate import InjuryNote
+
+# Same two hub layouts as ctg_hub.GAMELOG_GLOBS (the exporter moved to Current_Matchups in 2026).
+ONOFF_GLOBS = (
+    "TEAMS/*/CLEANINGdaGLASS/ONOFF_*.json",
+    "Current_Matchups/CLEANING_THE_GLASS/*/CLEANINGdaGLASS/ONOFF_*.json",
+)
+SHRINK_MINUTES = 500.0  # minutes of evidence that earn half weight: diff * m / (m + 500)
+# How much of a listed absence to count: ruled out, then the uncertain statuses.
+STATUS_WEIGHT = {"Out": 1.0, "Doubtful": 0.75, "Questionable": 0.5, "Day-To-Day": 0.5}
+_FILE_DATE = re.compile(r"_(\d{2})_(\d{2})_(\d{4})\.json$")
+_TEAM_URL = "/stats/team/{team_id}/"
+
+
+class OnOffRejected(ValueError):
+    """The file is not a usable per-team player on/off table."""
+
+
+@dataclass(frozen=True)
+class OnOffRow:
+    player: str
+    key: str
+    minutes: float
+    diff: float
+
+
+@dataclass(frozen=True)
+class PlayerImpact:
+    player: str
+    status: str
+    weight: float
+    shrunk_diff: float
+    minute_share: float
+    net_rating_change: float
+
+
+@dataclass(frozen=True)
+class InjuryImpact:
+    """Expected team net rating change from fresh absences; ``None`` means no on/off data."""
+
+    net_rating_change: float | None
+    players: tuple[PlayerImpact, ...] = ()
+    unmatched: list[str] | None = None
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return float(str(value).replace("+", ""))
+    except ValueError:
+        return None
+
+
+def _four_factor_rows(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    scoped = (doc.get("season_views") or {}).get("regular_season") or {}
+    rows = scoped.get("four_factors") if isinstance(scoped, dict) else None
+    rows = rows if rows is not None else doc.get("four_factors")
+    return [r for r in rows or [] if isinstance(r, dict)]
+
+
+def load_onoff(path: Path, team_id: int | None = None) -> list[OnOffRow]:
+    """Per-player rows from one team's ONOFF file; rejects a table for the wrong team.
+
+    ``team_id`` defaults to the id the file itself claims, so a file whose rows were scraped from
+    another team's page (the free-preview Toronto page) is rejected either way.
+    """
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise OnOffRejected(f"unreadable on/off file {path}: {exc}") from exc
+    doc = doc if isinstance(doc, dict) else {}
+    team_id = team_id if team_id is not None else doc.get("team_id")
+    raw = _four_factor_rows(doc)
+    if not raw:
+        raise OnOffRejected(f"{path} has no player rows")
+    marker = _TEAM_URL.format(team_id=team_id)
+    if any(marker not in str(r.get("ctg_source_url") or "") for r in raw):
+        raise OnOffRejected(f"{path} holds rows scraped from a team other than {team_id}")
+    rows = []
+    for r in raw:
+        minutes, diff = _num(r.get("MIN")), _num(r.get("Diff #"))
+        if r.get("Player") and minutes and diff is not None:
+            rows.append(OnOffRow(str(r["Player"]), name_key(r["Player"]), minutes, diff))
+    if not rows:
+        raise OnOffRejected(f"{path} has no rows with minutes and an on/off diff")
+    return rows
+
+
+def _file_stamp(path: Path) -> tuple[int, int, int]:
+    m = _FILE_DATE.search(path.name)
+    return (int(m[3]), int(m[1]), int(m[2])) if m else (0, 0, 0)
+
+
+def find_onoff_files(root: Path) -> dict[str, Path]:
+    """Newest ONOFF file per team tricode, from both hub layouts (read-only)."""
+    best: dict[str, Path] = {}
+    for pattern in ONOFF_GLOBS:
+        for path in Path(root).glob(pattern):
+            team = path.parent.parent.name
+            if team not in best or _file_stamp(path) > _file_stamp(best[team]):
+                best[team] = path
+    return best
+
+
+def shrunk_diff(minutes: float, diff: float) -> float:
+    """The on/off diff scaled by ``m / (m + SHRINK_MINUTES)``: never larger than the raw value."""
+    return diff * minutes / (minutes + SHRINK_MINUTES)
+
+
+def minute_shares(rows: list[OnOffRow]) -> dict[str, float]:
+    """Each player's minutes over team minutes (roster minutes / 5)."""
+    team_minutes = sum(r.minutes for r in rows) / 5
+    return {r.key: r.minutes / team_minutes for r in rows}
+
+
+def injury_impact(
+    rows: list[OnOffRow] | None,
+    notes: list[InjuryNote] | tuple[InjuryNote, ...],
+    *,
+    now: datetime,
+    fresh_hours: float,
+) -> InjuryImpact:
+    """Expected team net rating change (points/100) from fresh absences.
+
+    A player's loss is ``-shrunk_diff * minute_share * status_weight``. Only fresh listings count
+    (older absences are already in recent results). Players with no on/off row are listed in
+    ``unmatched`` rather than guessed; with no team data at all the answer is ``None``.
+    """
+    if not rows:
+        return InjuryImpact(None, (), [])
+    by_key = {r.key: r for r in rows}
+    shares = minute_shares(rows)
+    players: list[PlayerImpact] = []
+    unmatched: list[str] = []
+    for note in notes:
+        if not note.is_fresh(now, fresh_hours):
+            continue
+        row = by_key.get(name_key(note.player))
+        if row is None:
+            unmatched.append(note.player)
+            continue
+        weight = STATUS_WEIGHT.get(note.status, 0.0)
+        share = min(shares[row.key], 1.0)
+        shrunk = shrunk_diff(row.minutes, row.diff)
+        players.append(
+            PlayerImpact(note.player, note.status, weight, shrunk, share, -shrunk * share * weight)
+        )
+    total = sum(p.net_rating_change for p in players)
+    return InjuryImpact(total, tuple(players), unmatched)
+
+
+def slate_receipt(
+    root: Path,
+    injuries: dict[str, Any],
+    *,
+    now: datetime,
+    fresh_hours: float,
+) -> dict[str, Any]:
+    """Shadow receipt: per slate team, the on/off injury impact or the reason there is none."""
+    files = find_onoff_files(root)
+    teams: dict[str, Any] = {}
+    for code, notes in injuries.items():
+        entry: dict[str, Any] = {"net_rating_change": None, "players": [], "unmatched": []}
+        path = files.get(code)
+        if path is None:
+            entry["reason"] = "no on/off file in the hub"
+        else:
+            try:
+                impact = injury_impact(load_onoff(path), notes, now=now, fresh_hours=fresh_hours)
+            except OnOffRejected as exc:
+                entry["reason"] = str(exc)
+            else:
+                entry.update(
+                    net_rating_change=impact.net_rating_change,
+                    players=[p.__dict__ for p in impact.players],
+                    unmatched=impact.unmatched or [],
+                    file=path.name,
+                )
+        teams[code] = entry
+    return {"source": "ctg_onoff_shadow", "shrink_minutes": SHRINK_MINUTES, "teams": teams}

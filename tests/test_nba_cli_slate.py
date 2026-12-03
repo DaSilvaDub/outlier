@@ -24,7 +24,7 @@ def _fixture(name: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _offline(monkeypatch):
+def _offline(monkeypatch, tmp_path):
     """No network, no Outlier, a synthetic store, a fast model and a fixed clock."""
     monkeypatch.setattr(
         espn_slate,
@@ -46,6 +46,7 @@ def _offline(monkeypatch):
 
     monkeypatch.setattr(pregame_odds, "_client", missing_session)
     monkeypatch.delenv(data_dirs.DATA_DIR_ENV, raising=False)
+    monkeypatch.setenv("NBA_ROOT", str(tmp_path / "no_hub"))  # never read the real Drive hub
 
 
 def _args(tmp_path: Path, *extra: str) -> list[str]:
@@ -63,7 +64,7 @@ def test_slate_writes_the_report_json_and_raw_feeds(tmp_path, capsys) -> None:
     assert names == {
         "NBA_Master_Report_2026-10-21_1800ET.md", "nba_master_2026-10-21_1800ET.json",
         "espn_scoreboard_2026-10-21_1800ET.json", "espn_injuries_2026-10-21_1800ET.json",
-        "outlier_injuries_2026-10-21_1800ET.json",
+        "outlier_injuries_2026-10-21_1800ET.json", "ctg_onoff_impact_2026-10-21_1800ET.json",
         "market_prices_2026-10-21_230000000000UTC.json",
     }  # fmt: skip
     receipt, = out.glob("market_prices_*.json")
@@ -142,7 +143,7 @@ def test_a_rerun_keeps_the_earlier_snapshot_instead_of_overwriting_it(
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW.replace(hour=23, minute=30))  # 18:30 ET
     cli.main(_args(tmp_path))
     names = sorted(p.name for p in (tmp_path / "out").iterdir())
-    assert len(names) == 12
+    assert len(names) == 14
     assert any("1800ET" in n for n in names) and any("1830ET" in n for n in names)
     assert len(list((tmp_path / "out").glob("market_prices_*.json"))) == 2
 
@@ -223,3 +224,13 @@ def test_an_outlier_failure_leaves_espn_unranked_listings_in_force(tmp_path, mon
     out = tmp_path / "out"
     receipt = json.loads(next(out.glob("outlier_injuries_*.json")).read_text(encoding="utf-8"))
     assert receipt["source"] == "espn_only" and {"CLE", "NYK"} <= set(receipt["failed"])
+
+
+def test_slate_writes_a_clean_ctg_on_off_shadow_receipt(tmp_path) -> None:
+    assert cli.main(_args(tmp_path)) == 0
+
+    receipt = json.loads(next((tmp_path / "out").glob("ctg_onoff_impact_*.json")).read_text("utf-8"))
+
+    assert receipt["source"] == "ctg_onoff_shadow" and "error" not in receipt
+    assert receipt["teams"]  # every slate team is listed, each with a number or a reason
+    assert all("reason" in t for t in receipt["teams"].values())  # no hub in tests
