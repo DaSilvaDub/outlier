@@ -14,7 +14,12 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import analysis_audit_logger as aal  # noqa: E402
-from outlier_nfl.master_reports import generate_nfl_master_reports_for_date  # noqa: E402
+
+from outlier_nfl import master_reports as mr  # noqa: E402
+from outlier_nfl.master_reports import (  # noqa: E402
+    generate_nfl_master_reports_for_date,
+    render_nfl_matchup_master_markdown,
+)
 
 
 def test_log_report_generation_and_format_summary(tmp_path: Path, monkeypatch) -> None:
@@ -27,6 +32,9 @@ def test_log_report_generation_and_format_summary(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(aal, "DESKTOP_TODAY_ROOT", fake_desktop)
     monkeypatch.setattr(aal, "DRIVE_TODAY_ROOT", fake_drive)
     monkeypatch.setattr(aal, "CENTRAL_AUDIT_LOG", fake_central_log)
+    # Off Windows the real Drive path is relative, so an un-redirected copy would land in the
+    # repo root and leave the canonical checkout dirty.
+    monkeypatch.setattr(aal, "BETTING_REPORTS_ROOT", tmp_path / "Drive" / "BETTING REPORTS")
 
     report_path = tmp_path / "reports" / "2026-11-09_BUF_at_MIN_master.md"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,3 +124,258 @@ def test_generate_nfl_master_reports_creates_daily_and_matchup_files(tmp_path: P
     assert (rep_dir / "2026-11-09_master_daily_report.md").exists()
     assert (rep_dir / "2026-11-09_BUF_at_MIN_master.md").exists()
     assert result["matchup_filenames"] == ["2026-11-09_BUF_at_MIN_master.md"]
+
+
+def _write_games_fixture(norm_dir: Path) -> None:
+    norm_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "date": "2026-11-09",
+        "records": [
+            {
+                "event_id": "evt_1",
+                "matchup": "BUF @ MIN",
+                "away_team": "BUF",
+                "home_team": "MIN",
+                "primary_spread_line": 3.5,
+                "primary_total_line": 46.5,
+            }
+        ],
+    }
+    with open(norm_dir / "nfl_games_2026-11-09.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+
+def _isolate_audit_targets(tmp_path: Path, fake_repo: Path, monkeypatch) -> Path:
+    """Point every audit/export target at tmp_path and return the central log path."""
+    central = tmp_path / "central_audit_log.jsonl"
+    monkeypatch.setattr(aal, "CENTRAL_AUDIT_LOG", central)
+    monkeypatch.setattr(aal, "DESKTOP_TODAY_ROOT", tmp_path / "Desktop" / "Today")
+    monkeypatch.setattr(aal, "DRIVE_TODAY_ROOT", tmp_path / "Drive" / "today")
+    monkeypatch.setattr(aal, "BETTING_REPORTS_ROOT", tmp_path / "Drive" / "BETTING REPORTS")
+    monkeypatch.setattr(aal, "OUTLIER_ROOT", fake_repo)
+    monkeypatch.setattr(mr, "REPO_ROOT", fake_repo)
+    return central
+
+
+def _audit_rows(central: Path) -> list[dict]:
+    if not central.exists():
+        return []
+    return [
+        json.loads(line)
+        for line in central.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def test_scheduled_reports_dir_override_still_registers_in_audit_log(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A run publishing to OUTLIER_NFL_REPORTS_DIR must still register in the audit ledger.
+
+    The scheduled NFL runners set that variable so a run never dirties the canonical
+    checkout; the nightly postgame audit reads the ledger, so suppressing it there leaves
+    the audit with nothing to settle.
+    """
+    fake_repo = tmp_path / "repo"
+    norm_dir = fake_repo / "data" / "NFL" / "normalized"
+    _write_games_fixture(norm_dir)
+    central = _isolate_audit_targets(tmp_path, fake_repo, monkeypatch)
+    generated = fake_repo / "reports" / "NFL_generated"
+    monkeypatch.setenv("OUTLIER_NFL_REPORTS_DIR", str(generated))
+
+    result = generate_nfl_master_reports_for_date(
+        "2026-11-09",
+        normalized_dir=norm_dir,
+        reports_dir=None,
+        run_type="scheduled",
+        export_to_fresh_data=True,
+        print_summary=False,
+    )
+
+    assert Path(result["master_daily_report"]).parent == generated
+    kinds = {row["report_kind"] for row in _audit_rows(central)}
+    assert kinds == {"matchup_master", "master_daily_slate"}
+    # The override folder is not the canonical reports/NFL, so nothing is mirrored to
+    # reports/ and organize_desktop_today.py remains the only Fresh_Data publisher.
+    assert not (fake_repo / "reports" / "2026-11-09_master_daily_report.md").exists()
+    assert not (tmp_path / "Desktop" / "Today" / "Fresh_Data" / "NFL" / "04_Reports").exists()
+
+
+def test_default_reports_dir_registers_and_mirrors_to_top_level_reports(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Unset override: reports/NFL stays canonical — ledger written and reports/ mirrored."""
+    fake_repo = tmp_path / "repo"
+    norm_dir = fake_repo / "data" / "NFL" / "normalized"
+    _write_games_fixture(norm_dir)
+    central = _isolate_audit_targets(tmp_path, fake_repo, monkeypatch)
+    monkeypatch.delenv("OUTLIER_NFL_REPORTS_DIR", raising=False)
+
+    result = generate_nfl_master_reports_for_date(
+        "2026-11-09",
+        normalized_dir=norm_dir,
+        reports_dir=None,
+        run_type="scheduled",
+        export_to_fresh_data=False,
+        print_summary=False,
+    )
+
+    assert Path(result["master_daily_report"]).parent == fake_repo / "reports" / "NFL"
+    assert (fake_repo / "reports" / "2026-11-09_master_daily_report.md").exists()
+    assert len(_audit_rows(central)) == 2
+
+
+def test_sandbox_reports_dir_is_not_registered_in_audit_log(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """An explicit throwaway reports_dir must stay out of the ledger."""
+    fake_repo = tmp_path / "repo"
+    norm_dir = fake_repo / "data" / "NFL" / "normalized"
+    _write_games_fixture(norm_dir)
+    central = _isolate_audit_targets(tmp_path, fake_repo, monkeypatch)
+    monkeypatch.delenv("OUTLIER_NFL_REPORTS_DIR", raising=False)
+    sandbox = tmp_path / "sandbox_reports"
+
+    generate_nfl_master_reports_for_date(
+        "2026-11-09",
+        normalized_dir=norm_dir,
+        reports_dir=sandbox,
+        run_type="manual",
+        export_to_fresh_data=True,
+        print_summary=False,
+    )
+
+    assert (sandbox / "2026-11-09_master_daily_report.md").exists()
+    assert _audit_rows(central) == []
+
+
+def test_matchup_report_team_total_fallback_gives_the_favourite_the_larger_half() -> None:
+    """A derived team total must split the game total by the spread, favourite side up.
+
+    ``home_spread`` is the home handicap and is negative when home is favoured
+    (outlier_nfl/matchup.py), so home = (total - home_spread) / 2. Swapping the two halves
+    hands the favourite the underdog's number and invents an edge against it.
+    """
+    md = render_nfl_matchup_master_markdown(
+        slate_date="2026-11-09",
+        script={
+            "event_id": "evt_1",
+            "matchup": "BUF @ MIN",
+            "away_team": "BUF",
+            "home_team": "MIN",
+            "script_type": "COMPETITIVE",
+            "home_score": 25.0,
+            "away_score": 21.5,
+            "home_spread": -3.5,  # MIN (home) favoured by 3.5
+            "total": 46.5,
+            "spread_lean": "HOME",
+            "total_lean": "UNDER",
+        },
+        env={"event_id": "evt_1"},  # no quoted team totals: exercise the fallback
+    )
+
+    rows = {
+        "MIN": next(ln for ln in md.splitlines() if "**MIN Team Total**" in ln),
+        "BUF": next(ln for ln in md.splitlines() if "**BUF Team Total**" in ln),
+    }
+    assert "| 25.0 |" in rows["MIN"], rows["MIN"]
+    assert "| 21.5 |" in rows["BUF"], rows["BUF"]
+    # Projection equals the line on both sides, so neither may claim an OVER edge.
+    assert "**OVER**" not in rows["MIN"], rows["MIN"]
+    assert "**OVER**" not in rows["BUF"], rows["BUF"]
+
+
+def test_matchup_report_prefers_quoted_team_total_lines_over_the_fallback() -> None:
+    """A line quoted by the games feed wins, and the lean is read against that line."""
+    md = render_nfl_matchup_master_markdown(
+        slate_date="2026-11-09",
+        script={
+            "event_id": "evt_1",
+            "matchup": "BUF @ MIN",
+            "away_team": "BUF",
+            "home_team": "MIN",
+            "home_score": 27.0,
+            "away_score": 20.0,
+            "home_spread": -3.5,
+            "total": 46.5,
+        },
+        env={"home_team_total_line": 24.5, "away_team_total_line": 22.5},
+    )
+
+    min_row = next(ln for ln in md.splitlines() if "**MIN Team Total**" in ln)
+    buf_row = next(ln for ln in md.splitlines() if "**BUF Team Total**" in ln)
+    assert "| 24.5 |" in min_row and "**OVER**" in min_row, min_row   # 27.0 > 24.5
+    assert "| 22.5 |" in buf_row and "**UNDER**" in buf_row, buf_row  # 20.0 < 22.5
+
+
+def test_upsert_keeps_history_when_the_log_cannot_be_read(tmp_path: Path, monkeypatch) -> None:
+    """A transient read lock must not let the whole-file rewrite replace the ledger.
+
+    upsert_audit_log_entry reads the log, merges, then rewrites it whole. A read that fails
+    (OneDrive/AV lock, [WinError 32]) used to look like an empty log, so the rewrite dropped
+    every prior entry while still reporting success.
+    """
+    import builtins
+
+    log = tmp_path / "analysis_audit_log.jsonl"
+    history = [
+        {
+            "slate_date": f"2026-11-0{i}",
+            "sport": "NFL",
+            "report_kind": "matchup_master",
+            "matchup": "BUF @ MIN",
+            "report_path": f"reports/r{i}.md",
+            "sha256": "x",
+        }
+        for i in (1, 2, 3)
+    ]
+    with open(log, "w", encoding="utf-8") as fh:
+        fh.writelines(json.dumps(row) + "\n" for row in history)
+
+    real_open = builtins.open
+
+    def flaky_open(file, mode="r", *args, **kwargs):
+        if str(file) == str(log) and "r" in mode and "w" not in mode:
+            raise OSError(32, "The process cannot access the file")
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", flaky_open)
+    wrote = aal.upsert_audit_log_entry(
+        log,
+        {
+            "slate_date": "2026-11-09",
+            "sport": "NFL",
+            "report_kind": "master_daily_slate",
+            "matchup": "SLATE",
+            "report_path": "reports/new.md",
+            "sha256": "y",
+        },
+    )
+    monkeypatch.undo()
+
+    assert wrote is False, "an unreadable log must report failure, not success"
+    rows = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert [r["report_path"] for r in rows] == [r["report_path"] for r in history]
+
+
+def test_upsert_appends_to_a_readable_log(tmp_path: Path) -> None:
+    """The normal path still appends, and re-logging the same report updates in place."""
+    log = tmp_path / "analysis_audit_log.jsonl"
+    first = {
+        "slate_date": "2026-11-09",
+        "sport": "NFL",
+        "report_kind": "matchup_master",
+        "matchup": "BUF @ MIN",
+        "report_path": "reports/a.md",
+        "sha256": "x",
+    }
+    second = dict(first, report_kind="master_daily_slate", matchup="SLATE",
+                  report_path="reports/b.md")
+
+    assert aal.upsert_audit_log_entry(log, first) is True
+    assert aal.upsert_audit_log_entry(log, second) is True
+    assert aal.upsert_audit_log_entry(log, dict(first, sha256="z")) is True
+
+    rows = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(rows) == 2
+    assert rows[0]["sha256"] == "z"
