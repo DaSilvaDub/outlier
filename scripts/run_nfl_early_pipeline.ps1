@@ -8,7 +8,7 @@
   runs the pipeline in advance mode (no tape refresh, no game scripts),
   exports a provisional nfl_only.csv, and stages locally on Desktop.
 
-  This does NOT publish to Drive — it is a provisional advance lookahead.
+  This does NOT publish to Drive - it is a provisional advance lookahead.
   The morning master run (run_nfl_full_pipeline.ps1) handles Drive publication.
 
 .PARAMETER Date
@@ -94,7 +94,7 @@ try {
         Invoke-CheckedPython @($organizerPy, "--sport", "NFL", "--date", $Date, "--skip-drive")
     }
 
-    Write-Output "[$(Get-Date -Format 'o')] NFL Early Pipeline completed successfully for $Date (advance/provisional — not published to Drive)."
+    Write-Output "[$(Get-Date -Format 'o')] NFL Early Pipeline completed successfully for $Date (advance/provisional - not published to Drive)."
 }
 catch {
     Write-Error "[$(Get-Date -Format 'o')] NFL Early Pipeline failed: $_"

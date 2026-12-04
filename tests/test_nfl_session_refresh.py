@@ -207,3 +207,19 @@ def test_id_token_selection_is_preserved_during_refresh(tmp_path):
     client = OutlierNflApiClient(session_path=path, opener=opener)
     client.fetch_schedule()
     assert client.bearer_token == jwt("id", future=True)
+
+
+def test_nba_client_renews_expired_saved_session_before_request(tmp_path):
+    from outlier_scrapers.api import OutlierApiClient
+
+    path = save(tmp_path)
+    opener = MagicMock(side_effect=[response(renewal()), response({"events": []}), response({})])
+    client = OutlierApiClient(session_path=path, opener=opener)
+
+    assert client.fetch_schedule("NBA") == {"events": []}
+    assert client.fetch_json("/next") == {}
+    renew_request, nba_request, next_request = [call.args[0] for call in opener.call_args_list]
+    assert renew_request.get_method() == "POST"
+    for request in (nba_request, next_request):
+        assert request.get_header("Authorization") == "Bearer " + jwt(future=True)
+    assert jwt(future=True) in path.read_text(encoding="utf-8")

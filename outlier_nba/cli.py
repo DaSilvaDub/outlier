@@ -366,10 +366,8 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
 def run_team(args: argparse.Namespace) -> int:
     from outlier_nba import team_run
 
-    from outlier_scrapers.api import OutlierApiClient
-
     try:
-        client = OutlierApiClient()
+        client = ingest.session_client()
     except Exception as exc:
         print(f"auth_required: {exc}")
         return 1
@@ -838,10 +836,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_OK
         logger.info("nba_capture_due", reason=due.reason)
 
-    from outlier_scrapers.api import OutlierApiClient
-
     try:
-        client = OutlierApiClient()
+        client = ingest.session_client()
     except Exception as exc:
         print(f"auth_required: {exc}")
         return 1

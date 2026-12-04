@@ -8970,3 +8970,10 @@ this sandbox cannot import.
 - Files: official_availability.py, pipeline.py, evidence documentation and collector tests.
 - Collector reads NFL news and the Denver and Pittsburgh club indexes in the two-hour pregame window. It archives admitted articles, maps explicit player statuses, and preserves starter evidence separately.
 - Next: verify a naturally timed live pregame capture and extend club sources if needed.
+
+## NBA scheduled pipeline repair
+
+- Last implementation commit: 0c3d3575c29707b69f4266e864a00c6b977f2afe. PR: https://github.com/DaSilvaDub/outlier/pull/454.
+- Files touched: NBA and NFL early task runners, NBA full/shadow/pack/snapshot runners, NBA Desktop organizer and prop exporter, NBA client session selection, shared API renewal, and regression tests.
+- Verification: Windows PowerShell 5.1 parsed all seven relevant scripts. An isolated run through the scheduled pack wrapper finished with an awaiting-odds, zero-actionable pack. A live read-only NBA schedule request returned 22 events. The OneDrive archive failure was reproduced without changing live files.
+- Next steps: Confirm the next scheduled morning, midday, and early triggers. Prop publication remains dependent on verified, timestamped quotes and official game availability. Retry the synced Desktop archive once OneDrive can read its placeholders.
