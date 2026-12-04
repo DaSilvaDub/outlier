@@ -210,6 +210,9 @@ def player_actual(market: str, stats: Mapping[str, float]) -> float | None:
         return _stat(stats, "PASSING:ATT")
     if norm == "INT":
         return _stat(stats, "PASSING:INT")
+    if norm == "PASSINGTIMESSACKED":
+        # Same column scorecard grades (sacks taken), not defensive SACKS.
+        return _stat(stats, "sacks_suffered")
     if norm == "RUSHYDS":
         return _stat(stats, "RUSHING:YDS")
     if norm == "RUSHATT":
