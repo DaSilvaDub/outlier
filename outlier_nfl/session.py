@@ -19,7 +19,22 @@ APP_ORIGIN = "https://app.outlier.bet"
 _ISSUER = re.compile(
     r"https://cognito-idp\.([a-z]{2}(?:-gov)?-[a-z]+-\d)\.amazonaws\.com/[\w-]+"
 )
-_GROUP = re.compile(r"CognitoIdentityServiceProvider\.([a-zA-Z0-9]+)\.[^.]+\.(accessToken|idToken)")
+
+
+def _client_id(key: str) -> str | None:
+    # Username may contain '.' or '@', so the client id is the first segment
+    # and the token kind is the last.
+    head = "CognitoIdentityServiceProvider."
+    if not key.startswith(head):
+        return None
+    client, sep, rest = key[len(head):].partition(".")
+    username, _, kind = rest.rpartition(".")
+    if (
+        sep and username and kind in ("accessToken", "idToken")
+        and client.isascii() and client.isalnum()
+    ):
+        return client
+    return None
 
 
 class SessionRefreshError(RuntimeError):
@@ -62,15 +77,15 @@ storage state, so it remains authoritative if that secondary write fails.
                     continue
                 entries = origin.get("localStorage", [])
                 for entry in entries:
-                    group = _GROUP.fullmatch(str(entry.get("name") or ""))
-                    if not group:
+                    client_id = _client_id(str(entry.get("name") or ""))
+                    if client_id is None:
                         continue
                     current = token_claims(entry.get("value"))
                     # Match the selected identity and token kind, even if another
                     # process has already replaced this token while we waited.
                     if any(current.get(k) != old.get(k) for k in ("iss", "sub", "token_use")):
                         continue
-                    if current.get("client_id", current.get("aud")) != group[1]:
+                    if current.get("client_id", current.get("aud")) != client_id:
                         continue
                     if current.get("client_id", current.get("aud")) != old.get("client_id", old.get("aud")):
                         continue
@@ -88,7 +103,7 @@ storage state, so it remains authoritative if that secondary write fails.
                         params["DEVICE_KEY"] = values[prefix + ".deviceKey"]
                     request = Request(
                         f"https://cognito-idp.{match[1]}.amazonaws.com/",
-                        data=json.dumps({"AuthFlow": "REFRESH_TOKEN_AUTH", "ClientId": group[1],
+                        data=json.dumps({"AuthFlow": "REFRESH_TOKEN_AUTH", "ClientId": client_id,
                                          "AuthParameters": params}).encode(),
                         headers={"Content-Type": "application/x-amz-json-1.1",
                                  "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth"},
@@ -103,7 +118,7 @@ storage state, so it remains authoritative if that secondary write fails.
                                 or token_needs_refresh(token)
                                 or claims.get("iss") != issuer or claims.get("sub") != old["sub"]
                                 or claims.get("token_use") != ("access" if kind == "accessToken" else "id")
-                                or claims.get("client_id", claims.get("aud")) != group[1]):
+                                or claims.get("client_id", claims.get("aud")) != client_id):
                             raise SessionRefreshError("Authentication renewal returned invalid credentials.")
                         updates[prefix + "." + kind] = token
                     if result.get("RefreshToken"):
@@ -130,6 +145,8 @@ storage state, so it remains authoritative if that secondary write fails.
                             pass  # the atomically updated storage state is authoritative
                     return renewed, state
             raise SessionRefreshError("No matching saved Cognito account can be renewed.")
+    except SessionRefreshError:
+        raise
     except Exception:
         # Never expose HTTP response bodies or chained transport errors containing
         # request data. A failed refresh does not overwrite the original session.
