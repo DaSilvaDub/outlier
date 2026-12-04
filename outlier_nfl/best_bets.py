@@ -1720,18 +1720,32 @@ def _fmt_p(value: Any) -> str:
     return "-" if v is None else f"{v * 100:.1f}%"
 
 
+def _fmt_stake(value: float | None) -> str:
+    if value is None:
+        return "-"
+    display = f"{value:.2%}"
+    return "<0.01%" if value > 0 and display == "0.00%" else display
+
+
 def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: int = 25) -> str:
-    picks = [p for p in payload.get("picks", []) if p["verdict"] != REJECTED][:limit]
+    all_picks = payload.get("picks", [])
+    validated = [p for p in all_picks if p["verdict"] == VALIDATED]
+    provisional = [p for p in all_picks if p["verdict"] == PROVISIONAL]
+    total_stake = sum(_f(p.get("stake_fraction")) or 0.0 for p in validated)
+    picks = (validated + provisional)[:limit]
     counts = payload.get("counts", {})
     lines = [
         f"# {title}",
+        "",
+        f"Card decision **{'BET' if total_stake > 0 else 'NO BET'}** | "
+        f"Total stake {_fmt_stake(total_stake)} of bankroll",
         "",
         f"Run date: {payload.get('run_date')} | candidates {payload.get('candidates', 0)} | "
         f"validated {counts.get(VALIDATED, 0)} | provisional {counts.get(PROVISIONAL, 0)} | "
         f"rejected {counts.get(REJECTED, 0)}",
         "",
-        "VALIDATED = all six pillars verified on the game-day refresh with a positive edge. "
-        "PROVISIONAL picks list their gaps and carry no stake.",
+        "VALIDATED rows cleared the applicable checks. "
+        "PROVISIONAL rows are research only and carry no stake.",
         "",
     ]
     stake_policy = (payload.get("settings") or {}).get("stake_policy") or {}
@@ -1749,19 +1763,16 @@ def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: 
             ),
             "",
         ]
-    lines += [
-        "| # | Verdict | Pick | Odds | Base P | Final P | Fair P | Edge | EV/u | Stake | Gaps |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
-    ]
-    for p in picks:
-        pick = f"{p['player_name']} {p['market']} {p['position']} {p['line']} ({p.get('matchup') or ''})"
-        lines.append(
-            f"| {p['rank']} | {p['verdict']} | {pick} | {p['best_odds']} {p.get('best_book') or ''} | "
-            f"{_fmt_p(p['base_p'])} | {_fmt_p(p['final_p'])} | {_fmt_p(p.get('fair_p'))} | "
-            f"{_fmt_p(p.get('edge'))} | {p.get('ev_per_unit')} | {_fmt_p(p.get('stake_fraction'))} | "
-            f"{', '.join(p['gaps']) or '-'} |"
-        )
-    lines += ["", "## Pick traces", ""]
+    validated_shown = min(len(validated), len(picks))
+    lines += ["## Validated card", ""]
+    if not validated:
+        lines += ["No validated picks.", ""]
+    _append_pick_table(lines, picks[:validated_shown])
+    if len(picks) > validated_shown:
+        lines += ["## Provisional research (zero stake)", ""]
+        _append_pick_table(lines, picks[validated_shown:])
+    if picks:
+        lines += ["## Candidate traces", ""]
     for p in picks[: min(limit, 15)]:
         lines += [
             f"### {p['rank']}. {p['player_name']} {p['market']} {p['position']} {p['line']} - {p['verdict']}",
@@ -1808,6 +1819,25 @@ def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: 
         values = audit.get(key) or []
         lines.append(f"- {key}: {len(values)}" + (f" ({', '.join(map(str, values[:12]))})" if values else ""))
     return "\n".join(lines) + "\n"
+
+
+def _append_pick_table(lines: list[str], picks: list[dict[str, Any]]) -> None:
+    if not picks:
+        return
+    lines += [
+        "| # | Pick | Odds | Base P | Final P | Fair P | Edge | EV/u | Stake | Gaps |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for p in picks:
+        pick = f"{p['player_name']} {p['market']} {p['position']} {p['line']} ({p.get('matchup') or ''})"
+        stake = _f(p.get("stake_fraction")) if p["verdict"] == VALIDATED else 0.0
+        lines.append(
+            f"| {p['rank']} | {pick} | {p['best_odds']} {p.get('best_book') or ''} | "
+            f"{_fmt_p(p['base_p'])} | {_fmt_p(p['final_p'])} | {_fmt_p(p.get('fair_p'))} | "
+            f"{_fmt_p(p.get('edge'))} | {p.get('ev_per_unit')} | "
+            f"{_fmt_stake(stake)} | {', '.join(p['gaps']) or '-'} |"
+        )
+    lines.append("")
 
 
 def merge_payloads(payloads: Iterable[Mapping[str, Any]], run_date: str) -> dict[str, Any]:

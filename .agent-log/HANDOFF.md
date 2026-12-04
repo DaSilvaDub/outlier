@@ -8977,3 +8977,10 @@ this sandbox cannot import.
 - Files touched: NBA and NFL early task runners, NBA full/shadow/pack/snapshot runners, NBA Desktop organizer and prop exporter, NBA client session selection, shared API renewal, and regression tests.
 - Verification: Windows PowerShell 5.1 parsed all seven relevant scripts. An isolated run through the scheduled pack wrapper finished with an awaiting-odds, zero-actionable pack. A live read-only NBA schedule request returned 22 events. The OneDrive archive failure was reproduced without changing live files.
 - Next steps: Confirm the next scheduled morning, midday, and early triggers. Prop publication remains dependent on verified, timestamped quotes and official game availability. Retry the synced Desktop archive once OneDrive can read its placeholders.
+
+## NFL card decision and provisional research
+
+- Last implementation commit e3d10311fb98c5def34c2ba1f142667220b105a6. PR https://github.com/DaSilvaDub/outlier/pull/455.
+- Files touched are outlier_nfl/best_bets.py and tests/test_nfl_best_bets.py.
+- Verified 106 focused tests, Ruff, and the December 3 Chiefs at Rams card re-render against the frozen manifest. The archived run shows zero validated picks and zero stake.
+- Next steps are PR review and merge. Independently confirm a game-day capture with both official availability attestations and exact sportsbook quote rechecks if validating publication coverage.
