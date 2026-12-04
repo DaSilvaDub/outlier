@@ -35,6 +35,7 @@ NBA_SKILL_ROOT = Path(r"C:\Users\dasil\.gemini\config\skills\nba-master-betting-
 
 DESKTOP_TODAY_ROOT = Path(r"C:\Users\dasil\OneDrive\Desktop\Today")
 DRIVE_TODAY_ROOT = Path(r"G:\My Drive\today")
+DRIVE_BETTING_REPORTS_ROOT = Path(r"G:\My Drive\BETTING REPORTS")
 
 CENTRAL_AUDIT_LOG = OUTLIER_ROOT / "reports" / "audit_log" / "analysis_audit_log.jsonl"
 
@@ -219,7 +220,7 @@ def log_report_generation(
         safe_copy(src_path, desktop_dst)
         if DRIVE_TODAY_ROOT.exists():
             safe_copy(src_path, drive_dst)
-            betting_reports_dir = Path(r"G:\My Drive\BETTING REPORTS") / canon_sport / slate_date
+            betting_reports_dir = DRIVE_BETTING_REPORTS_ROOT / canon_sport / slate_date
             safe_copy(src_path, betting_reports_dir / filename)
 
     sha256 = compute_sha256(src_path)
