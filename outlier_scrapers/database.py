@@ -58,9 +58,10 @@ class Base(DeclarativeBase):
     pass
 
 class ExtractionPayload(Base):
-    """
-    Replaces `_latest.json` files for raw/normalized extractions.
-    Indexed by league, dataType (e.g. 'games', 'props', 'line_movement', 'projections'), and date.
+    """Best-effort SQL mirror of a normalized extraction.
+
+    Keyed by league, data type, and date. The ``*_latest.json`` file is the
+    contract; this row does not replace it.
     """
     __tablename__ = "extraction_payloads"
 

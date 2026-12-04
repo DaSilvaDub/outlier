@@ -40,17 +40,6 @@ def save_extraction(
         )
 
 
-def load_extraction(league: str, data_type: str, date_str: str) -> dict[str, Any] | None:
-    with SessionLocal() as db:
-        record = (
-            db.query(ExtractionPayload)
-            .filter_by(league=league, data_type=data_type, date=date_str)
-            .order_by(ExtractionPayload.id.desc())
-            .first()
-        )
-        return dict(cast(dict[str, Any], record.payload)) if record else None
-
-
 def _copy_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
