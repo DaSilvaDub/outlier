@@ -49,10 +49,10 @@ def _oldest_unsettled_start(conn: sqlite3.Connection, current: datetime) -> date
         JOIN market_snapshots s ON s.snapshot_id = d.snapshot_id
         LEFT JOIN settlements x ON x.decision_id = d.decision_id
         WHERE x.settlement_id IS NULL
-          AND s.sport = ?
+          AND UPPER(s.sport) = 'NBA'
           AND s.event_starts_at < ?
         """,
-        (LEAGUE, current.isoformat()),
+        (current.isoformat(),),
     ).fetchone()
     started = None if row is None else row[0]
     return results._parse_aware(started)

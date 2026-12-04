@@ -5,10 +5,16 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
+from outlier_nba.track.capture import link_methods
 from outlier_nba.track.clv import verified_close
 from outlier_nba.track.due import capture_due
+from outlier_nba.track.settle import _oldest_unsettled_start, _result_windows
 from outlier_nba.track.views import ensure_nba_schema
 from outlier_scrapers import feedback
+
+# settle_nba's default. A tip older than this never enters grading unless the
+# oldest-unsettled query moves the window.
+_DEFAULT_LOOKBACK_DAYS = 3
 
 TIP = datetime(2026, 10, 21, 23, 30, tzinfo=UTC)
 TAKEN = TIP - timedelta(minutes=90)
@@ -100,3 +106,100 @@ def test_capture_due_reads_a_lowercase_nba_row(tmp_path):
         )
     result = capture_due(db, now)
     assert result.due and result.next_tip == tip
+
+
+def _memory_ledger() -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE market_snapshots (
+            snapshot_id TEXT PRIMARY KEY,
+            sport TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            outcome_id TEXT NOT NULL,
+            captured_at TEXT NOT NULL,
+            event_starts_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE decisions (
+            decision_id TEXT PRIMARY KEY,
+            snapshot_id TEXT NOT NULL
+        );
+        CREATE TABLE settlements (
+            settlement_id TEXT PRIMARY KEY,
+            decision_id TEXT
+        );
+        """
+    )
+    return conn
+
+
+def test_oldest_unsettled_start_includes_lowercase_nba_older_than_lookback():
+    now = datetime(2026, 11, 20, 15, tzinfo=UTC)
+    tip = now - timedelta(days=10)
+    older_mlb = now - timedelta(days=20)
+    assert tip < now - timedelta(days=_DEFAULT_LOOKBACK_DAYS)
+    conn = _memory_ledger()
+    conn.execute(
+        "INSERT INTO market_snapshots VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ("snap-nba", "nba", "e-nba", "o-nba", tip.isoformat(), tip.isoformat(), tip.isoformat()),
+    )
+    conn.execute("INSERT INTO decisions VALUES (?, ?)", ("dec-nba", "snap-nba"))
+    conn.execute(
+        "INSERT INTO market_snapshots VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            "snap-mlb",
+            "MLB",
+            "e-mlb",
+            "o-mlb",
+            older_mlb.isoformat(),
+            older_mlb.isoformat(),
+            older_mlb.isoformat(),
+        ),
+    )
+    conn.execute("INSERT INTO decisions VALUES (?, ?)", ("dec-mlb", "snap-mlb"))
+    oldest = _oldest_unsettled_start(conn, now)
+    assert oldest == tip
+    windows = _result_windows(oldest, now, _DEFAULT_LOOKBACK_DAYS)
+    assert any(days > _DEFAULT_LOOKBACK_DAYS for _end, days in windows)
+
+
+def test_link_methods_links_lowercase_nba_older_than_lookback(tmp_path):
+    now = datetime(2026, 11, 20, 15, tzinfo=UTC)
+    captured = (now - timedelta(days=10)).isoformat()
+    assert now - timedelta(days=10) < now - timedelta(days=_DEFAULT_LOOKBACK_DAYS)
+    db = tmp_path / "ledger.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            CREATE TABLE market_snapshots (
+                snapshot_id TEXT PRIMARY KEY,
+                sport TEXT NOT NULL,
+                event_id TEXT NOT NULL,
+                outcome_id TEXT NOT NULL,
+                captured_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO market_snapshots VALUES (?, ?, ?, ?, ?, ?)",
+            ("snap-nba", "nba", "e-nba", "o-nba", captured, captured),
+        )
+        conn.execute(
+            "INSERT INTO market_snapshots VALUES (?, ?, ?, ?, ?, ?)",
+            ("snap-mlb", "MLB", "e-mlb", "o-mlb", captured, captured),
+        )
+    link_methods(
+        db,
+        [
+            {"outcome_id": "o-nba", "event_id": "e-nba", "as_of": captured},
+            {"outcome_id": "o-mlb", "event_id": "e-mlb", "as_of": captured},
+        ],
+        {"o-nba": {"power": 0.55}, "o-mlb": {"power": 0.4}},
+    )
+    with sqlite3.connect(db) as conn:
+        linked = conn.execute(
+            "SELECT snapshot_id, method, prob FROM nba_consensus_methods ORDER BY snapshot_id"
+        ).fetchall()
+    assert linked == [("snap-nba", "power", 0.55)]

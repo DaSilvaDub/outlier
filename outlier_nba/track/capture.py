@@ -347,7 +347,7 @@ def link_methods(
             if not probs:
                 continue
             snap = conn.execute(
-                "SELECT snapshot_id FROM market_snapshots WHERE sport='NBA' AND event_id=? "
+                "SELECT snapshot_id FROM market_snapshots WHERE UPPER(sport) = 'NBA' AND event_id=? "
                 "AND outcome_id=? AND captured_at=? ORDER BY created_at DESC LIMIT 1",
                 (row["event_id"], row["outcome_id"], row["as_of"]),
             ).fetchone()
