@@ -288,23 +288,26 @@ def test_stage_is_incomplete_when_some_events_have_no_simulation(
 
 
 def test_neutral_flag_from_the_schedule_removes_home_court(tmp_path, games, promo) -> None:
-    sched = fx.schedule()
-    for ev in sched["events"]:
-        if ev["eventId"] == fx.EV1:
-            ev["neutralSite"] = True
-    plain = _rows(tmp_path / "a", _run(tmp_path / "a", games, promo))
-    neutral = _rows(
-        tmp_path / "b",
-        team_run.run_team_shadow(
-            fx.FakeClient(sched=sched),
-            games_loader=lambda: games,
-            nba_dir=tmp_path / "b" / "nba",
-            clock=fx.clock_at(NOW),
-            params=PARAMS,
-            n_draws=6000,
-            promotion_path=promo,
-        ),
-    )
+    def rows_for(flag: bool):
+        sched = fx.schedule()
+        for ev in sched["events"]:
+            if ev["eventId"] == fx.EV1:
+                ev["neutralSite"] = flag
+        return _rows(
+            tmp_path / str(flag),
+            team_run.run_team_shadow(
+                fx.FakeClient(sched=sched),
+                games_loader=lambda: games,
+                nba_dir=tmp_path / str(flag) / "nba",
+                clock=fx.clock_at(NOW),
+                params=PARAMS,
+                n_draws=6000,
+                promotion_path=promo,
+            ),
+        )
+
+    home = rows_for(False)
+    neutral = rows_for(True)
 
     def pick(rows):
         return next(
@@ -313,9 +316,9 @@ def test_neutral_flag_from_the_schedule_removes_home_court(tmp_path, games, prom
             if r["event_id"] == fx.EV1 and r["market"] == "ML" and r["side"] == "HOME"
         )
 
-    assert float(pick(neutral)["model_prob"]) < float(pick(plain)["model_prob"]) - 0.01
+    assert float(pick(neutral)["model_prob"]) < float(pick(home)["model_prob"]) - 0.01
     assert "HOME_COURT_ASSUMED" not in pick(neutral)["flags"]
-    assert "HOME_COURT_ASSUMED" in pick(plain)["flags"]
+    assert "HOME_COURT_ASSUMED" not in pick(home)["flags"]
 
 
 def test_quoted_outcomes_and_fair_ladders_share_one_simulation(tmp_path, games, promo) -> None:
@@ -569,3 +572,173 @@ def test_equal_distance_main_rung_is_the_lower_line() -> None:
         "under-108.5": 0.625,
     }
     assert team_run._main_lines(records, probs) == {"over-108.5", "under-108.5"}
+
+
+def _spread(oid: str, side: str, line: float, team: str):
+    from outlier_nba.ingest.outlier import OutcomeRecord
+
+    return OutcomeRecord(
+        "GAME", "e1", "m-spread", oid, "SPREAD", side, line, (), fx.TIP1, "NYK", "BOS", team=team
+    )
+
+
+def test_one_spread_rung_puts_both_sides_in_the_same_family(promo) -> None:
+    """One spread ladder, one main rung: home -h and away +h share a family.
+
+    HOME -6.5 / AWAY +6.5 is a two-way quote at 0.62/0.38. AWAY +3.5 is 0.48 and
+    its home side was not devigged. Grouping on (team, raw signed line) crowns
+    HOME -6.5 and AWAY +3.5, so the two sides of 6.5 land in team.SPREAD and
+    team.ALT_SPREAD.
+    """
+    from datetime import UTC, datetime
+
+    from outlier_nba.track.capture import ShadowCapture
+
+    records = [
+        _spread("home-6.5", "HOME", -6.5, "BOS"),
+        _spread("away-6.5", "AWAY", 6.5, "NYK"),
+        _spread("home-3.5", "HOME", -3.5, "BOS"),
+        _spread("away-3.5", "AWAY", 3.5, "NYK"),
+    ]
+    probs = {"home-6.5": 0.62, "away-6.5": 0.38, "away-3.5": 0.48}
+    capture = ShadowCapture(
+        rows=[
+            {
+                "outcome_id": oid,
+                "market_consensus_prob": f"{p:.6f}",
+                "price": "",
+                "selection": "",
+                "book": "",
+                "data_quality_flags": "",
+            }
+            for oid, p in probs.items()
+        ]
+    )
+    rows, _stats = team_run.price_slate(
+        None,  # TeamState is unused; the empty draw map leaves the model unpriced
+        records,
+        capture,
+        captured_at=datetime(2026, 11, 15, tzinfo=UTC),
+        draws_by_event={},
+        neutral_by_event={},
+        promotion_path=promo,
+    )
+    by_id = {row["outcome_id"]: row for row in rows}
+    pair_65 = [by_id["home-6.5"], by_id["away-6.5"]]
+    pair_35 = [by_id["home-3.5"], by_id["away-3.5"]]
+
+    for pair in (pair_65, pair_35):
+        assert len({r["family"] for r in pair}) == 1
+        assert len({r["alt_line"] for r in pair}) == 1
+
+    # 3.5 is 0.02 from a coin flip; 6.5 is 0.12. Both of its sides are the main.
+    assert {r["family"] for r in pair_35} == {"team.SPREAD"}
+    assert {r["alt_line"] for r in pair_35} == {"false"}
+    assert {r["family"] for r in pair_65} == {"team.ALT_SPREAD"}
+    assert {r["alt_line"] for r in pair_65} == {"true"}
+    assert team_run._main_lines(records, probs) == {"home-3.5", "away-3.5"}
+
+
+def test_equal_distance_spread_rung_is_the_lower_threshold() -> None:
+    """Two spread rungs the same distance from 50/50: the lower home-margin threshold wins.
+
+    Raw signed lines tie the other way: HOME keeps -6.5 and AWAY keeps +3.5, so both
+    are marked main and the two sides of neither handicap share a family.
+    """
+    records = [
+        _spread("home-6.5", "HOME", -6.5, "BOS"),
+        _spread("away-6.5", "AWAY", 6.5, "NYK"),
+        _spread("home-3.5", "HOME", -3.5, "BOS"),
+        _spread("away-3.5", "AWAY", 3.5, "NYK"),
+    ]
+    # 0.625 and 0.375 are equally far from 1/2, and exactly representable.
+    probs = {
+        "home-6.5": 0.625,
+        "away-6.5": 0.375,
+        "home-3.5": 0.375,
+        "away-3.5": 0.625,
+    }
+    assert team_run._main_lines(records, probs) == {"home-3.5", "away-3.5"}
+
+
+def test_equal_distance_home_dog_keeps_the_lower_threshold() -> None:
+    """The tie compares the home-margin threshold, not the absolute handicap.
+
+    HOME +6.5 / AWAY -6.5 is threshold -6.5; HOME +3.5 / AWAY -3.5 is -3.5.
+    """
+    records = [
+        _spread("home+6.5", "HOME", 6.5, "BOS"),
+        _spread("away-6.5", "AWAY", -6.5, "NYK"),
+        _spread("home+3.5", "HOME", 3.5, "BOS"),
+        _spread("away-3.5", "AWAY", -3.5, "NYK"),
+    ]
+    probs = {
+        "home+6.5": 0.625,
+        "away-6.5": 0.375,
+        "home+3.5": 0.375,
+        "away-3.5": 0.625,
+    }
+    assert team_run._main_lines(records, probs) == {"home+6.5", "away-6.5"}
+
+
+def test_unknown_venue_is_simulated_as_neutral(monkeypatch) -> None:
+    """A missing neutral flag is None. bool(None) used to simulate a home court."""
+    passed: list[bool] = []
+
+    def capture(state, home, away, slate_date, n, rng, *, neutral=False):
+        passed.append(neutral)
+        return object()
+
+    monkeypatch.setattr(team_run, "event_draws", capture)
+    events = []
+    for eid, flag in (("home", False), ("neutral", True), ("unknown", None)):
+        ev = dict(fx.schedule()["events"][0])
+        ev["eventId"] = eid
+        if flag is None:
+            ev.pop("neutralSite", None)
+        else:
+            ev["neutralSite"] = flag
+        events.append(ev)
+
+    _draws, neutral = team_run.simulate_events(None, events, "2026-10-21", 10, 1)
+
+    assert neutral["home"] is False and neutral["neutral"] is True and neutral["unknown"] is None
+    assert passed == [False, True, True]
+
+
+def test_unknown_venue_is_not_flagged_home_court_assumed(promo) -> None:
+    """HOME_COURT_ASSUMED means the sim used a home court. Unknown is simulated neutral."""
+    from datetime import UTC, datetime
+
+    from outlier_nba.track.capture import ShadowCapture
+
+    rec = _total("over-220.5", "OVER", 220.5)
+    capture = ShadowCapture(
+        rows=[
+            {
+                "outcome_id": rec.outcome_id,
+                "market_consensus_prob": "0.500000",
+                "price": "",
+                "selection": "",
+                "book": "",
+                "data_quality_flags": "",
+            }
+        ]
+    )
+
+    def priced(venue: bool | None) -> dict[str, str]:
+        rows, _stats = team_run.price_slate(
+            None,
+            [rec],
+            capture,
+            captured_at=datetime(2026, 11, 15, tzinfo=UTC),
+            draws_by_event={},
+            neutral_by_event={"e1": venue},
+            promotion_path=promo,
+        )
+        return rows[0]
+
+    unknown, home, neutral = priced(None), priced(False), priced(True)
+    assert unknown["venue"] == "unknown" and "HOME_COURT_ASSUMED" not in unknown["flags"]
+    assert home["venue"] == "home" and "HOME_COURT_ASSUMED" not in home["flags"]
+    assert neutral["venue"] == "neutral" and "HOME_COURT_ASSUMED" not in neutral["flags"]

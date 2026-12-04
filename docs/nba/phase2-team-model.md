@@ -168,9 +168,10 @@ Team identity uses every field the normalizer accepts (`alias`, `abbr`, `abbrevi
 
 Venue: `event_draws` takes the schedule's neutral-site flag when the feed carries one
 (`neutralSite`, `neutral_site`, `neutral`, `isNeutral`), parsed strictly (real booleans, 0/1 and
-true/false-style strings; anything else is treated as unknown, logged, and flagged). The Outlier schedule's fields are
-unverified, so when none is present the row is flagged `HOME_COURT_ASSUMED` rather than
-silently treated as verified. One simulation per game feeds the quoted rows and the fair ladders.
+true/false-style strings; anything else is unknown and logged). A missing or unparsed flag is not
+a home court: the shadow sim passes `neutral=True`, the same rule as the master slate, and the
+row's `venue` stays `unknown` so it is not labeled a verified home or neutral site. One simulation
+per game feeds the quoted rows and the fair ladders.
 
 `ratings`/`backfill --stage build` refuse to install a store that has fewer games or box scores in
 any (season, season type) than the installed one (`StoreRegressionError`; the installed file is
