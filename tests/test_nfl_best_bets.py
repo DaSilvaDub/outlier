@@ -127,6 +127,50 @@ def _pick(payload, position="OVER"):
     return next(p for p in payload["picks"] if p["position"] == position)
 
 
+def test_card_with_provisional_rows_reports_no_bet():
+    payload = build_best_bets(_inputs(run_date="2026-10-02"))
+    assert payload["counts"][PROVISIONAL] > 0
+
+    report = render_best_bets_markdown(payload, title="NFL card")
+
+    assert "**NO BET** | Total stake 0.00% of bankroll" in report
+    sections = report.split("## Provisional research (zero stake)")
+    assert "## Validated card\n\nNo validated picks." in sections[0]
+    assert "A.J. Brown" not in sections[0]
+    assert "| 0.00% |" in sections[1]
+
+
+def test_card_totals_all_validated_stakes_even_when_display_is_limited():
+    payload = build_best_bets(_inputs())
+    approved = _pick(payload)
+    assert approved["verdict"] == VALIDATED
+    approved["stake_fraction"] = 0.003
+    research = {**approved, "verdict": PROVISIONAL, "player_name": "Research player"}
+    approved_second = {**approved, "rank": 2, "player_name": "Second validated player"}
+    payload["picks"] = [research, approved, approved_second]
+    payload["counts"] = {VALIDATED: 2, PROVISIONAL: 1, REJECTED: 0}
+
+    report = render_best_bets_markdown(payload, title="NFL card", limit=1)
+
+    assert "**BET** | Total stake 0.60% of bankroll" in report
+    assert "| 0.30% |" in report
+    assert "Second validated player" not in report
+    assert "Research player" not in report
+
+    approved["stake_fraction"] = approved_second["stake_fraction"] = 0.0
+    report = render_best_bets_markdown(payload, title="NFL card")
+    assert "**NO BET** | Total stake 0.00% of bankroll" in report
+    validated_section, research_section = report.split("## Provisional research (zero stake)")
+    assert "Second validated player" in validated_section
+    assert "Research player" not in validated_section
+    assert "| 0.00% |" in research_section.split("## Candidate traces")[0]
+
+    approved["stake_fraction"] = 0.00001
+    report = render_best_bets_markdown(payload, title="NFL card")
+    assert "**BET** | Total stake <0.01% of bankroll" in report
+    assert "| <0.01% |" in report
+
+
 def test_fully_traced_pick_validates_on_game_day():
     payload = build_best_bets(_inputs())
     pick = _pick(payload)
