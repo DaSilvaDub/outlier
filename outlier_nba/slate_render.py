@@ -29,6 +29,8 @@ def _sel(c: Candidate) -> str:
     if c.market == "SPREAD":
         line = c.line if c.side == "HOME" else -(c.line or 0.0)
         return f"{c.team} {(line or 0.0) + 0.0:+g}"  # -0.0 + 0.0 is 0.0: no "-0" pick'em
+    if c.market in ("HOME_TOTAL", "AWAY_TOTAL"):
+        return f"{c.team} TT {c.side.title()} {c.line:g}"
     return f"{c.side.title()} {c.line:g}"
 
 
@@ -250,8 +252,13 @@ def _section_e(r: SlateResult) -> list[str]:
         "|---|---|---|---|---|---|",
     ]
     pre = [c for c in r.candidates if not any(f.startswith("F1 ") for f in c.fails)]
-    for mk, label in (("ML", "Moneyline"), ("SPREAD", "Spread"), ("TOTAL", "Game total")):
-        best = sorted((c for c in pre if c.market == mk), key=lambda c: -c.edge)
+    for mks, label in (
+        (("ML",), "Moneyline"),
+        (("SPREAD",), "Spread"),
+        (("TOTAL",), "Game total"),
+        (("HOME_TOTAL", "AWAY_TOTAL"), "Team totals"),
+    ):
+        best = sorted((c for c in pre if c.market in mks), key=lambda c: -c.edge)
         if best:
             c = best[0]
             out.append(
@@ -261,7 +268,6 @@ def _section_e(r: SlateResult) -> list[str]:
         else:
             out.append(f"| {label} | no pre-tip line | — | — | — | no data |")
     out += [
-        "| Team totals | outside this report | — | — | — | no data |",
         "| Player props / alt ladders | **not modeled** | — | — | — | no data |\n",
     ]
     return out

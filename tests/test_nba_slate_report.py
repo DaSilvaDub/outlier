@@ -583,3 +583,18 @@ def test_multi_book_picks_best_price_and_consensus_market_prob(draws) -> None:
     over = next(c for c in cands if c.market == "TOTAL" and c.side == "OVER")
     assert over.book == "FanDuel"
     assert over.odds == -104
+
+
+def test_team_totals_are_priced_gated_and_rendered(draws, state) -> None:
+    from outlier_nba.ingest.espn_slate import TeamTotalLine
+
+    tt_h = TeamTotalLine("DraftKings", "HOME", 110.5, -108, -112, source="Outlier")
+    tt_a = TeamTotalLine("FanDuel", "AWAY", 107.5, -105, -115, source="Outlier")
+    game = replace(_game(), team_totals=(tt_h, tt_a))
+    cands = sr.evaluate_game(draws, game, (), (), now=NOW, cfg=CFG)
+    tt_cands = [c for c in cands if c.market in ("HOME_TOTAL", "AWAY_TOTAL")]
+    assert len(tt_cands) == 4
+    assert {c.market for c in tt_cands} == {"HOME_TOTAL", "AWAY_TOTAL"}
+    res = sr.run_slate(state, [game], {}, now=NOW, day="2026-10-21", cfg=CFG)
+    text = sr.render_markdown(res)
+    assert "| Team totals | " in text and "outside this report" not in text

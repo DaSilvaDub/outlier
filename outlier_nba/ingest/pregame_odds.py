@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from outlier_nba.identity import resolve_team
-from outlier_nba.ingest.espn_slate import BookLines, SlateGame, parse_american
+from outlier_nba.ingest.espn_slate import BookLines, SlateGame, TeamTotalLine, parse_american
 from outlier_nba.ingest.outlier import FULL_GAME_LABELS, NbaClient, open_events, session_client
 from outlier_nba.run_context import event_tip_utc
 from outlier_scrapers.api import OutlierApiClient, OutlierApiError
@@ -143,6 +143,49 @@ def _game_lines(
     return (boards[0] if boards else None), pairs
 
 
+def _team_total_lines(
+    markets: list[dict[str, Any]],
+    event_id: str,
+    home_team_id: str | None,
+    away_team_id: str | None,
+    captured: datetime,
+) -> tuple[list[TeamTotalLine], list[dict[str, Any]]]:
+    """Extract full-game POINTS team total lines for HOME and AWAY across ``BOOKS``."""
+    raw_pairs: list[dict[str, Any]] = []
+    by_book_side: dict[tuple[str, str], TeamTotalLine] = {}
+    for market in markets:
+        if (
+            market.get("proposition") != "POINTS"
+            or market.get("propType") != "TOTAL"
+            or not _full_game(market, event_id)
+        ):
+            continue
+        tid = str(market.get("teamId") or "")
+        team_side = "HOME" if tid and tid == home_team_id else "AWAY" if tid and tid == away_team_id else None
+        if team_side is None:
+            continue
+        for pair in _pairs(market, ("OVER", "UNDER")):
+            raw_pairs.append(pair | {"market_id": market.get("marketId"), "team_side": team_side})
+            book = pair["book"]
+            if (book, team_side) not in by_book_side:
+                by_book_side[(book, team_side)] = TeamTotalLine(
+                    BOOKS[book],
+                    team_side,
+                    pair["line"],
+                    pair["sides"]["OVER"]["odds"],
+                    pair["sides"]["UNDER"]["odds"],
+                    source="Outlier",
+                    captured_at=captured.isoformat(),
+                )
+    ordered = [
+        by_book_side[(book, side)]
+        for book in BOOKS
+        for side in ("HOME", "AWAY")
+        if (book, side) in by_book_side
+    ]
+    return ordered, raw_pairs
+
+
 def _prop_lines(markets: list[dict[str, Any]], event_id: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for market in markets:
@@ -201,6 +244,7 @@ def capture(
 
     wanted = {(g.away, g.home, g.tip): g for g in eligible}
     matches: dict[str, set[str]] = defaultdict(set)
+    event_teams: dict[str, tuple[str | None, str | None]] = {}
     for event in events:
         away_team, home_team = event.get("away"), event.get("home")
         if not isinstance(away_team, dict) or not isinstance(home_team, dict):
@@ -214,6 +258,10 @@ def capture(
         key = event.get("eventId") or event.get("id")
         if matched_game is not None and key:
             matches[matched_game.event_id].add(str(key))
+            event_teams[str(key)] = (
+                str(home_team.get("teamId") or "") or None,
+                str(away_team.get("teamId") or "") or None,
+            )
 
     def fetch(event_id: str, kind: str) -> tuple[list[dict[str, Any]], datetime, str | None]:
         try:
@@ -225,7 +273,8 @@ def capture(
         except _CAPTURE_ERRORS as exc:
             return [], clock(), type(exc).__name__
 
-    selected = {}
+    selected: dict[str, list[BookLines]] = {}
+    selected_tt: dict[str, list[TeamTotalLine]] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
         pending = {}
         for game in eligible:
@@ -239,7 +288,10 @@ def capture(
             pending[game.event_id] = (
                 game,
                 key,
-                {kind: pool.submit(fetch, key, kind) for kind in ("GAMELINE", "PLAYER_PROP")},
+                {
+                    kind: pool.submit(fetch, key, kind)
+                    for kind in ("GAMELINE", "PLAYER_PROP", "TEAM_PROP")
+                },
             )
         for game, key, requests in pending.values():
             row = audit["games"][game.event_id]
@@ -259,11 +311,20 @@ def capture(
                         row["books_captured"] = [b.book for b in boards]
                     else:
                         stage["error"] = "no_complete_same_book_board"
+                elif kind == "TEAM_PROP":
+                    h_id, a_id = event_teams.get(key, (None, None))
+                    tt_lines, tt_pairs = _team_total_lines(markets, key, h_id, a_id, completed)
+                    stage["price_pairs"] = tt_pairs
+                    if tt_lines:
+                        selected_tt[game.event_id] = tt_lines
                 else:
                     stage["price_pairs"] = _prop_lines(markets, key)
     return [
-        replace(g, lines=selected[g.event_id][0], all_lines=tuple(selected[g.event_id]))
-        if g.event_id in selected
-        else g
+        replace(
+            g,
+            lines=selected[g.event_id][0] if g.event_id in selected else g.lines,
+            all_lines=tuple(selected[g.event_id]) if g.event_id in selected else g.all_lines,
+            team_totals=tuple(selected_tt.get(g.event_id, ())) or g.team_totals,
+        )
         for g in games
     ], audit
