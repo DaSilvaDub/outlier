@@ -75,7 +75,11 @@ def test_outlier_primary_prices_and_prop_receipts():
     assert lines.source == "Outlier" and lines.book == "FanDuel"
     assert lines.sp_home_line == -2.5 and lines.tot_line == 230.5
     assert lines.captured_at == NOW.isoformat()
-    assert set(client.calls) == {("outlier-id", "GAMELINE"), ("outlier-id", "PLAYER_PROP")}
+    assert set(client.calls) == {
+        ("outlier-id", "GAMELINE"),
+        ("outlier-id", "PLAYER_PROP"),
+        ("outlier-id", "TEAM_PROP"),
+    }
     row = audit["games"]["espn-id"]
     assert row["PLAYER_PROP"]["price_pairs"][0]["player_id"] == "player"
     assert row["GAMELINE"]["price_pairs"]["SPREAD"][0]["sides"]["HOME"]["quote_timestamp"] is None
@@ -106,7 +110,7 @@ def test_ambiguous_match_or_started_game_does_not_fetch_prices():
 
 def test_responses_completed_at_tip_are_excluded():
     client = FakeOutlier()
-    requests = iter((NOW, TIP, TIP))
+    requests = iter((NOW, TIP, TIP, TIP))
     games, audit = capture([GAME], clock=lambda: next(requests), client=client)
     assert games == [GAME]
     row = audit["games"]["espn-id"]

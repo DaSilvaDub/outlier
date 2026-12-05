@@ -27,6 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from outlier_nba import team_run
+from outlier_nba.identity import name_key
 from outlier_nba.ingest.espn_slate import BookLines, InjuryNote, SlateGame
 from outlier_nba.market.devig import american_to_decimal, american_to_prob, devig
 from outlier_nba.pricing import blend, team_markets
@@ -83,6 +84,7 @@ class Candidate:
     overround: float
     fails: tuple[str, ...] = ()
     units: float = 0.0
+    book: str = ""
 
     @property
     def codes(self) -> str:
@@ -111,6 +113,7 @@ class GameProjection:
     lines: BookLines | None
     injuries_home: tuple[InjuryNote, ...] = ()
     injuries_away: tuple[InjuryNote, ...] = ()
+    all_lines: tuple[BookLines, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,10 @@ def price_outcome(draws: SimDraws, market: str, side: str, line: float | None) -
         raise ValueError(f"{market} needs a line")
     if market == "SPREAD":
         return team_markets.price_spread(draws, line)[side]
+    if market == "HOME_TOTAL":
+        return team_markets.price_team_total(draws, "HOME", line)[side]
+    if market == "AWAY_TOTAL":
+        return team_markets.price_team_total(draws, "AWAY", line)[side]
     return team_markets.price_total(draws, line)[side]
 
 
@@ -168,8 +175,8 @@ def outcome_arrays(
     if market == "SPREAD":
         adj = margin + line
         return (adj > 0 if side == "HOME" else adj < 0), adj == 0
-    total = home + away
-    return (total > line if side == "OVER" else total < line), total == line
+    pts = home if market == "HOME_TOTAL" else away if market == "AWAY_TOTAL" else home + away
+    return (pts > line if side == "OVER" else pts < line), pts == line
 
 
 def _shifted(draws: SimDraws, market: str, side: str, pts: float) -> SimDraws:
@@ -177,6 +184,10 @@ def _shifted(draws: SimDraws, market: str, side: str, pts: float) -> SimDraws:
     half = pts / 2.0
     if market == "TOTAL":
         dh = da = -half if side == "OVER" else half
+    elif market == "HOME_TOTAL":
+        dh, da = (-pts if side == "OVER" else pts), 0.0
+    elif market == "AWAY_TOTAL":
+        dh, da = 0.0, (-pts if side == "OVER" else pts)
     else:
         dh, da = (-half, half) if side == "HOME" else (half, -half)
     # SimDraws is annotated for integer scores; pricing converts to float64, so the fractional
@@ -199,8 +210,16 @@ def _break_even(
     draws: SimDraws, market: str, side: str, line: float, decimal: float
 ) -> float | None:
     """Worst half-point line at which the bet still has EV >= 0 at the same price."""
-    step = {("SPREAD", "HOME"): -0.5, ("SPREAD", "AWAY"): 0.5, ("TOTAL", "OVER"): 0.5,
-            ("TOTAL", "UNDER"): -0.5}[(market, side)]  # fmt: skip
+    step = {
+        ("SPREAD", "HOME"): -0.5,
+        ("SPREAD", "AWAY"): 0.5,
+        ("TOTAL", "OVER"): 0.5,
+        ("TOTAL", "UNDER"): -0.5,
+        ("HOME_TOTAL", "OVER"): 0.5,
+        ("HOME_TOTAL", "UNDER"): -0.5,
+        ("AWAY_TOTAL", "OVER"): 0.5,
+        ("AWAY_TOTAL", "UNDER"): -0.5,
+    }[(market, side)]
     best: float | None = None
     cur = line
     for _ in range(40):
@@ -271,6 +290,8 @@ def evaluate_game(
     now: datetime,
     cfg: SlateConfig,
     injuries_verified: bool = True,
+    modeled_players_home: frozenset[str] = frozenset(),
+    modeled_players_away: frozenset[str] = frozenset(),
 ) -> list[Candidate]:
     """Every quoted side of the game priced from ``draws`` and run through the gates."""
     if game.lines is None:
@@ -278,16 +299,21 @@ def evaluate_game(
     started = _started(game, now, cfg)
     fresh = any(
         n.blocks_game(now, cfg.fresh_injury_hours, cfg.max_blocking_priority)
-        for n in (*injuries_home, *injuries_away)
+        and name_key(n.player) not in modeled
+        for injuries_side, modeled in (
+            (injuries_home, modeled_players_home),
+            (injuries_away, modeled_players_away),
+        )
+        for n in injuries_side
     )
-    out: list[Candidate] = []
-    for market, side, line, odds, other in _quotes(game.lines):
-        implied = (american_to_prob(odds), american_to_prob(other))
-        decimal = american_to_decimal(odds)
-        if implied[0] is None or implied[1] is None or decimal is None:
-            continue  # parse_american already rejects stubs; this is a defensive guard
-        overround = implied[0] + implied[1]
-        p_market = devig([implied[0], implied[1]], "multiplicative")[0]
+    def _build_candidate(
+        market: str, side: str, line: float | None, team: str,
+        matching: list[tuple[str, int, float, float, float]],
+    ) -> Candidate | None:
+        if not matching:
+            return None
+        best_book, odds, decimal, overround, _ = max(matching, key=lambda x: x[2])
+        p_market = sum(x[4] for x in matching) / len(matching)
         priced = price_outcome(draws, market, side, line)
         stress = price_outcome(_shifted(draws, market, side, cfg.stress_pts), market, side, line)
         sizing = compute_sizing(
@@ -306,23 +332,66 @@ def evaluate_game(
             fresh=fresh, kelly_units=kelly, p_final_missing=final.p_final is None,
             venue_known=game.neutral is not None, injuries_verified=injuries_verified,
         )  # fmt: skip
-        out.append(
-            Candidate(
-                event_id=game.event_id, game=f"{game.away}@{game.home}", market=market, side=side,
-                line=line, team=game.home if side == "HOME" else game.away if side == "AWAY" else "",
-                odds=odds, decimal=decimal, p_win=priced.p_win, p_push=priced.p_push,
-                p_model=priced.p_win_given_no_push, p_market=p_market, edge=edge,
-                edge_stress=stress.ev(decimal), edge_blend=edge_blend, kelly_units=kelly,
-                units_raw=0.0 if fails else float(sizing.recommended_units_pre_news or 0.0),
-                fair_odds=_fair_odds(priced.p_win_given_no_push),
-                breakeven=(
-                    _break_even(draws, market, side, line, decimal)
-                    if market != "ML" and line is not None and edge > 0
-                    else None
-                ),
-                overround=overround, fails=tuple(fails),
-            )
-        )  # fmt: skip
+        return Candidate(
+            event_id=game.event_id, game=f"{game.away}@{game.home}", market=market, side=side,
+            line=line, team=team, odds=odds, decimal=decimal, p_win=priced.p_win,
+            p_push=priced.p_push, p_model=priced.p_win_given_no_push, p_market=p_market,
+            edge=edge, edge_stress=stress.ev(decimal), edge_blend=edge_blend, kelly_units=kelly,
+            units_raw=0.0 if fails else float(sizing.recommended_units_pre_news or 0.0),
+            fair_odds=_fair_odds(priced.p_win_given_no_push),
+            breakeven=(
+                _break_even(draws, market, side, line, decimal)
+                if market != "ML" and line is not None and edge > 0
+                else None
+            ),
+            overround=overround, fails=tuple(fails), book=best_book,
+        )
+
+    def _quote_tuple(
+        book_name: str, own: int, other: int
+    ) -> tuple[str, int, float, float, float] | None:
+        imp = (american_to_prob(own), american_to_prob(other))
+        dec = american_to_decimal(own)
+        if imp[0] is None or imp[1] is None or dec is None:
+            return None
+        return (book_name, own, dec, imp[0] + imp[1], devig([imp[0], imp[1]], "multiplicative")[0])
+
+    books = game.all_lines or (game.lines,)
+    out: list[Candidate] = []
+    for market, side, line, odds, other in _quotes(game.lines):
+        matching = [
+            qt
+            for bk in books
+            for b_mkt, b_side, b_line, b_odds, b_other in _quotes(bk)
+            if (b_mkt, b_side, b_line) == (market, side, line)
+            and (qt := _quote_tuple(bk.book, b_odds, b_other)) is not None
+        ]
+        team = game.home if side == "HOME" else game.away if side == "AWAY" else ""
+        if (cand := _build_candidate(market, side, line, team, matching)) is not None:
+            out.append(cand)
+    for team_side in ("HOME", "AWAY"):
+        tt_for_side = [t for t in game.team_totals if t.side == team_side]
+        if not tt_for_side:
+            continue
+        ref_line = tt_for_side[0].line
+        mkt = f"{team_side}_TOTAL"
+        team = game.home if team_side == "HOME" else game.away
+        for ou_side in ("OVER", "UNDER"):
+            matching = [
+                qt
+                for t in tt_for_side
+                if t.line == ref_line
+                and (
+                    qt := _quote_tuple(
+                        t.book,
+                        t.over_odds if ou_side == "OVER" else t.under_odds,
+                        t.under_odds if ou_side == "OVER" else t.over_odds,
+                    )
+                )
+                is not None
+            ]
+            if (cand := _build_candidate(mkt, ou_side, ref_line, team, matching)) is not None:
+                out.append(cand)
     return out
 
 
@@ -343,7 +412,10 @@ def apply_caps(cands: list[Candidate] | tuple[Candidate, ...], cfg: SlateConfig)
     used_day = 0.0
     for i in order:
         c = cands[i]
-        exposure = (c.event_id, "TOTAL" if c.market == "TOTAL" else c.side)
+        exposure = (
+            c.event_id,
+            c.market if c.market in ("TOTAL", "HOME_TOTAL", "AWAY_TOTAL") else c.side,
+        )
         opposite = (c.event_id, {"HOME": "AWAY", "AWAY": "HOME"}.get(c.side, ""))
         if opposite in taken:
             out[i] = replace(c, units=0.0, fails=(*c.fails, "F12 opposite side already taken"))
@@ -408,7 +480,23 @@ def _project(
         poss=float(draws.poss[0].mean()), lines=game.lines,
         injuries_home=tuple(injuries.get(game.home, ())),
         injuries_away=tuple(injuries.get(game.away, ())),
+        all_lines=game.all_lines or ((game.lines,) if game.lines else ()),
     )  # fmt: skip
+
+
+def _ctg_team_adjustments(
+    ctg_impact: dict[str, Any] | None, team: str
+) -> tuple[float, frozenset[str]]:
+    """Return ``(net_rating_change, modeled_player_keys)`` for ``team`` from a CTG on/off receipt."""
+    entry = (ctg_impact or {}).get("teams", {}).get(team)
+    if not isinstance(entry, dict) or entry.get("net_rating_change") is None:
+        return 0.0, frozenset()
+    modeled = frozenset(
+        name_key(p["player"])
+        for p in entry.get("players", ())
+        if isinstance(p, dict) and p.get("player")
+    )
+    return float(entry["net_rating_change"]), modeled
 
 
 def run_slate(
@@ -421,6 +509,7 @@ def run_slate(
     cfg: SlateConfig = SlateConfig(),
     skipped: tuple[str, ...] = (),
     injuries_verified: bool = True,
+    ctg_impact: dict[str, Any] | None = None,
 ) -> SlateResult:
     """Simulate every game once, price its quoted lines, gate, cap and summarise."""
     rng = np.random.default_rng(cfg.seed)
@@ -429,11 +518,21 @@ def run_slate(
     cands: list[Candidate] = []
     unsimulated = list(skipped)
     for game in games:
+        home_delta, home_modeled = _ctg_team_adjustments(ctg_impact, game.home)
+        away_delta, away_modeled = _ctg_team_adjustments(ctg_impact, game.away)
         try:
             # None is unknown, not a home court. F3 already zeros the stake.
             neutral = game.neutral is not False
             draws = team_run.event_draws(
-                state, game.home, game.away, day, cfg.n_draws, rng, neutral=neutral
+                state,
+                game.home,
+                game.away,
+                day,
+                cfg.n_draws,
+                rng,
+                neutral=neutral,
+                home_net_delta=home_delta,
+                away_net_delta=away_delta,
             )
         except (KeyError, ValueError) as exc:  # SimInputError is a ValueError
             unsimulated.append(f"{game.event_id}: {exc}")
@@ -449,6 +548,8 @@ def run_slate(
             now=now,
             cfg=cfg,
             injuries_verified=injuries_verified,
+            modeled_players_home=home_modeled,
+            modeled_players_away=away_modeled,
         )
     capped = apply_caps(cands, cfg)
     teams = {t for g in games for t in (g.home, g.away)}

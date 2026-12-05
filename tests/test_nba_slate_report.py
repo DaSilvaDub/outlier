@@ -572,3 +572,29 @@ def test_the_model_blindness_commentary_appears_only_when_F7_or_F8_rejected_some
     loud = sr.render_markdown(replace(res, candidates=(loud_c,), portfolio=empty))
     assert "usually means" in loud
     assert "F7" in loud.split("Largest rejected edges")[1]
+
+
+def test_multi_book_picks_best_price_and_consensus_market_prob(draws) -> None:
+    dk = BookLines("DraftKings", -160, 135, -3.5, -110, -110, 224.5, -110, -110, source="Outlier")
+    fd = BookLines("FanDuel", -155, 130, -3.5, -105, -115, 224.5, -104, -116, source="Outlier")
+    game = _game(lines=dk)
+    game = replace(game, all_lines=(dk, fd))
+    cands = sr.evaluate_game(draws, game, (), (), now=NOW, cfg=CFG)
+    over = next(c for c in cands if c.market == "TOTAL" and c.side == "OVER")
+    assert over.book == "FanDuel"
+    assert over.odds == -104
+
+
+def test_team_totals_are_priced_gated_and_rendered(draws, state) -> None:
+    from outlier_nba.ingest.espn_slate import TeamTotalLine
+
+    tt_h = TeamTotalLine("DraftKings", "HOME", 110.5, -108, -112, source="Outlier")
+    tt_a = TeamTotalLine("FanDuel", "AWAY", 107.5, -105, -115, source="Outlier")
+    game = replace(_game(), team_totals=(tt_h, tt_a))
+    cands = sr.evaluate_game(draws, game, (), (), now=NOW, cfg=CFG)
+    tt_cands = [c for c in cands if c.market in ("HOME_TOTAL", "AWAY_TOTAL")]
+    assert len(tt_cands) == 4
+    assert {c.market for c in tt_cands} == {"HOME_TOTAL", "AWAY_TOTAL"}
+    res = sr.run_slate(state, [game], {}, now=NOW, day="2026-10-21", cfg=CFG)
+    text = sr.render_markdown(res)
+    assert "| Team totals | " in text and "outside this report" not in text
