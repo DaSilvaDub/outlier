@@ -31,7 +31,7 @@ from outlier_nba.pipeline import NbaPipeline, PipelineResult, Stage
 from outlier_nba.pricing import blend, team_markets
 from outlier_nba.ratings.model import AsOf, TeamModel, TeamParams, predict
 from outlier_nba.ratings.possessions import TEAM_INDEX, TEAMS, Dataset, build_dataset
-from outlier_nba.receipts import StageReceipt, receipt
+from outlier_nba.receipts import StageReceipt, failing, receipt
 from outlier_nba.run_context import (
     AsOfReader,
     RunContext,
@@ -43,6 +43,7 @@ from outlier_nba.run_writer import RunWriter
 from outlier_nba.sim.engine import SimDraws, SimInputError, SimParams, simulate
 from outlier_nba.track import capture as capture_mod
 from outlier_nba.track import promotion
+from outlier_nba.track.model_ledger import record_model_probs
 from outlier_nba.track.backtest import Predictions, walk_forward
 from outlier_scrapers import paths
 
@@ -52,6 +53,10 @@ MODEL_CONFIG_PATH = paths.PROJECT_ROOT / "config" / "nba_team_model.json"
 MAX_RESULT_AGE_DAYS = 7  # newest finished game in the store vs the slate date
 OPENING_WINDOW_DAYS = 45  # days after Oct 1 in which a prior-season-only model is acceptable
 DEFAULT_DRAWS = 20_000
+# Only games starting within this many hours are priced. The schedule runs for months, but the
+# ratings are as of now and far-out quotes are thin; a forecast made weeks ahead would also
+# become the "first pre-tip forecast" the promotion evidence is built on.
+DEFAULT_HORIZON_HOURS = 36.0
 FAMILY = {
     "ML": "team.ML",
     "SPREAD": "team.SPREAD",
@@ -68,7 +73,7 @@ ROW_FIELDS = [
     "away", "home", "team", "selection", "book", "price", "model_prob", "model_win",
     "model_push", "model_loss", "model_se", "model_fair_decimal", "market_prob",
     "model_weight", "final_prob", "edge_final", "edge_model_only", "flags", "board",
-    "units", "actionable", "event_starts_at", "as_of",
+    "units", "actionable", "event_starts_at", "as_of", "venue",
 ]  # fmt: skip
 
 
@@ -166,7 +171,12 @@ def compute_team_state(
     past = build_dataset([g for g, u in zip(ds.games, usable) if u])
     preds = walk_forward(past, params)
     if not preds.noise.ready:
-        raise TeamStateError(f"only {preds.noise.n_obs} out-of-sample games to estimate noise")
+        from outlier_nba.ingest.espn import BOOTSTRAP_HINT
+
+        raise TeamStateError(
+            f"only {preds.noise.n_obs} out-of-sample games to estimate noise: the store holds "
+            f"{len(games)} games and the model needs about two seasons of history; {BOOTSTRAP_HINT}"
+        )
     model = TeamModel(past, params, extra_season=season)
     asof = model.fit_asof(season, slate_day)
     return TeamState(
@@ -212,6 +222,8 @@ def state_summary(state: TeamState) -> dict[str, Any]:
             "sigma_margin": t.sigma_margin,
             "sigma_total": t.sigma_total,
             "ot_ratio": t.ot_ratio,
+            "level_bias_per100": state.params.bias_weight * t.level_bias,
+            "pace_efficiency_beta": t.beta_pe,
         },
     }
 
@@ -254,6 +266,10 @@ def parse_flag(value: Any) -> bool | None:
         if text in _FALSE:
             return False
     return None
+
+
+def _venue(neutral: bool | None) -> str:
+    return "unknown" if neutral is None else "neutral" if neutral else "home"
 
 
 def event_neutral(event: Mapping[str, Any]) -> bool | None:
@@ -315,10 +331,12 @@ def event_draws(
         sigma_p=state.tracker.sigma_p,
     )
     t = state.tracker
+    bias = state.params.bias_weight * t.level_bias  # same correction the backtest applied
     return simulate(
         SimParams.single(
-            log_poss=pr.log_poss, sigma_p=t.sigma_p, e_home=pr.e_home, e_away=pr.e_away,
-            sigma_e=t.sigma_e, rho=t.rho, ot_ratio=t.ot_ratio,
+            log_poss=pr.log_poss, sigma_p=t.sigma_p, e_home=pr.e_home + bias,
+            e_away=pr.e_away + bias, sigma_e=t.sigma_e, rho=t.rho, ot_ratio=t.ot_ratio,
+            beta_pe=t.beta_pe,
         ),
         n,
         rng,
@@ -344,20 +362,60 @@ def _price_record(rec: ingest.OutcomeRecord, draws: SimDraws) -> team_markets.Pr
     return None
 
 
+@dataclass
+class _RungQuotes:
+    outcome_ids: list[str]
+    probs: dict[str, float]
+
+
+def _paired_gap(probs: Mapping[str, float]) -> float:
+    """Distance from 50/50 of one rung's paired devigged probability.
+
+    Consensus stores that probability on the over/home side and its complement
+    on the other, so either side is the same distance. A rung quoted on one
+    side uses the side that was quoted.
+    """
+    p = probs.get("OVER", probs.get("HOME"))
+    if p is None:
+        p = next(iter(probs.values()))
+    return abs(p - 0.5)
+
+
 def _main_lines(
     records: Sequence[ingest.OutcomeRecord], market_probs: Mapping[str, float]
 ) -> set[str]:
-    """Outcome ids on each market's main line: the rung whose consensus is nearest 50/50."""
-    best: dict[tuple[str, str, str | None, str], tuple[float, str]] = {}
+    """Outcome ids on the one main rung of each (event, market, team).
+
+    The rung whose paired devigged probability is nearest 50/50. Both sides of
+    that rung are main, and any other priced rung is an alt. Equal distances
+    take the lower line.
+    """
+    grouped: dict[tuple[str, str, str | None], dict[float, _RungQuotes]] = defaultdict(dict)
     for rec in records:
-        p = market_probs.get(rec.outcome_id)
-        if rec.market == "ML" or p is None or rec.line is None:
+        if rec.market == "ML" or rec.line is None:
             continue
-        key = (rec.event_id, rec.market, rec.team, rec.side)
-        gap = abs(p - 0.5)
-        if key not in best or gap < best[key][0]:
-            best[key] = (gap, rec.outcome_id)
-    return {oid for _gap, oid in best.values()}
+        lines = grouped[(rec.event_id, rec.market, rec.team)]
+        rung = lines.get(rec.line)
+        if rung is None:
+            rung = _RungQuotes([], {})
+            lines[rec.line] = rung
+        rung.outcome_ids.append(rec.outcome_id)
+        p = market_probs.get(rec.outcome_id)
+        if p is not None:
+            rung.probs.setdefault(rec.side, p)
+    chosen: set[str] = set()
+    for lines in grouped.values():
+        best: tuple[float, float] | None = None
+        best_ids: list[str] = []
+        for line, rung in lines.items():
+            if not rung.probs:
+                continue
+            rank = (_paired_gap(rung.probs), line)
+            if best is None or rank < best:
+                best = rank
+                best_ids = rung.outcome_ids
+        chosen.update(best_ids)
+    return chosen
 
 
 def price_slate(
@@ -438,6 +496,7 @@ def price_slate(
             "flags": ";".join(dict.fromkeys(flags)),
             "board": "SHADOW", "units": 0, "actionable": "false",
             "event_starts_at": rec.tip.isoformat(), "as_of": captured_at.isoformat(),
+            "venue": _venue(neutral_by_event.get(rec.event_id)),
         }  # fmt: skip
         stats["rows"] += 1
         stats["model_priced"] += priced is not None
@@ -473,7 +532,7 @@ def simulate_events(
                 state, home, away, slate_date, n, rng, neutral=bool(neutral[event_id])
             )
         except (SimInputError, KeyError, ValueError) as exc:
-            logger.warning("event_sim_failed", event=event_id, error=str(exc))
+            logger.warning("event_sim_failed", event_id=event_id, error=str(exc))
             draws[event_id] = None
     return draws, neutral
 
@@ -543,6 +602,8 @@ def run_team_shadow(
     params: TeamParams | None = None,
     params_source: str = "given",
     feed_receipt_loader: Callable[[], Mapping[str, Any] | None] = load_feed_receipt,
+    ledger_db: Path | None = None,
+    horizon_hours: float | None = DEFAULT_HORIZON_HOURS,
     n_draws: int = DEFAULT_DRAWS,
     promotion_path: Path = promotion.DEFAULT_PATH,
     slate_date: str | None = None,
@@ -585,20 +646,37 @@ def run_team_shadow(
             for r in slate.records
             if r.kind in ("GAME", "TEAM")
         ]
-        state["records"] = [
+        admitted = [
             row["rec"] for row in reader.admit(stamped, stamp_key="captured_at", tip_key="tip")
         ]
+        cutoff = None if horizon_hours is None else ctx.as_of_utc + timedelta(hours=horizon_hours)
+        state["records"] = [r for r in admitted if cutoff is None or r.tip <= cutoff]
+        near = {r.event_id for r in state["records"]}
+        state["events"] = [
+            e
+            for e in slate.events
+            if str(e.get("eventId") or e.get("id") or "") in near or cutoff is None
+        ]
+        state["beyond_horizon"] = len(admitted) - len(state["records"])
         return receipt(
-            "normalize", "OK" if state["records"] else "EMPTY", received=len(state["records"])
+            "normalize",
+            "OK" if state["records"] else "EMPTY",
+            received=len(state["records"]),
+            reason=(
+                f"{state['beyond_horizon']} outcomes start beyond the {horizon_hours}h horizon"
+                if state["beyond_horizon"]
+                else None
+            ),
         )
 
     def price(ctx: RunContext, writer: RunWriter, state: dict[str, Any]) -> StageReceipt:
         records = state["records"]
+        state["shadow_rows"] = []  # the ledger stage reads this even when nothing was priced
         if not records:
             return receipt("price_team_markets", "EMPTY", reason="no team-market outcomes")
         cap = capture_mod.build_shadow_capture(records, captured_at=bundle.fetch_started)
         draws_by_event, neutral_by_event = simulate_events(
-            state["team_state"], slate.events, ctx.slate_date, n_draws, 20260101, records
+            state["team_state"], state["events"], ctx.slate_date, n_draws, 20260101, records
         )
         rows, stats = price_slate(
             state["team_state"],
@@ -609,14 +687,16 @@ def run_team_shadow(
             neutral_by_event=neutral_by_event,
             promotion_path=promotion_path,
         )
+        state["shadow_rows"] = rows
         writer.stage_text("team_shadow.csv", rows_to_csv(rows))
-        ladders = fair_ladders(event_teams(slate.events, records), draws_by_event)
+        ladders = fair_ladders(event_teams(state["events"], records), draws_by_event)
         writer.stage_text(
             "team_fair_ladders.csv",
             rows_to_csv(ladders, list(ladders[0]) if ladders else ["event_id"]),
         )
         writer.stage_json("team_run_summary.json", {**stats, "run_id": ctx.run_id,
-                          "n_draws": n_draws, "note": "SHADOW: units 0, model weight from evaluator"})  # fmt: skip
+                          "n_draws": n_draws,
+                          "horizon_hours": horizon_hours, "beyond_horizon": state["beyond_horizon"], "note": "SHADOW: units 0, model weight from evaluator"})  # fmt: skip
         quoted = {r.event_id for r in records}
         unmodelled = sorted(e for e in quoted if draws_by_event.get(e) is None)
         if not stats.get("model_priced"):
@@ -639,12 +719,28 @@ def run_team_shadow(
             )
         return receipt("price_team_markets", "OK", received=len(rows))
 
+    def model_ledger(ctx: RunContext, writer: RunWriter, state: dict[str, Any]) -> StageReceipt:
+        # Side effect, so it runs last and only when everything before it passed.
+        prior = failing(state["receipts"])
+        if prior:
+            return receipt("model_ledger", "EMPTY", reason=f"skipped: {len(prior)} stage(s) not OK")
+        if not ctx.publishes:
+            return receipt(
+                "model_ledger", "EMPTY", reason=f"skipped: {ctx.mode} run is bundle-only"
+            )
+        if not state.get("shadow_rows"):
+            return receipt("model_ledger", "EMPTY", reason="no priced rows to record")
+        stats = record_model_probs(ledger_db, state["shadow_rows"], ctx.run_id)  # type: ignore[arg-type]
+        return receipt("model_ledger", "OK", received=stats["model_rows"])
+
     stages = [
         Stage("feeds", True, feeds),
         Stage("team_state", True, team_state),
         Stage("normalize", True, normalize),
         Stage("price_team_markets", True, price),
     ]
+    if ledger_db is not None:
+        stages.append(Stage("model_ledger", True, model_ledger))
     result = pipe.run(ctx, stages)
     logger.info("nba_team_shadow", run_id=result.run_id, status=result.status,
                 published=result.published, withheld=result.withheld_reason)  # fmt: skip

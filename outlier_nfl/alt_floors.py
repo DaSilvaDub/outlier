@@ -253,6 +253,7 @@ def discover_alt_floor_candidates(
     as_of_utc: Any = None,
     inactive_by_team: dict[str, list[str]] | None = None,
     require_injury_evidence: bool = False,
+    publication_inventory_reason: str | None = None,
 ) -> dict[str, list[AltFloorProp]]:
     """Discover and evaluate all candidate alternate floor props.
 
@@ -329,6 +330,7 @@ def discover_alt_floor_candidates(
             inactive_by_team=inactive_by_team,
             require_injury_evidence=require_injury_evidence,
         )
+        reason = reason or publication_inventory_reason
         if finite is None:
             b_odds = None  # never carry NaN/inf into scores or JSON
 
@@ -766,6 +768,7 @@ def generate_alt_floors_pipeline(
     as_of_utc: Any = None,
     inactive_by_team: dict[str, list[str]] | None = None,
     require_injury_evidence: bool = False,
+    publication_inventory_reason: str | None = None,
 ) -> dict[str, Any]:
     """Complete pipeline orchestration for Alt Floor Props extraction and reporting."""
     weather_by_event: dict[str, dict[str, Any]] = {}
@@ -786,6 +789,7 @@ def generate_alt_floors_pipeline(
         as_of_utc=as_of_utc,
         inactive_by_team=inactive_by_team,
         require_injury_evidence=require_injury_evidence,
+        publication_inventory_reason=publication_inventory_reason,
     )
 
     top3, master_pool, inventory = rank_alt_floors(candidates)

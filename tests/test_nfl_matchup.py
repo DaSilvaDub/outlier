@@ -727,7 +727,7 @@ def test_render_spread_lean_names_the_backed_side():
         return render_matchup_markdown(script, date="2026-10-05")
 
     assert "- **Spread lean:** AWAY (ATL -1.5)" in md("AWAY", 1.5)
-    assert "- **Spread lean:** HOME (NO -3.0)" in md("HOME", -3.0)
+    assert "- **Spread lean:** HOLD (NO -3.0;" in md("HOME", -3.0)
     assert "- **Spread lean:** NEUTRAL (NO +0.0)" in md("NEUTRAL", 0.0)
 
 
