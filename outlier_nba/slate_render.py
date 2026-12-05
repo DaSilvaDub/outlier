@@ -194,8 +194,9 @@ def _section_d(r: SlateResult, bets: list[Candidate]) -> list[str]:
                 or ("none listed" if r.injuries_verified else "injury feed unavailable")
             )
             + ".",
-            "- **Risks:** team-level model with no lineup/rest/injury inputs; single-book "
-            "untimestamped price; the model has underperformed the closing market out of sample"
+            "- **Risks:** team-level model with CTG on/off injury deltas (no lineup/rest inputs); "
+            "single-book quote-update time unknown; the model has underperformed the closing market "
+            "out of sample"
             + (
                 "; the market-anchored EV is not positive, so the edge may be model noise."
                 if b.edge_blend <= 0
