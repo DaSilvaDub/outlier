@@ -21,11 +21,13 @@ def test_log_report_generation_and_format_summary(tmp_path: Path, monkeypatch) -
     """Verify every generated report is logged to JSONL and exported via safe_copy."""
     fake_desktop = tmp_path / "Desktop" / "Today"
     fake_drive = tmp_path / "Drive" / "today"
+    fake_betting_reports = tmp_path / "Drive" / "BETTING REPORTS"
     fake_central_log = tmp_path / "central_audit_log.jsonl"
     fake_drive.mkdir(parents=True, exist_ok=True)
 
     monkeypatch.setattr(aal, "DESKTOP_TODAY_ROOT", fake_desktop)
     monkeypatch.setattr(aal, "DRIVE_TODAY_ROOT", fake_drive)
+    monkeypatch.setattr(aal, "DRIVE_BETTING_REPORTS_ROOT", fake_betting_reports)
     monkeypatch.setattr(aal, "CENTRAL_AUDIT_LOG", fake_central_log)
 
     report_path = tmp_path / "reports" / "2026-11-09_BUF_at_MIN_master.md"
@@ -70,6 +72,11 @@ def test_log_report_generation_and_format_summary(tmp_path: Path, monkeypatch) -
         fake_drive / "Fresh_Data" / "NFL" / "04_Reports" / "2026-11-09_BUF_at_MIN_master.md"
     ).exists()
     assert (fake_desktop / "Fresh_Data" / "NFL" / "05_Audits" / "analysis_audit_log.jsonl").exists()
+    # The shared BETTING REPORTS root is redirectable, so no run writes the real Drive path.
+    assert (
+        fake_betting_reports / "NFL" / "2026-11-09" / "2026-11-09_BUF_at_MIN_master.md"
+    ).exists()
+    assert not Path(r"G:\My Drive\BETTING REPORTS").exists()
 
     summary = aal.format_deliverables_summary(
         sport="NFL",

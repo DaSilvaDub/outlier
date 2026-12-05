@@ -1,3 +1,46 @@
+# Session Handoff: daily automated debug review (2026-12-04, agent `claude`, scheduled run)
+
+**Scope**: scheduled read-only code-health pass over the two newest commits (dcafe72 NFL card stake
+decision, 44c419b NBA scheduled pipeline recovery) plus full repo checks. No reasoning models, desk
+runners or provider calls (house rule). Nothing written to `calibration\` or `data\`.
+
+1. **Open PR**: [#462](https://github.com/DaSilvaDub/outlier/pull/462) on branch
+   `claude/inspiring-fermat-tgr9k3`, last commit `7924a16`.
+   `scripts/analysis_audit_logger.py` `log_report_generation()` built the shared BETTING REPORTS
+   destination from an inline literal in the function body, so it was the one copy target the
+   audit-log test could not redirect (`DESKTOP_TODAY_ROOT` / `DRIVE_TODAY_ROOT` are monkeypatched).
+   `safe_copy()` mkdirs the parent first, so on Windows the unit test wrote report files into the
+   owner's **live Google Drive** `BETTING REPORTS` folder, and on Linux the literal is a relative
+   name: the suite created a `G:\My Drive\BETTING REPORTS` tree in the process CWD, dirtying the
+   canonical checkout the sync report gates on. Fixed by hoisting it to
+   `DRIVE_BETTING_REPORTS_ROOT` beside `DRIVE_TODAY_ROOT`; the production value is unchanged.
+
+2. **Verification**: new assertions fail against the old code and pass with the fix. `pytest` 4080
+   passed / 6 skipped, run from an isolated working directory that stays **empty** afterwards — so
+   that module was the suite's only sandbox escape. `mypy outlier_scrapers outlier_nfl outlier_nba`
+   clean (202 files). `ruff` on both touched files unchanged at 14 pre-existing findings.
+
+3. **Reviewed, no defect found**: dcafe72's `render_best_bets_markdown` split (the
+   `validated_shown = min(len(validated), len(picks))` bound is correct for both
+   `len(validated) >= limit` and `< limit`; the 10-column header matches its rows). 44c419b's
+   `session_client()` / `OutlierApiClient(session_path=...)` renewal (both path candidates are JSON
+   storage states, matching `load_storage_state()`; `LockTimeout` subclasses `TimeoutError` so a
+   lock timeout escaping the retry loop is still caught by callers' `OSError` handlers), the
+   `--nba-local-fallback` organizer path, and `snapshot_nba_repo.ps1 -SkipPropExports` (parameter
+   exists and is honoured; only its doc-comment block omits it).
+
+4. **Worth a human decision, not fixed here**: `ruff check` over the whole repo reports **1046**
+   findings, mostly import sorting and `datetime.timezone.utc` → `UTC`. The Makefile only lints
+   files changed vs HEAD, so this backlog is invisible day to day and any future broad-scope lint
+   run will be unreadable. A one-off `ruff check --fix` sweep in its own PR would clear ~626 of
+   them, but it touches many files and should be a deliberate call, not a side effect of a debug run.
+
+5. **Sandbox note**: this run had no `pwsh`, so STEP 0 used the AGENTS.md "Cloud / Sandbox Agents"
+   fallback (5 marker greps, all present; branch level with `origin/master`). The PowerShell
+   changes in 44c419b were read but could not be executed here.
+
+---
+
 # Session Handoff: Outlier feeds wired into NFL and NBA, real game count applied (2026-11-29, agent `claude`)
 
 1. **Merged this session**: #430 client fetchers for Popular (`popularBets`), EV+ (`positiveEV`) and
