@@ -40,7 +40,7 @@ Pure functions over plain dicts; no network access and no reasoning models.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from statistics import mean, median, pstdev
@@ -56,6 +56,7 @@ from outlier_nfl.calibration import (
 )
 from outlier_nfl.games import is_excluded_from_sportsbook_best, sportsbook_best_american
 from outlier_nfl.matchup import PropSignal, _names_match, resolve_signal_conflicts
+from outlier_nfl.outlier_feeds import shadow_for
 from outlier_nfl.snapshots import prop_key
 from outlier_nfl.tape_nflverse import _name_key
 from outlier_nfl.utils import to_eastern_date
@@ -143,6 +144,7 @@ UPGRADE_B_GATES: tuple[str, ...] = (
     "min_opportunity_games",
     "inverted_pass_epa",
     "market_prior_shrinkage",
+    "nflverse_games_played",
 )
 
 
@@ -360,6 +362,11 @@ class TraceInputs:
     publication_capture_utc: str | None = None
     publication_allowed: bool = True
     publication_evidence: dict[str, Any] | None = None
+    # Shadow only (outlier_feeds.py): recorded on each pick, never read by any pillar.
+    outlier_feeds: dict[str, Any] | None = None
+    # Shadow only: nflverse games per player (name key -> count). Recorded beside each pick,
+    # never passed to the historical pillar (the live trial is pre-registered on current scoring).
+    games_index: dict[str, int] | None = None
 
 
 WEEK_BOUND_SOURCES = ("ngs", "pbp")
@@ -988,7 +995,7 @@ def _market(prop: Mapping[str, Any], src: _Sources) -> Pillar:
         direction = (1 if last_line > open_line else -1) * _side_sign(position)
         pillar.evidence["line_move"] = round(last_line - open_line, 2)
     elif open_imp is not None and last_imp is not None:
-        pts = (last_imp - open_imp) * (100.0 if abs(last_imp) <= 1 and abs(open_imp) <= 1 else 1.0)
+        pts = last_imp - open_imp
         pillar.evidence["implied_move_pts"] = round(pts, 2)
         if abs(pts) >= MOVE_IMPLIED_PTS:
             direction = 1 if pts > 0 else -1
@@ -1240,7 +1247,17 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         games_played = int(ngs_wks)
 
     cfg = src.inputs.gate_config
+    games_from_profile = games_played
+    games_source = "usage_or_ngs" if games_played is not None else "assumed_window"
+    if games_played is None and cfg.on("nflverse_games_played"):
+        # Gate (decision 2026-11-29): without a usage/NGS count the pillar assumed a full 17-game
+        # window however few games stood behind the hit rate. Use the real nflverse count; a player
+        # with no games on record keeps the old behaviour (nothing to count).
+        real = (src.inputs.games_index or {}).get(_name_key(prop.get("player_name")), 0)
+        if real > 0:
+            games_played, games_source = int(real), "nflverse"
     historical, base = _historical(prop, by_line, games_played=games_played, cfg=cfg)
+    historical.evidence["games_played_source"] = games_source
     if base is None:
         return None
     for sig in src.matched_signals.get("historical", []):
@@ -1310,6 +1327,13 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "upgrade_b": _upgrade_b_summary(pillars, verdict, disqualified),
         "pillars": {name: p.to_dict() for name, p in pillars.items()},
         "trace": trace,
+        "shadow": {
+            "outlier_feeds": shadow_for(prop, src.inputs.outlier_feeds),
+            "games_played": _games_played_shadow(
+                prop, src.inputs.games_index, by_line, base, games_from_profile,
+                games_source == "nflverse", cfg,
+            ),
+        },
     }
 
 
@@ -1606,12 +1630,84 @@ def _audit(inputs: TraceInputs, src: _Sources, picks: list[dict[str, Any]]) -> d
             "gates_fired": dict(sorted(gates_fired.items())),
             "blocked_only_by": dict(sorted(blocked_only_by.items())),
         },
+        "outlier_feeds": _outlier_feeds_audit(inputs, picks),
+        "games_played_shadow": _games_played_audit(inputs, picks),
         "injury_report_loaded": inputs.inactive_by_team is not None,
         "candidates_without_ngs": no_ngs,
         "candidate_players": len(candidate_players),
         "events_without_weather": sorted(e for e in events if e not in src.weather),
         "opponents_without_pbp_defense": sorted(o for o in opponents if o not in src.defense),
     }
+
+
+def _games_played_shadow(
+    prop: Mapping[str, Any],
+    index: Mapping[str, int] | None,
+    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]],
+    base: float,
+    games_from_profile: int | None,
+    applied: bool,
+    cfg: GateConfig,
+) -> dict[str, Any]:
+    """The player's real nflverse game count and what it did, or would do, to ``base_p``.
+
+    ``APPLIED``: gate ``nflverse_games_played`` used the count (``prior_base_p`` is the value the
+    assumed 17-game window gave). ``KNOWN``: usage/NGS already supplied a count. ``OK``: the gate
+    is off, so the count is recorded only. ``MISSING``: no index. A player with no games on
+    record gets no invented probability.
+    """
+    out: dict[str, Any] = {
+        "version": 1, "source": "nflverse", "applied": applied, "status": "MISSING",
+        "games_played": None, "base_p": round(base, 4), "would_base_p": None,
+    }
+    if index is None:
+        return out
+    games = int(index.get(_name_key(prop.get("player_name")), 0))
+    out["games_played"] = games
+    if games_from_profile is not None:
+        out["status"], out["would_base_p"] = "KNOWN", out["base_p"]
+        return out
+    if applied:
+        out["status"], out["would_base_p"] = "APPLIED", out["base_p"]
+        _pillar, prior = _historical(prop, by_line, games_played=None, cfg=cfg)
+        out["prior_base_p"] = None if prior is None else round(prior, 4)
+        return out
+    out["status"] = "OK"
+    if games > 0:
+        _pillar, would = _historical(prop, by_line, games_played=games, cfg=cfg)
+        out["would_base_p"] = None if would is None else round(would, 4)
+    return out
+
+
+def _games_played_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many picks the nflverse game count moved (applied) or would move (gate off), by how much."""
+    shadows = [(p.get("shadow") or {}).get("games_played") or {} for p in picks]
+    moves = []
+    for s in shadows:
+        other = s.get("prior_base_p") if s.get("applied") else s.get("would_base_p")
+        if other is not None and s.get("base_p") is not None:
+            moves.append(abs(other - s["base_p"]))
+    return {
+        "loaded": inputs.games_index is not None,
+        "players_indexed": len(inputs.games_index or {}),
+        "status_counts": dict(sorted(Counter(s.get("status") for s in shadows).items())),
+        "applied": sum(1 for s in shadows if s.get("applied")),
+        "moved_gt_5pts": sum(1 for m in moves if m > 0.05),
+        "max_move": round(max(moves), 4) if moves else 0.0,
+    }
+
+
+def _outlier_feeds_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Shadow feeds: rows loaded and picks joined per feed, so a silent join failure shows."""
+    feeds = inputs.outlier_feeds
+    names = ("popular", "ev", "arbitrage", "insight", "matchup")
+    rows = {n: len((feeds or {}).get(n) or {}) for n in names}
+    joined = {
+        n: sum(1 for p in picks if ((p.get("shadow") or {}).get("outlier_feeds") or {}).get(n))
+        for n in names
+    }
+    return {"loaded": feeds is not None, "rows": rows, "joined_picks": joined,
+            "candidates": len(picks)}
 
 
 # ---------------------------------------------------------------------------
@@ -1624,18 +1720,32 @@ def _fmt_p(value: Any) -> str:
     return "-" if v is None else f"{v * 100:.1f}%"
 
 
+def _fmt_stake(value: float | None) -> str:
+    if value is None:
+        return "-"
+    display = f"{value:.2%}"
+    return "<0.01%" if value > 0 and display == "0.00%" else display
+
+
 def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: int = 25) -> str:
-    picks = [p for p in payload.get("picks", []) if p["verdict"] != REJECTED][:limit]
+    all_picks = payload.get("picks", [])
+    validated = [p for p in all_picks if p["verdict"] == VALIDATED]
+    provisional = [p for p in all_picks if p["verdict"] == PROVISIONAL]
+    total_stake = sum(_f(p.get("stake_fraction")) or 0.0 for p in validated)
+    picks = (validated + provisional)[:limit]
     counts = payload.get("counts", {})
     lines = [
         f"# {title}",
+        "",
+        f"Card decision **{'BET' if total_stake > 0 else 'NO BET'}** | "
+        f"Total stake {_fmt_stake(total_stake)} of bankroll",
         "",
         f"Run date: {payload.get('run_date')} | candidates {payload.get('candidates', 0)} | "
         f"validated {counts.get(VALIDATED, 0)} | provisional {counts.get(PROVISIONAL, 0)} | "
         f"rejected {counts.get(REJECTED, 0)}",
         "",
-        "VALIDATED = all six pillars verified on the game-day refresh with a positive edge. "
-        "PROVISIONAL picks list their gaps and carry no stake.",
+        "VALIDATED rows cleared the applicable checks. "
+        "PROVISIONAL rows are research only and carry no stake.",
         "",
     ]
     stake_policy = (payload.get("settings") or {}).get("stake_policy") or {}
@@ -1653,19 +1763,16 @@ def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: 
             ),
             "",
         ]
-    lines += [
-        "| # | Verdict | Pick | Odds | Base P | Final P | Fair P | Edge | EV/u | Stake | Gaps |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
-    ]
-    for p in picks:
-        pick = f"{p['player_name']} {p['market']} {p['position']} {p['line']} ({p.get('matchup') or ''})"
-        lines.append(
-            f"| {p['rank']} | {p['verdict']} | {pick} | {p['best_odds']} {p.get('best_book') or ''} | "
-            f"{_fmt_p(p['base_p'])} | {_fmt_p(p['final_p'])} | {_fmt_p(p.get('fair_p'))} | "
-            f"{_fmt_p(p.get('edge'))} | {p.get('ev_per_unit')} | {_fmt_p(p.get('stake_fraction'))} | "
-            f"{', '.join(p['gaps']) or '-'} |"
-        )
-    lines += ["", "## Pick traces", ""]
+    validated_shown = min(len(validated), len(picks))
+    lines += ["## Validated card", ""]
+    if not validated:
+        lines += ["No validated picks.", ""]
+    _append_pick_table(lines, picks[:validated_shown])
+    if len(picks) > validated_shown:
+        lines += ["## Provisional research (zero stake)", ""]
+        _append_pick_table(lines, picks[validated_shown:])
+    if picks:
+        lines += ["## Candidate traces", ""]
     for p in picks[: min(limit, 15)]:
         lines += [
             f"### {p['rank']}. {p['player_name']} {p['market']} {p['position']} {p['line']} - {p['verdict']}",
@@ -1712,6 +1819,25 @@ def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: 
         values = audit.get(key) or []
         lines.append(f"- {key}: {len(values)}" + (f" ({', '.join(map(str, values[:12]))})" if values else ""))
     return "\n".join(lines) + "\n"
+
+
+def _append_pick_table(lines: list[str], picks: list[dict[str, Any]]) -> None:
+    if not picks:
+        return
+    lines += [
+        "| # | Pick | Odds | Base P | Final P | Fair P | Edge | EV/u | Stake | Gaps |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for p in picks:
+        pick = f"{p['player_name']} {p['market']} {p['position']} {p['line']} ({p.get('matchup') or ''})"
+        stake = _f(p.get("stake_fraction")) if p["verdict"] == VALIDATED else 0.0
+        lines.append(
+            f"| {p['rank']} | {pick} | {p['best_odds']} {p.get('best_book') or ''} | "
+            f"{_fmt_p(p['base_p'])} | {_fmt_p(p['final_p'])} | {_fmt_p(p.get('fair_p'))} | "
+            f"{_fmt_p(p.get('edge'))} | {p.get('ev_per_unit')} | "
+            f"{_fmt_stake(stake)} | {', '.join(p['gaps']) or '-'} |"
+        )
+    lines.append("")
 
 
 def merge_payloads(payloads: Iterable[Mapping[str, Any]], run_date: str) -> dict[str, Any]:

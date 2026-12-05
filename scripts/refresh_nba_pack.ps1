@@ -206,8 +206,10 @@ function Copy-VerifiedNbaCsv {
 # Scratch runs never write the live Desktop tree.
 if (-not $ScratchOut) {
     $organizerScript = Join-Path $repoRoot "scripts\organize_desktop_today.py"
-    Write-Output "Organizing verified NBA bundle on Desktop..."
-    Invoke-CheckedPython -Arguments @($organizerScript, "--sport", "NBA", "--date", $Date, "--skip-drive")
+    Write-Output "Staging the verified NBA bundle..."
+    $organizerArgs = @($organizerScript, "--sport", "NBA", "--date", $Date, "--nba-local-fallback")
+    if (-not $shouldPublish) { $organizerArgs += "--skip-drive" }
+    Invoke-CheckedPython -Arguments $organizerArgs
 }
 
 if ($shouldPublish -and $driveRoot) {

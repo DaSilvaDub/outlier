@@ -43,6 +43,21 @@ def test_player_actual_prefers_group_qualified_keys():
     assert player_actual("UNKNOWN_MARKET", stats) is None
 
 
+def test_player_actual_times_sacked_reads_sacks_suffered():
+    assert player_actual("PASSING_TIMES_SACKED", {"sacks_suffered": 3}) == 3.0
+
+
+def test_nflverse_week_row_emits_sacks_suffered():
+    from outlier_nfl.boxscore_nflverse import _player_stats_from_week_row
+
+    stats = _player_stats_from_week_row(
+        {"passing_interceptions": "1", "sacks_suffered": "3"}
+    )
+    assert stats["PASSING:INT"] == 1.0
+    assert stats["sacks_suffered"] == 3.0
+    assert player_actual("PASSING_TIMES_SACKED", stats) == 3.0
+
+
 def test_grade_side_over_under_push_and_yes():
     assert grade_side(88.0, 87.5, "OVER") == "W"
     assert grade_side(52.0, 87.5, "OVER") == "L"
@@ -91,16 +106,17 @@ def test_settle_tier1_fixture_metrics():
     events = load_boxscores(FIXTURES / "boxscores_det_buf.json")
     report = settle_predictions(predictions, events)
 
-    assert report.n_predictions == 6
-    assert report.n_settled == 6
+    assert report.n_predictions == 5
+    assert report.n_settled == 5
     assert report.n_skipped == 0
     # Gibbs 52 vs 87.5 O → L; ARSB 142 vs 79.5 O → W; Shakir 5 vs 3.5 O → W;
-    # Cook 135 vs 78.5 O → W; Jamo 33 vs 59.5 O → L; Allen 248 vs 249.5 O → L
+    # Cook 135 vs 78.5 O → W; Allen 248 vs 249.5 O → L.
+    # Jameson Williams is TIER_2_STRONG, so source=tier1 does not load him.
     assert report.n_wins == 3
-    assert report.n_losses == 3
+    assert report.n_losses == 2
     assert report.n_pushes == 0
-    assert report.hit_rate == pytest.approx(0.5)
-    assert report.n_scored_prob == 6
+    assert report.hit_rate == pytest.approx(0.6)
+    assert report.n_scored_prob == 5
     assert report.brier is not None and 0.0 < report.brier < 1.0
     assert report.logloss is not None and report.logloss > 0.0
     assert report.clv["status"] == "ok"
@@ -109,7 +125,7 @@ def test_settle_tier1_fixture_metrics():
     assert "model_prob" not in report.blockers
 
     tier1 = report.by_tier["TIER_1_ANCHOR"]
-    assert tier1["wins"] + tier1["losses"] == 5  # Jamo is TIER_2 in fixture
+    assert tier1["wins"] + tier1["losses"] == 5
 
 
 def test_settle_skips_missing_event_and_unsupported_stat():
@@ -117,8 +133,8 @@ def test_settle_skips_missing_event_and_unsupported_stat():
     # Empty box scores → every row skipped with event_not_found
     report = settle_predictions(predictions, [])
     assert report.n_settled == 0
-    assert report.n_skipped == 6
-    assert report.skip_reasons["event_not_found"] == 6
+    assert report.n_skipped == 5
+    assert report.skip_reasons["event_not_found"] == 5
 
     events = parse_simplified_events(
         {
@@ -147,6 +163,45 @@ def test_matchup_snapshot_loads_tagged_rows_only_when_calibrated_filtered(tmp_pa
     assert all(
         any(tag.startswith("MATCHUP_") for tag in snap.calibration_tags) for snap in matchup
     )
+
+
+def test_tier1_source_loads_no_non_anchor_rows(tmp_path: Path):
+    path = tmp_path / "mixed_tiers.json"
+    path.write_text(
+        json.dumps(
+            {
+                "date": "2026-09-17",
+                "records": [
+                    {
+                        "player_name": "Anchor QB",
+                        "market": "PASS_YDS",
+                        "position": "OVER",
+                        "line": 249.5,
+                        "confidence_tier": "TIER_1_ANCHOR",
+                    },
+                    {
+                        "player_name": "Strong WR",
+                        "market": "REC_YDS",
+                        "position": "OVER",
+                        "line": 59.5,
+                        "confidence_tier": "TIER_2_STRONG",
+                    },
+                    {
+                        "player_name": "Tagged WR",
+                        "market": "REC_YDS",
+                        "position": "OVER",
+                        "line": 49.5,
+                        "confidence_tier": "TIER_2_STRONG",
+                        "calibration_tags": ["MATCHUP_FADE"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    snaps = load_prediction_snapshot(path, source="tier1")
+    non_anchor = [s for s in snaps if s.confidence_tier != "TIER_1_ANCHOR"]
+    assert snaps and len(non_anchor) == 0
 
 
 def test_cli_writes_json_and_markdown(tmp_path: Path, capsys):
@@ -648,6 +703,61 @@ def test_team_codes_normalize_la_to_lar():
         players={},
     )
     assert event.team_codes == frozenset({"NYG", "LAR"})
+
+
+@pytest.mark.parametrize(
+    ("alias", "canonical", "opponent"),
+    [
+        ("LA", "LAR", "SF"),
+        ("WSH", "WAS", "DAL"),
+        ("JAC", "JAX", "TEN"),
+        ("JETS", "NYJ", "BUF"),
+        ("RAMS", "LAR", "SEA"),
+        ("OAK", "LV", "KC"),
+    ],
+)
+def test_short_alias_team_code_settles_against_canonical_event(alias, canonical, opponent):
+    """LA/WSH/JAC/JETS/RAMS/OAK are aliases, not a second set of team codes."""
+    from outlier_nfl.settle import PredictionSnap
+
+    snap = PredictionSnap(
+        source="test",
+        event_id="e1",
+        event_starts_at=None,
+        slate_date="2026-09-20",
+        matchup=f"{alias} @ {opponent}",
+        team=alias,
+        opponent=opponent,
+        player_name="Test Back",
+        player_id=None,
+        market="RUSH_YDS",
+        position="OVER",
+        line=49.5,
+        implied_probability=52.0,
+        confidence_tier="TIER_1_ANCHOR",
+        calibration_tags=(),
+        best_odds=-110,
+    )
+    assert snap.team_codes == frozenset({canonical, opponent})
+    events = parse_simplified_events(
+        {
+            "events": [
+                {
+                    "provider_event_id": "g",
+                    "event_date": "2026-09-20",
+                    "away": canonical,
+                    "home": opponent,
+                    "away_score": 17,
+                    "home_score": 20,
+                    "players": {"Test Back": {"RUSHING:YDS": 80}},
+                }
+            ]
+        }
+    )
+    report = settle_predictions([snap], events)
+    assert report.skip_reasons.get("event_not_found", 0) == 0
+    assert report.n_settled == 1
+    assert report.rows[0]["result"] == "W"
 
 
 def test_model_p_bucket_predicted_excludes_pushes():

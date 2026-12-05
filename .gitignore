@@ -82,3 +82,19 @@ today_settlements.csv/
 
 # External adapter download cache (outlier_nfl/external Client)
 cache/
+
+# Generated run output that agents/pipelines write into the canonical checkout.
+# Keeping these out of `git status` stops sync-outlier.ps1 from seeing a "dirty"
+# tree and refusing to fast-forward master (see PR #441 postmortem).
+/reports/20??-??-??_*_master*.md
+/reports/20??-??-??_master_daily_report.md
+/resources/nba_roster_snapshots/
+/resources/nba_roster_registry.json
+/calibration/alerts/nfl_weekly_status.json
+/docs/remediation/
+/tmp_pytest/
+
+# NFL reports published by scheduled tasks (OUTLIER_NFL_REPORTS_DIR); see outlier_nfl/constants.py.
+/reports/NFL_generated/
+# Central analysis audit log appended by scripts/analysis_audit_logger.py (runtime output)
+/reports/audit_log/

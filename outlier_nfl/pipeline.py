@@ -31,6 +31,7 @@ from outlier_nfl.official_availability import collect_official_availability
 from outlier_nfl.api import IncompletePaginationError, OutlierNflApiClient
 from outlier_nfl.archive import record_run
 from outlier_nfl.constants import (
+    resolve_reports_dir,
     MARKET_TYPE_GAMELINE,
     MARKET_TYPE_TEAM_PROP,
 )
@@ -39,7 +40,13 @@ from outlier_nfl.tape_nflverse import (
     load_tape_inactives,
     refresh_prior_week_tape,
 )
-from outlier_nfl.usage import append_signals, load_usage, usage_signals
+from outlier_nfl.usage import (
+    append_signals,
+    fetch_player_weeks,
+    games_played_index,
+    load_usage,
+    usage_signals,
+)
 from outlier_nfl.weather import apply_weather, load_slate_weather
 from outlier_nfl.matchup import (
     _event_team_codes,
@@ -69,6 +76,7 @@ from outlier_nfl.best_bets import TraceInputs, build_best_bets, render_best_bets
 from outlier_nfl.run_context import SourceRecord, make_run_context, parse_utc
 from outlier_nfl.run_writer import RunWriter
 from outlier_nfl.season_phase import season_phase_receipt, slate_season_type
+from outlier_nfl.outlier_feeds import fetch_outlier_feeds
 from outlier_nfl.stage_receipts import (
     props_admission_check,
     quote_integrity_receipt,
@@ -546,6 +554,7 @@ class NflPipeline:
 
         weather_records: list[dict[str, Any]] = []
         usage_players: list[dict[str, Any]] = []
+        games_index: dict[str, int] | None = None
 
         # Game-day weather: open-air forecasts add pass-volume haircut signals.
         if offline_fixtures_dir is None and matchup_scripts:
@@ -605,6 +614,14 @@ class NflPipeline:
                     latest=False,
                 )
                 logger.info("Usage: %d profiles, %d signals", len(profiles), len(usage))
+                try:  # shadow only: a failure here never touches usage or the card
+                    games_index = games_played_index(
+                        fetch_player_weeks(ctx.season, self.inputs.fetch_rows)
+                        if self.inputs is not None else fetch_player_weeks(ctx.season),
+                        before_week,
+                    )
+                except Exception as exc:
+                    logger.warning("Games-played shadow index skipped: %s", exc)
                 sources.append(SourceRecord(
                     "usage", "AVAILABLE", rows_admitted=len(profiles),
                     max_week_admitted=(before_week - 1) if before_week else None))
@@ -765,6 +782,21 @@ class NflPipeline:
         }
         stage("nfl_matchup_props", matchup_props_payload)
 
+        # Shadow feeds (Popular, EV+, Arbitrage, insights, matchup): live pregame runs only,
+        # because they are snapshots that cannot be replayed as of an earlier time. Optional
+        # receipts, so an outage never blocks publication; recorded on picks, never applied.
+        outlier_feeds: dict[str, Any] | None = None
+        if ctx.mode == "live" and self.inputs is None and offline_fixtures_dir is None:
+            feed_capture = fetch_outlier_feeds(
+                self._get_client(),
+                [str(e.get("eventId") or e.get("id")) for e in slate_events if e.get("eventId") or e.get("id")],
+            )
+            receipts.extend(feed_capture.receipts)
+            outlier_feeds = feed_capture.feeds
+            for feed_name, feed_raw in feed_capture.raw.items():
+                if feed_raw:
+                    writer.stage_json(f"raw/outlier_{feed_name}.json", feed_raw)
+
         best_bets = self._trace_best_bets(
             target_date=target_date,
             window=window,
@@ -782,6 +814,8 @@ class NflPipeline:
             publish=publish,
             publish_latest=publish_latest,
             writer=writer,
+            outlier_feeds=outlier_feeds,
+            games_index=games_index,
         )
         if best_bets.get("error"):
             receipts.append(
@@ -858,7 +892,7 @@ class NflPipeline:
             errors.append(f"alt floors failed: {exc}")
 
         # =====================================================================
-        # 8 & 9. REQUIRED â€” Calculate Matchup Advantage Rankings & Generate Reports
+        # 8 & 9. REQUIRED — Calculate Matchup Advantage Rankings & Generate Reports
         # =====================================================================
         matchup_rankings_summary: dict[str, Any] = {}
         try:
@@ -971,8 +1005,8 @@ class NflPipeline:
             "errors": errors + ([best_bets["error"]] if best_bets.get("error") else []),
         }
 
-        report_root = Path(reports_dir) if reports_dir is not None else Path("reports/NFL")
-        # Optional Game Script Generation â€” one markdown file per matchup
+        report_root = Path(reports_dir) if reports_dir is not None else resolve_reports_dir()
+        # Optional Game Script Generation — one markdown file per matchup
         if generate_game_script and all_game_lines:
             try:
                 from scripts.nfl_game_script import NflGameScriptGenerator
@@ -1106,6 +1140,8 @@ class NflPipeline:
         publish: bool,
         publish_latest: bool,
         writer: RunWriter,
+        outlier_feeds: dict[str, Any] | None = None,
+        games_index: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         """Snapshot this run's prices, then trace every candidate through all six pillars."""
         try:
@@ -1136,6 +1172,8 @@ class NflPipeline:
                 publication_capture_utc=parse_utc(self.clock()).isoformat(),
                 publication_allowed=publish,
                 publication_evidence=publication_evidence,
+                outlier_feeds=outlier_feeds,
+                games_index=games_index,
             )
             payload = build_best_bets(trace_inputs)
             payload["trial"] = trial.to_dict()

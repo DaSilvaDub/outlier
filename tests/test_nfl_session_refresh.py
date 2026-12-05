@@ -179,9 +179,30 @@ def test_missing_refresh_token_fails_without_network(tmp_path):
                                                if not e["name"].endswith("refreshToken")]
     path = save(tmp_path, payload)
     opener = MagicMock()
-    with pytest.raises(SessionRefreshError):
+    with pytest.raises(SessionRefreshError, match=r"^Saved refresh token is missing\.$"):
         refresh_saved_session(path, jwt(), opener=opener, timeout=1)
     opener.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["access", "id"])
+def test_dotted_email_username_is_renewed(tmp_path, kind):
+    email = "user.name@example.com"
+    prefix = "CognitoIdentityServiceProvider.placeholderclient." + email
+    payload = state()
+    for entry in payload["origins"][0]["localStorage"]:
+        if entry["name"].startswith(PREFIX + "."):
+            entry["name"] = prefix + entry["name"][len(PREFIX):]
+    other = {"name": "CognitoIdentityServiceProvider.otherclient.otheruser.refreshToken",
+             "value": "other-refresh"}
+    payload["origins"][0]["localStorage"].insert(0, other)
+    path = save(tmp_path, payload)
+    opener = MagicMock(return_value=response(renewal()))
+    renewed, _ = refresh_saved_session(path, jwt(kind), opener=opener, timeout=1)
+    assert renewed == jwt(kind, future=True)
+    sent = json.loads(opener.call_args.args[0].data)
+    assert sent["ClientId"] == "placeholderclient"
+    assert sent["AuthParameters"]["REFRESH_TOKEN"] == "placeholder-refresh-only"
+    assert other in json.loads(path.read_text())["origins"][0]["localStorage"]
 
 
 def test_locked_sidecar_does_not_abort_successful_primary_renewal(tmp_path, monkeypatch):
@@ -207,3 +228,19 @@ def test_id_token_selection_is_preserved_during_refresh(tmp_path):
     client = OutlierNflApiClient(session_path=path, opener=opener)
     client.fetch_schedule()
     assert client.bearer_token == jwt("id", future=True)
+
+
+def test_nba_client_renews_expired_saved_session_before_request(tmp_path):
+    from outlier_scrapers.api import OutlierApiClient
+
+    path = save(tmp_path)
+    opener = MagicMock(side_effect=[response(renewal()), response({"events": []}), response({})])
+    client = OutlierApiClient(session_path=path, opener=opener)
+
+    assert client.fetch_schedule("NBA") == {"events": []}
+    assert client.fetch_json("/next") == {}
+    renew_request, nba_request, next_request = [call.args[0] for call in opener.call_args_list]
+    assert renew_request.get_method() == "POST"
+    for request in (nba_request, next_request):
+        assert request.get_header("Authorization") == "Bearer " + jwt(future=True)
+    assert jwt(future=True) in path.read_text(encoding="utf-8")

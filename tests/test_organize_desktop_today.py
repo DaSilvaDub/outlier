@@ -430,3 +430,94 @@ def test_ready_nba_bundle_with_fresh_quote_is_staged(tmp_path):
     destination = tmp_path / "desktop"
     assert org.populate_sport_deliverables("NBA", "2099-11-23", [destination], repo_root=repo) == 2
     assert (destination / "Fresh_Data" / "NBA" / "01_Packs" / "nba_only.csv").read_bytes() == pack.read_bytes()
+
+
+# --- Older_Data compression hook ----------------------------------------------------------
+
+
+def _old_run(root: Path, name: str, sport: str = "NBA", *, manifest: bool = True) -> Path:
+    run = root / "Older_Data" / sport / name
+    (run / "01_Packs").mkdir(parents=True)
+    (run / "01_Packs" / "pack.csv").write_bytes(b"a,b\n1,2\n")
+    if manifest:
+        (run / "_archive_manifest.json").write_text("{}", encoding="utf-8")
+    return run
+
+
+def test_main_zips_old_runs_after_organizing(tmp_path, monkeypatch):
+    monkeypatch.setattr(org.shutil, "disk_usage", _plenty)
+    old = _old_run(tmp_path, "Run_2020-01-01_000000")
+    newest = _old_run(tmp_path, "Run_2020-01-02_000000")
+
+    assert org.main(["--sport", "NBA", "--date", "2026-11-04", "--today-root", str(tmp_path)]) == 0
+
+    assert not old.exists()
+    assert (tmp_path / "Older_Data" / "NBA" / "Run_2020-01-01_000000.zip").is_file()
+    assert newest.is_dir()  # newest complete run stays a folder
+
+
+def test_main_no_compress_leaves_old_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(org.shutil, "disk_usage", _plenty)
+    old = _old_run(tmp_path, "Run_2020-01-01_000000")
+    _old_run(tmp_path, "Run_2020-01-02_000000")
+
+    rc = org.main(
+        ["--sport", "NBA", "--date", "2026-11-04", "--today-root", str(tmp_path), "--no-compress"]
+    )
+
+    assert rc == 0 and old.is_dir()
+
+
+def test_compression_failure_never_fails_the_organizer(tmp_path, monkeypatch, capsys):
+    import archive_older_data
+
+    monkeypatch.setattr(org.shutil, "disk_usage", _plenty)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("simulated")
+
+    monkeypatch.setattr(archive_older_data, "archive_older_data", boom)
+
+    assert org.main(["--sport", "NBA", "--date", "2026-11-04", "--today-root", str(tmp_path)]) == 0
+    assert "compression skipped" in capsys.readouterr().err
+
+
+def test_nba_stages_verified_empty_pack_when_synced_archive_is_unreadable(tmp_path, monkeypatch):
+    slate_date = "2026-12-03"
+    synced = tmp_path / "OneDrive" / "Today"
+    local = tmp_path / "Desktop" / "Today"
+    drive = tmp_path / "drive"
+    repo = tmp_path / "repo"
+    pack = repo / "data" / "NBA" / "exports" / "nba_only.csv"
+    _seal_nba(pack, slate_date)
+    stale = synced / "Fresh_Data" / "NBA" / "01_Packs" / "older.csv"
+    _touch(stale, "existing archive input")
+
+    real_copytree = org.shutil.copytree
+
+    def copy_archive(source, destination, **kwargs):
+        if source.is_relative_to(synced):
+            raise org.shutil.Error([(str(stale), str(destination), "Invalid argument")])
+        return real_copytree(source, destination, **kwargs)
+
+    real_populate = org.populate_sport_deliverables
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(org, "DESKTOP_TODAY", synced)
+    monkeypatch.setattr(org.shutil, "disk_usage", _plenty)
+    monkeypatch.setattr(org.shutil, "copytree", copy_archive)
+    monkeypatch.setattr(org, "get_drive_today", lambda: drive)
+    monkeypatch.setattr(org, "publication_hold_active", lambda _root: False)
+    monkeypatch.setattr(
+        org,
+        "populate_sport_deliverables",
+        lambda sport, date, roots: real_populate(sport, date, roots, repo_root=repo),
+    )
+
+    assert org.main([
+        "--sport", "NBA", "--date", slate_date, "--today-root", str(synced),
+        "--nba-local-fallback", "--no-compress",
+    ]) == 0
+    assert stale.read_text() == "existing archive input"
+    assert not list((synced / "Older_Data" / "NBA").glob("Run_*"))
+    for root in (local, drive):
+        assert org.verify_nba_csv(root / "Fresh_Data" / "NBA" / "01_Packs" / pack.name, slate_date) == 0

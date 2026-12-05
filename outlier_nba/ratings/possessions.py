@@ -9,6 +9,8 @@ the future. ``Dataset.exact`` records which games carry the exact estimate.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -70,6 +72,11 @@ class Dataset:
     stype: IArr
     day: IArr
     season: tuple[str, ...]
+    # Optional alternative efficiency target: CTG garbage-time-filtered points per 100, aligned
+    # to ``games`` (NaN where a game has no reconciled CTG row). ``None`` means the feature is
+    # off and every fit uses the ESPN full-game per-100 as before.
+    alt_home: FArr | None = None
+    alt_away: FArr | None = None
 
     def __len__(self) -> int:
         return len(self.games)
@@ -81,8 +88,32 @@ class Dataset:
         return m
 
 
-def build_dataset(games: list[GameRow]) -> Dataset:
+def _alt_arrays(
+    ordered: list[GameRow], alt_eff: Mapping[str, tuple[float, float]] | None
+) -> tuple[FArr | None, FArr | None]:
+    """Per-game (home, away) alternative per-100 values in dataset order, NaN where absent."""
+    if alt_eff is None:
+        return None, None
+    nan = (math.nan, math.nan)
+    pairs = [alt_eff.get(g.game_id, nan) for g in ordered]
+    return (
+        np.array([p[0] for p in pairs], dtype=np.float64),
+        np.array([p[1] for p in pairs], dtype=np.float64),
+    )
+
+
+def build_dataset(
+    games: list[GameRow], alt_eff: Mapping[str, tuple[float, float]] | None = None
+) -> Dataset:
+    """Numpy dataset for the team models.
+
+    ``alt_eff`` maps ESPN ``game_id`` -> (home, away) alternative per-100 efficiency (CTG, from
+    ``ingest.ctg_reconcile``). Ids that are not in ``games`` are ignored, so a subset rebuild
+    keeps working. It is never blended into ``hp``/``ap``/``poss``: the ridge reads it only as an
+    optional target (see ``ratings.ridge.fit_ratings``).
+    """
     ordered = sorted(games, key=lambda g: (g.start_utc, g.game_id))
+    alt_home, alt_away = _alt_arrays(ordered, alt_eff)
     n = len(ordered)
     poss = np.full(n, np.nan)
     exact = np.zeros(n, dtype=bool)
@@ -119,6 +150,8 @@ def build_dataset(games: list[GameRow]) -> Dataset:
         stype=np.array([g.season_type for g in ordered], dtype=np.int64),
         day=np.array([et_day(g) for g in ordered], dtype=np.int64),
         season=tuple(g.season for g in ordered),
+        alt_home=alt_home,
+        alt_away=alt_away,
     )
 
 

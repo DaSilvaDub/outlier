@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -12,9 +11,8 @@ from typing import Any, Callable
 
 from outlier_nba.identity import resolve_team
 from outlier_nba.ingest.espn_slate import BookLines, SlateGame, parse_american
-from outlier_nba.ingest.outlier import FULL_GAME_LABELS, NbaClient, open_events
+from outlier_nba.ingest.outlier import FULL_GAME_LABELS, NbaClient, open_events, session_client
 from outlier_nba.run_context import event_tip_utc
-from outlier_scrapers import paths
 from outlier_scrapers.api import OutlierApiClient, OutlierApiError
 
 BOOKS = {
@@ -42,14 +40,7 @@ _CAPTURE_ERRORS = (OutlierApiError, OSError, ValueError, TypeError)
 
 def _client() -> OutlierApiClient:
     """Use the installed session when a linked worktree has no session of its own."""
-    try:
-        return OutlierApiClient(timeout=8, max_retries=1)
-    except FileNotFoundError:
-        canonical = (
-            paths.main_checkout_root() / "config" / ".outlier_session" / "storage_state.json"
-        )
-        state = json.loads(canonical.read_text(encoding="utf-8"))
-        return OutlierApiClient(storage_state=state, timeout=8, max_retries=1)
+    return session_client(timeout=8, max_retries=1)
 
 
 def _full_game(market: dict[str, Any], event_id: str) -> bool:

@@ -94,3 +94,35 @@ When a game concludes:
 1. Retrieve official box scores (via Outlier API or verified boxscore feeds).
 2. Reconcile game lines (Spread, Total, Team Totals) and individual player props.
 3. Apply the 3 Game Script Calibration Rules (Underdog RB Deficit Discount, Two-High Shell Target Divergence, and Multi-Window Re-Basing) to update future projections.
+
+---
+
+## Auto-Hardwired Postgame Audit Directives (NFL — Latest Audit: 2026-11-29)
+
+### Active Audit-Derived Rules (Section 12)
+1. **`NFL-RULE-101`: Environmental Wind Ceiling Cap on Game Totals & ADoT**: When an open-air stadium forecast projects sustained winds >= 10.0 mph with gusts exceeding 20.0 mph, the pipeline must apply a mandatory -15.0% ceiling haircut to game total projections and cap maximum fair total output at 41.5 points. Furthermore, the pipeline is strictly forbidden from recommending Game Total OVER wagers in these environments regardless of raw simulation edge.
+2. **`NFL-RULE-102`: Underdog Running Back Floor Deflation Under Negative Game Script**: Alternate rushing or scrimmage floor props on running backs playing as road underdogs of +7.0 points or greater must not be recommended at thresholds exceeding 35.0 total scrimmage yards. When a team trails by two scores, designed running back touches experience a non-linear collapse, invalidating historical median baselines.
+3. **`NFL-RULE-103`: Internal Game Script Congruence Invariant**: The pipeline execution engine must enforce arithmetic and tactical consistency across recommended markets for the same game. Specifically, the engine is barred from publishing a Game Total OVER recommendation in any contest where the starting quarterback is rated an Approved Grade-1 Alpha UNDER on passing touchdowns (e.g., Minshew Under 0.5 Pass TDs vs. ARI/SEA Over 39.5).
+4. **`NFL-RULE-104`: Receiver Floor ADoT & Target Depth Qualification**: Alternate receiving yard floor props exceeding 50.0 yards (e.g., JSN 59.5 at -500) must possess a seasonal Average Depth of Target (ADoT) >= 9.5 yards and an expected yard-per-catch (YPC) baseline >= 11.0. High-volume slot receivers whose route tree relies on short checkdowns and horizontal screens fail to provide a safe yardage floor in adverse weather or conservative game scripts.
+5. **`NFL-RULE-105`: Favorite Running Back Carry Inflation in Projected Blowouts**: Under wagers on running back rushing attempts for favored teams (spread <= -3.0) facing bottom-10 rush defenses must incorporate a +2.5 attempt buffer for potential second-half garbage-time clock-killing volume (as observed with Woody Marks' 18 carries vs 16.5 line in Houston's 44-22 victory). 
+
+### Active Master Playbook State (Section 13 — KEEP / CHANGE / REMOVE)
+- **KEEP**:
+  - **Quarterback Pass TD Under 0.5 Against Elite Pass Rushes**: Identifying compromised starting quarterbacks facing top-10 pressure rates with depleted wide receiver rooms (Gardner Minshew II +175) is our highest-yielding proprietary edge (+85.8% EV).
+  - **Multi-Back Committee Carry Unders**: Exploiting market lag on backfield carry share splits (Rachaad White Under 10.5 carries at -101) provides superior win probability (80.2%) compared to consensus lines.
+  - **Deep Downfield Receiver Floor Ladders**: Recommending alternate floor receiving yards for perimeter wide receivers with elite separation against zone shells (Christian Watson 29.5 yds, Kayshon Boutte 9.5 yds).
+  - **Quarter-Kelly Bankroll Sizing on Straight Plays**: Capping single-game straight exposure at 1.50% of bankroll generated +4.11 units of profit while completely insulating the bankroll against derivative parlay variance.
+- **CHANGE**:
+  - **Cross-Slate Alternate Floor Parlay Construction**: Restrict multi-leg floor parlays to a maximum of 3 legs, and strictly ban combining road underdog running backs (Jeanty) with weather-compromised slot receivers (JSN).
+  - **Game Total Simulation Weighting for Weather**: Elevate wind gust metrics from an informational tag to a hard downward parameter on passing efficiency and game total projections.
+  - **Trench Pass-Rush Modeling vs. Mobile QBs**: When modeling defensive pass-rush sack props, discount projected sacks by 30% if the opposing quarterback possesses 4.65 or faster scramble speed or the offense operates heavy max-protect schemes (Michael Penix Jr. 0 sacks).
+- **REMOVE**:
+  - **Negative-Correlation Slate Builds**: Completely eliminate the practice of publishing contradictory game-script wagers within the same contest (e.g., QB Pass TD Under 0.5 alongside Game Total Over).
+  - **Minus-Money Alt Props on Underdog RBs Worse than -250**: Ban standalone or parlay alternate lines worse than -250 on running backs whose teams are significant underdogs (+7.0 or greater).
+
+### Active Top 5 Priority Improvements (Section 14)
+1. **Automated Cross-Market Congruence Guard**: Implement a pre-publication validation check in `outlier_nfl` that automatically rejects game total recommendations that contradict player prop volume directions in the same game. Prevent publishing Game Total Over alongside Starting QB Pass TD Under.
+2. **Dynamic Wind Gust Total Suppressor**: Calibrate the weather engine to automatically cap game total projections at 40.0 points when stadium wind gusts exceed 20.0 mph. Apply a -20% downward modifier to receiver yardage medians in high-wind outdoor venues.
+3. **Underdog Game-Script Volume Deflator**: Program a non-linear volume discount on running back rush attempts and scrimmage yards for underdogs of +7.0 or greater. Model early-down rush play frequency dropping by 40% when trailing by 10+ points in the second half.
+4. **Target Depth Qualification Filter for Alternate Floors**: Require that any player prop alternate receiving floor above 50.0 yards have a proven minimum ADoT of 9.5 yards and YPC of 11.0. Eliminate horizontal-screen receivers from high-juice floor parlay consideration.
+5. **Garbage-Time Rush Volume Buffer on Spread Favorites**: Incorporate an automated +2.0 carry penalty to running back attempt Under models when the player's team is favored by 3.5 or more points against a weak opponent. Prevent clock-killing volume from turning winning Under wagers into bad-beat losses.

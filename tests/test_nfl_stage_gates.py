@@ -78,7 +78,10 @@ def _assert_gated(tmp_path: Path, run: dict[str, Any], before: dict[str, bytes],
 def pregame(tmp_path: Path) -> tuple[dict[str, Any], dict[str, bytes]]:
     good = _run(tmp_path, snap.FrozenOutlierClient(FIXTURES_DIR), clock=PREGAME)
     assert good["status"] == "OK" and good["publication"] == "published"
-    assert all(r["status"] == "OK" for r in good["stage_receipts"]), good["stage_receipts"]
+    # Optional receipts (quote integrity, shadow Outlier feeds) never gate a run.
+    assert all(
+        r["status"] == "OK" for r in good["stage_receipts"] if r["required"]
+    ), good["stage_receipts"]
     return good, _published(tmp_path)
 
 

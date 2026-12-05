@@ -86,7 +86,8 @@ def matchup_receipts(events, games, schedule, as_of, team_codes):
                 defense[opp].update(outcomes)
                 samples[off].add(game)
             if {home, away}.intersection((row.get("home_team"), row.get("away_team"))):
-                pace[min(14, max(8, round(sum(counts) / 2)))] += 1
+                # Half up; built-in round sends 10.5 and 12.5 to the even bin.
+                pace[min(14, max(8, int(sum(counts) / 2 + 0.5)))] += 1
 
         if not event_id or not cutoff or min(len(samples[home]), len(samples[away])) < MIN_GAMES or not pace:
             result["reason"] = "Insufficient completed pregame drive history"

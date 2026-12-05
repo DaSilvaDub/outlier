@@ -285,6 +285,57 @@ def _slate_team_state(args: argparse.Namespace, day: str):
         return 3
 
 
+def _slate_injuries(espn_notes: dict, games: list) -> tuple[dict, dict]:
+    """ESPN listings with Outlier's ranked listings laid over them, plus a receipt.
+
+    F10 needs to know who is hurt, not only that someone is: Outlier ranks each injured player.
+    Any failure here (no session, schedule or team fetch error) leaves that team on ESPN's
+    unranked listings, which block exactly as before, so a feed problem never loosens F10.
+    """
+    from outlier_nba.ingest import outlier_injuries, pregame_odds
+
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    receipt: dict = {"source": "espn_only", "answered": [], "failed": [], "error": None}
+    try:
+        client = pregame_odds._client()
+        ids = outlier_injuries.team_ids_from_schedule(client.fetch_schedule("NBA"))
+        wanted = {code: ids[code] for code in slate_teams if code in ids}
+        notes, failed = outlier_injuries.fetch_injury_notes(client, wanted)
+    except Exception as exc:  # no session, network or schedule failure: keep ESPN's blanket rule
+        receipt["error"] = f"{type(exc).__name__}: {exc}"
+        return espn_notes, receipt
+    receipt.update(
+        source="outlier_ranked" if notes else "espn_only",
+        answered=sorted(notes),
+        failed=sorted(failed + [c for c in slate_teams if c not in ids]),
+        players={
+            code: [
+                {"player": n.player, "status": n.status, "priority": n.priority}
+                for n in listing
+            ]
+            for code, listing in notes.items()
+        },
+    )
+    return outlier_injuries.merge_injuries(espn_notes, notes), receipt
+
+
+def _slate_ctg_impact(injuries: dict, games: list) -> dict:
+    """Shadow receipt of CTG on/off injury impact per slate team; never changes a decision."""
+    from outlier_nba import slate_report
+    from outlier_nba.ingest import ctg_hub, ctg_onoff
+
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    try:
+        return ctg_onoff.slate_receipt(
+            ctg_hub.nba_root(),
+            {code: injuries.get(code, []) for code in sorted(slate_teams)},
+            now=_utc_now(),
+            fresh_hours=slate_report.SlateConfig().fresh_injury_hours,
+        )
+    except Exception as exc:  # shadow only: a hub or parse problem must not stop the slate
+        return {"source": "ctg_onoff_shadow", "teams": {}, "error": f"{type(exc).__name__}: {exc}"}
+
+
 def _slate_summary(result, report: Path, data: Path) -> str:
     plays = [c for c in result.candidates if c.units > 0]
     return json.dumps(
@@ -345,19 +396,30 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     state = _slate_team_state(args, day)
     if isinstance(state, int):
         return state
+    injuries, injury_receipt = _slate_injuries(
+        espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)), games
+    )
+    slate_teams = {t for g in games for t in (g.home, g.away)}
     result = slate_report.run_slate(
         state,
         games,
-        espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)),
+        injuries,
         now=_utc_now(),
         day=day,
         cfg=slate_report.SlateConfig(n_draws=args.draws),
         skipped=tuple(f"event {e}: unresolved team" for e in skipped),
-        injuries_verified=espn_slate.injury_feed_usable(injuries_raw),
+        # Outlier answering for every slate team is a usable feed even when ESPN's is empty.
+        injuries_verified=espn_slate.injury_feed_usable(injuries_raw)
+        or slate_teams <= set(injury_receipt["answered"]),
     )
     report, data = slate_report.write_outputs(result, out_dir)
-    for name, payload in (("scoreboard", board), ("injuries", injuries_raw)):
-        raw = out_dir / f"espn_{name}_{day}_{slate_report.run_stamp(result)}.json"
+    for name, payload in (
+        ("espn_scoreboard", board),
+        ("espn_injuries", injuries_raw),
+        ("outlier_injuries", injury_receipt),
+        ("ctg_onoff_impact", _slate_ctg_impact(injuries, games)),
+    ):
+        raw = out_dir / f"{name}_{day}_{slate_report.run_stamp(result)}.json"
         raw.write_text(json.dumps(payload), encoding="utf-8")
     print(_slate_summary(result, report, data))
     return EXIT_OK
@@ -366,10 +428,8 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
 def run_team(args: argparse.Namespace) -> int:
     from outlier_nba import team_run
 
-    from outlier_scrapers.api import OutlierApiClient
-
     try:
-        client = OutlierApiClient()
+        client = ingest.session_client()
     except Exception as exc:
         print(f"auth_required: {exc}")
         return 1
@@ -484,10 +544,25 @@ def run_backtest_cmd(args: argparse.Namespace) -> int:
         if not market_lines:
             print(f"closing_lines_unavailable: no usable rows in {args.closing_csv}")
             return 6
+    alt_eff = None
+    ctg_report = None
+    if args.ctg_store is not None:
+        from outlier_nba import ctg_cli
+
+        alt_eff, ctg_report, code = ctg_cli.alt_eff_from_store(
+            args.ctg_store,
+            games,
+            espn.seasons_between(first, last or first),
+            min_season_games=args.min_season_games,
+            allow_partial=args.allow_partial,
+        )
+        if code is not None:
+            return code
     report = backtest.run_backtest(
         games,
         first_scored=first,
         last_scored=last or first,
+        alt_eff=alt_eff,
         market_lines=market_lines,
         tune_season=args.tune_season,
         n_draws=args.draws,
@@ -502,6 +577,8 @@ def run_backtest_cmd(args: argparse.Namespace) -> int:
             print(f"closing_lines_unavailable: {note}")
             return 6
     report["coverage"] = espn.coverage_report(args.store)
+    if ctg_report is not None:
+        report["ctg_join"] = ctg_report
     args.out.parent.mkdir(parents=True, exist_ok=True)  # before either output is written
     if sbro_report is not None:
         report["sbro_join"] = sbro_report
@@ -738,12 +815,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     bk.add_argument(
         "--allow-partial", action="store_true", help="proceed despite coverage problems"
     )
+    bk.add_argument(
+        "--ctg-store",
+        type=Path,
+        default=None,
+        help="fit the ridge on the CTG garbage-filtered target from this store (default: ESPN)",
+    )
     sf = sub.add_parser("sbro-fetch", help="cache SBRO season pages (private research only)")
     sf.add_argument("--seasons", default="2018-19:2022-23", help="FIRST:LAST season labels")
     cs = sub.add_parser("ctg-sync", help="import CTG game logs from the NBA Drive hub (read-only)")
     cs.add_argument("--nba-root", type=Path, default=None, help="default: NBA_ROOT env or Drive")
     cs.add_argument("--season", default=None, help="only files of this season, e.g. 2025-26")
     cs.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    ci = sub.add_parser("ctg-import", help="import hand-downloaded CTG files into the local store")
+    ci.add_argument("files", nargs="+", type=Path, help="FOURFACTORS/SUMMARY csv, or a game log")
+    ci.add_argument("--season", default=None, help="default: the season of today's Eastern date")
+    ci.add_argument("--as-of", default=None, help="aware ISO time of download (default: mtime)")
+    ci.add_argument("--team", default=None, help="the files are this team's JSON game logs")
+    ci.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
@@ -758,6 +847,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_sbro_fetch(args)
     if args.command == "ctg-sync":
         return run_ctg_sync(args)
+    if args.command == "ctg-import":
+        from outlier_nba import ctg_cli
+
+        return ctg_cli.run_ctg_import(args)
     if args.command == "ratings":
         return run_ratings(args)
     if args.command == "slate":
@@ -805,10 +898,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_OK
         logger.info("nba_capture_due", reason=due.reason)
 
-    from outlier_scrapers.api import OutlierApiClient
-
     try:
-        client = OutlierApiClient()
+        client = ingest.session_client()
     except Exception as exc:
         print(f"auth_required: {exc}")
         return 1
@@ -817,7 +908,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     result = run_capture(client, db_path=args.db, nba_dir=nba_dir, fixture=args.fixture)
     if args.only_if_due and result.exit_code == EXIT_OK:
-        due_mod.record_attempt(args.db, now)
+        due_mod.record_attempt(args.db, now)  # pyright: ignore[reportPossiblyUnboundVariable]
     print(
         json.dumps(
             {**dataclasses.asdict(result), "receipts": [r.to_dict() for r in result.receipts]},

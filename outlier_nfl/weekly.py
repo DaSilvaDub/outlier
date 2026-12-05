@@ -22,6 +22,7 @@ from pathlib import Path
 import sys
 from typing import Any, Iterable, Mapping
 
+from outlier_nfl.constants import resolve_reports_dir
 from outlier_nfl.best_bets import merge_payloads, render_best_bets_markdown
 from outlier_nfl.pipeline import (
     EXIT_REQUIRED_STAGE_FAILED,
@@ -70,10 +71,11 @@ def run_week(
     *,
     events: list[Mapping[str, Any]] | None = None,
     offline_fixtures_dir: Path | None = None,
-    reports_dir: Path = Path("reports/NFL"),
+    reports_dir: Path | None = None,
     run_stamp: str | None = None,
 ) -> dict[str, Any]:
     """Run each remaining slate date and write the merged weekly card."""
+    reports_dir = reports_dir if reports_dir is not None else resolve_reports_dir()
     # A schedule payload with ``"events": null`` must fail loudly here rather
     # than publish an empty weekly card; do not coerce it to ``[]``.
     week_events: Iterable[Mapping[str, Any]]
@@ -140,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Refresh every remaining NFL slate this week.")
     parser.add_argument("--today", default=None, help="Override today's Eastern date (YYYY-MM-DD).")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
-    parser.add_argument("--reports-dir", type=Path, default=Path("reports/NFL"))
+    parser.add_argument("--reports-dir", type=Path, default=None)
     parser.add_argument("--no-refresh-tape", action="store_true",
                         help="Skip the nflverse tape + injury-report refresh.")
     parser.add_argument("--verbose", action="store_true")

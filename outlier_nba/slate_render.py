@@ -80,8 +80,10 @@ def _section_a(r: SlateResult, bets: list[Candidate]) -> list[str]:
         "A capture time does not establish when a sportsbook last updated the quote.",
         "2. Outlier player-prop quotes are retained in the market receipt for research. This "
         "team-model report prices full-game spreads, totals and moneylines.",
-        "3. **Injuries and lineups are not model inputs.** ESPN listings are shown and used "
-        "only as a rejection filter (F10).",
+        "3. **Injuries and lineups are not model inputs.** Listings are shown and used only as a "
+        "rejection filter (F10). Outlier ranks each injured player; a game is rejected only for "
+        f"a star or key-rotation player (priority ≤{cfg.max_blocking_priority}) or an unranked "
+        "listing, and falls back to ESPN's unranked listings for a team Outlier did not answer.",
         *(
             []
             if r.injuries_verified
@@ -102,8 +104,8 @@ def _section_a(r: SlateResult, bets: list[Candidate]) -> list[str]:
         f"F6 EV ≥{cfg.min_edge:.0%} and quarter-Kelly ≥0.5u · F7 EV ≤{cfg.max_edge:.0%} (larger "
         f"= model error) · F8 |model − devigged market| ≤{cfg.max_gap * 100:.0f} pts · "
         f"F9 EV >0 after a {cfg.stress_pts:g}-pt adverse shift · F10 no Out/Doubtful/"
-        f"Questionable listing dated ≤{cfg.fresh_injury_hours:g}h on either team, and a usable "
-        "injury feed · "
+        f"Questionable listing dated ≤{cfg.fresh_injury_hours:g}h on either team for an "
+        "important or unranked player, and a usable injury feed · "
         f"F11 overround 1.00–{cfg.max_overround:.2f} · F12 caps and one exposure per side per game.\n",
     ]
 

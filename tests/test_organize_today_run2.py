@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
 
@@ -522,3 +523,26 @@ def test_reachable_out_dirs_warns_when_nothing_is_reachable(monkeypatch, capsys)
     assert "no export destination is reachable" in err
     assert "G:\\My Drive\\today" in err
     assert "H:\\today" in err
+
+
+def test_no_tracked_date_pack_ships_as_the_latest_slate():
+    """A date directory under packs/ is a slate, and the organizer publishes the last one.
+
+    packs/ is gitignored, but a still-tracked date dir is in every checkout.
+    find_all_pack_dirs keeps any all-digit directory, and organize_today_additive
+    publishes subdirs[-1], so that dir is the card when nothing newer exists.
+    """
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "--", "packs"],
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.splitlines()
+    slates = sorted(
+        {
+            Path(path).parts[1]
+            for path in tracked
+            if len(Path(path).parts) >= 2 and Path(path).parts[1].replace("-", "").isdigit()
+        }
+    )
+    assert slates == []

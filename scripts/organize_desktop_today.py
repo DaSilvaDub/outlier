@@ -31,6 +31,7 @@ import csv
 import datetime
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -48,7 +49,7 @@ from outlier_scrapers.publication_hold import (  # noqa: E402
     publication_hold_active,
 )
 
-DESKTOP_TODAY = Path(r"C:\Users\dasil\Desktop\Today")
+DESKTOP_TODAY = Path(r"C:\Users\dasil\OneDrive\Desktop\Today")
 DRIVE_ROOTS = [
     Path(r"G:\My Drive\today"),
     Path(r"C:\Users\dasil\My Drive (dasilvadub@gmail.com)\today"),
@@ -316,7 +317,10 @@ def nba_sources(repo_root: Path, slate_date: str) -> list[Source]:
             if (
                 data.get("slate_date") != slate_date
                 or data.get("after_rows") != verify_nba_csv(pack, slate_date)
-                or ("csv_sha256" in data and data["csv_sha256"] != hashlib.sha256(pack.read_bytes()).hexdigest())
+                or (
+                    "csv_sha256" in data
+                    and data["csv_sha256"] != hashlib.sha256(pack.read_bytes()).hexdigest()
+                )
             ):
                 raise OrganizerError(f"NBA summary disagrees with CSV or slate date: {summary}")
         except (OSError, ValueError, TypeError) as exc:
@@ -330,8 +334,13 @@ def nfl_sources(repo_root: Path, slate_date: str) -> list[Source]:
     norm_dir = repo_root / "data" / "NFL" / "normalized"
     for pattern in (f"*_{slate_date}.*", "nfl_best_bets_latest.json", "summary_latest.json"):
         sources += [(f, "02_Full_Pipeline") for f in _files(norm_dir, pattern)]
-    rep_dir = repo_root / "reports" / "NFL"
-    for pattern in (f"{slate_date}_*", "Top_*.md", "Alt_Floors_latest.md", "Matchup_Boost_Rankings.csv"):
+    rep_dir = Path(os.environ.get("OUTLIER_NFL_REPORTS_DIR", "").strip() or repo_root / "reports" / "NFL")
+    for pattern in (
+        f"{slate_date}_*",
+        "Top_*.md",
+        "Alt_Floors_latest.md",
+        "Matchup_Boost_Rankings.csv",
+    ):
         sources += [
             (f, "05_Audits" if "audit" in f.name.lower() else "04_Reports")
             for f in _files(rep_dir, pattern)
@@ -372,7 +381,9 @@ def ncaa_sources(repo_root: Path, cfb_root: Path, slate_date: str) -> list[Sourc
         d_rep = cfb_root / "data" / "reports" / d
         sources += [(f, _cfb_report_subdir(f)) for f in _files(d_rep)]
         sources += [(f, "03_Early_Pipeline") for f in _files(d_rep / "snapshots")]
-    sources += [(f, "05_Audits") for f in _files(cfb_root / "docs" / "scorecards", "lessons_learned.md")]
+    sources += [
+        (f, "05_Audits") for f in _files(cfb_root / "docs" / "scorecards", "lessons_learned.md")
+    ]
     return sources
 
 
@@ -409,7 +420,10 @@ def populate_sport_deliverables(
         if sp == "NBA":
             for src, subdir in sources:
                 dst = fresh / subdir / src.name
-                if hashlib.sha256(dst.read_bytes()).digest() != hashlib.sha256(src.read_bytes()).digest():
+                if (
+                    hashlib.sha256(dst.read_bytes()).digest()
+                    != hashlib.sha256(src.read_bytes()).digest()
+                ):
                     raise OrganizerError(f"NBA destination differs from source: {dst}")
                 if dst.suffix.lower() == ".csv":
                     verify_nba_csv(dst, slate_date)
@@ -420,7 +434,11 @@ def populate_sport_deliverables(
                 if (
                     summary_data.get("slate_date") != slate_date
                     or summary_data.get("after_rows") != verify_nba_csv(pack, slate_date)
-                    or ("csv_sha256" in summary_data and summary_data["csv_sha256"] != hashlib.sha256(pack.read_bytes()).hexdigest())
+                    or (
+                        "csv_sha256" in summary_data
+                        and summary_data["csv_sha256"]
+                        != hashlib.sha256(pack.read_bytes()).hexdigest()
+                    )
                 ):
                     raise OrganizerError(f"NBA destination summary disagrees with CSV: {summary}")
     return copied
@@ -450,6 +468,41 @@ def resolve_staging_roots(
     return [*roots, drive_today], False
 
 
+def compress_older_data(
+    today_root: Path,
+    keep_days: int,
+    sports: list[str],
+    min_free_gb: float,
+    max_seconds: float | None = None,
+) -> None:
+    """Zip old Older_Data runs. Best effort: a failure here never fails the organizer pass."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    try:
+        import archive_older_data
+
+        summary = archive_older_data.archive_older_data(
+            Path(today_root),
+            keep_days=keep_days,
+            apply=True,
+            min_free_gb=min_free_gb,
+            sports=sports,
+            log=print,
+            max_seconds=max_seconds,
+        )
+    except Exception as exc:  # noqa: BLE001 - housekeeping must not break the daily run
+        print(f"[WARN] Older_Data compression skipped: {exc}", file=sys.stderr)
+        return
+    print(
+        f"[OK] Older_Data: zipped {summary.zipped}/{summary.planned} old runs "
+        f"({summary.skipped_cloud_only} cloud-only skipped, {summary.deferred} deferred, "
+        f"{len(summary.errors)} errors)"
+    )
+    for err in summary.errors:
+        print(f"[WARN] Older_Data compression: {err}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -473,26 +526,63 @@ def main(argv: list[str] | None = None) -> int:
         help="Stage Fresh_Data locally only; never write to Google Drive",
     )
     parser.add_argument(
+        "--nba-local-fallback",
+        action="store_true",
+        help="Stage NBA under the local Desktop when the synced Desktop is unavailable",
+    )
+    parser.add_argument(
         "--no-stage",
         action="store_true",
         help="Archive only; skip copying current artifacts into Fresh_Data",
     )
+    parser.add_argument(
+        "--compress-keep-days",
+        type=int,
+        default=3,
+        help="Zip Older_Data runs older than this many days after organizing",
+    )
+    parser.add_argument(
+        "--compress-budget-seconds",
+        type=float,
+        default=600.0,
+        help="Stop starting new Older_Data zips after this long (backlog drains over later runs)",
+    )
+    parser.add_argument(
+        "--no-compress",
+        action="store_true",
+        help="Skip zipping old Older_Data runs (scripts/archive_older_data.py)",
+    )
     args = parser.parse_args(argv)
 
     slate_date = args.date or resolve_eastern_today()
-    stage = not args.no_stage and Path(args.today_root).resolve() == DESKTOP_TODAY.resolve()
+    today_root = args.today_root
+    stage = not args.no_stage and today_root.resolve() == DESKTOP_TODAY.resolve()
+    if args.nba_local_fallback and (args.sport != "NBA" or not stage):
+        parser.error("--nba-local-fallback requires --sport NBA and default Desktop staging")
     target_sports = SPORTS if args.sport == "ALL" else [args.sport]
     failures = 0
     drive_held = False
     for sp in target_sports:
         try:
-            result = archive_and_refresh_sport(
-                sp, slate_date, today_root=args.today_root, min_free_gb=args.min_free_gb
-            )
+            try:
+                result = archive_and_refresh_sport(
+                    sp, slate_date, today_root=today_root, min_free_gb=args.min_free_gb
+                )
+                copied = populate_sport_deliverables(sp, slate_date, [today_root]) if stage else 0
+            except OSError as exc:
+                if not args.nba_local_fallback:
+                    raise
+                today_root = Path.home() / "Desktop" / "Today"
+                print(f"[WARN] {sp}: synced Desktop unavailable ({type(exc).__name__}); using {today_root}")
+                result = archive_and_refresh_sport(
+                    sp, slate_date, today_root=today_root, min_free_gb=args.min_free_gb
+                )
+                copied = populate_sport_deliverables(sp, slate_date, [today_root])
             if stage:
-                roots, held = resolve_staging_roots(args.today_root, skip_drive=args.skip_drive)
+                roots, held = resolve_staging_roots(today_root, skip_drive=args.skip_drive)
                 drive_held = drive_held or held
-                copied = populate_sport_deliverables(sp, slate_date, roots)
+                if roots[1:]:
+                    copied += populate_sport_deliverables(sp, slate_date, roots[1:])
                 print(f"[OK] {sp}: staged {copied} file copies into {len(roots)} root(s)")
         except (OrganizerError, OSError) as exc:  # shutil.Error subclasses OSError
             failures += 1
@@ -504,6 +594,15 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             print(f"[OK] {sp}: no archive needed ({result.status})")
+
+    if not args.no_compress:
+        compress_older_data(
+            today_root,
+            args.compress_keep_days,
+            target_sports,
+            args.min_free_gb,
+            args.compress_budget_seconds,
+        )
 
     if failures:
         return 1

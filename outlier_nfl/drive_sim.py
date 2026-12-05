@@ -10,8 +10,10 @@ from datetime import datetime
 from pathlib import Path
 
 TRIALS = 50_000
-# Offensive TD with 0/1/2 conversion points, made FG, safety conceded, no score.
-OUTCOMES = ((6, 0), (7, 0), (8, 0), (3, 0), (0, 2), (0, 0))
+# Offensive TD with 0/1/2 conversion points, made FG, safety conceded, no score,
+# defensive TD+PAT. The defensive score is last so a zero count does not shift
+# random.choices off the outcomes ahead of it.
+OUTCOMES = ((6, 0), (7, 0), (8, 0), (3, 0), (0, 2), (0, 0), (0, 7))
 
 
 def simulate(

@@ -351,6 +351,29 @@ def fetch_snap_counts(season: int, fetch_rows: FetchRows = fetch_csv) -> list[di
     return fetch_rows(SNAP_COUNTS_URL.format(season=season))
 
 
+def games_played_index(
+    player_rows: Iterable[Mapping[str, str]], before_week: int | None
+) -> dict[str, int]:
+    """Regular-season games per player (name key -> distinct weeks with a stat row).
+
+    Unlike :func:`build_profiles` this keeps every position and every game count, including one
+    game: the players it exists for are the ones usage profiles drop (quarterbacks, fewer than
+    ``MIN_GAMES`` games). Weeks at or after ``before_week`` are excluded (F01). A player-week
+    duplicated in the feed counts once.
+    """
+    seen: dict[str, set[int]] = defaultdict(set)
+    for r in player_rows:
+        if r.get("season_type") != "REG":
+            continue
+        week = int(_f(r.get("week")))
+        if before_week is not None and week >= before_week:
+            continue
+        key = _name_key(r.get("player_display_name") or r.get("player_name"))
+        if key:
+            seen[key].add(week)
+    return {key: len(weeks) for key, weeks in seen.items()}
+
+
 def load_usage(
     season: int,
     before_week: int | None,

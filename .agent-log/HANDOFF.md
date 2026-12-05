@@ -48,6 +48,181 @@
 
 ---
 
+# Session Handoff: daily automated debug review (2026-12-04, agent `claude`, scheduled run)
+
+**Scope**: scheduled read-only code-health pass over the two newest commits (dcafe72 NFL card stake
+decision, 44c419b NBA scheduled pipeline recovery) plus full repo checks. No reasoning models, desk
+runners or provider calls (house rule). Nothing written to `calibration\` or `data\`.
+
+1. **Open PR**: [#462](https://github.com/DaSilvaDub/outlier/pull/462) on branch
+   `claude/inspiring-fermat-tgr9k3`, last commit `7924a16`.
+   `scripts/analysis_audit_logger.py` `log_report_generation()` built the shared BETTING REPORTS
+   destination from an inline literal in the function body, so it was the one copy target the
+   audit-log test could not redirect (`DESKTOP_TODAY_ROOT` / `DRIVE_TODAY_ROOT` are monkeypatched).
+   `safe_copy()` mkdirs the parent first, so on Windows the unit test wrote report files into the
+   owner's **live Google Drive** `BETTING REPORTS` folder, and on Linux the literal is a relative
+   name: the suite created a `G:\My Drive\BETTING REPORTS` tree in the process CWD, dirtying the
+   canonical checkout the sync report gates on. Fixed by hoisting it to
+   `DRIVE_BETTING_REPORTS_ROOT` beside `DRIVE_TODAY_ROOT`; the production value is unchanged.
+
+2. **Verification**: new assertions fail against the old code and pass with the fix. `pytest` 4080
+   passed / 6 skipped, run from an isolated working directory that stays **empty** afterwards — so
+   that module was the suite's only sandbox escape. `mypy outlier_scrapers outlier_nfl outlier_nba`
+   clean (202 files). `ruff` on both touched files unchanged at 14 pre-existing findings.
+
+3. **Reviewed, no defect found**: dcafe72's `render_best_bets_markdown` split (the
+   `validated_shown = min(len(validated), len(picks))` bound is correct for both
+   `len(validated) >= limit` and `< limit`; the 10-column header matches its rows). 44c419b's
+   `session_client()` / `OutlierApiClient(session_path=...)` renewal (both path candidates are JSON
+   storage states, matching `load_storage_state()`; `LockTimeout` subclasses `TimeoutError` so a
+   lock timeout escaping the retry loop is still caught by callers' `OSError` handlers), the
+   `--nba-local-fallback` organizer path, and `snapshot_nba_repo.ps1 -SkipPropExports` (parameter
+   exists and is honoured; only its doc-comment block omits it).
+
+4. **Worth a human decision, not fixed here**: `ruff check` over the whole repo reports **1046**
+   findings, mostly import sorting and `datetime.timezone.utc` → `UTC`. The Makefile only lints
+   files changed vs HEAD, so this backlog is invisible day to day and any future broad-scope lint
+   run will be unreadable. A one-off `ruff check --fix` sweep in its own PR would clear ~626 of
+   them, but it touches many files and should be a deliberate call, not a side effect of a debug run.
+
+5. **Sandbox note**: this run had no `pwsh`, so STEP 0 used the AGENTS.md "Cloud / Sandbox Agents"
+   fallback (5 marker greps, all present; branch level with `origin/master`). The PowerShell
+   changes in 44c419b were read but could not be executed here.
+
+---
+
+# Session Handoff: Outlier feeds wired into NFL and NBA, real game count applied (2026-11-29, agent `claude`)
+
+1. **Merged this session**: #430 client fetchers for Popular (`popularBets`), EV+ (`positiveEV`) and
+   Arbitrage on both `OutlierApiClient` and `OutlierNflApiClient` (plus `docs/popular_ev_api_map.md`);
+   #433 NFL shadow feeds (`outlier_nfl/outlier_feeds.py`); #435 NBA shadow feeds
+   (`outlier_nba/outlier_feeds.py`, `team_outlier_shadow.csv`); #437 EV+ keeps the best offer per
+   outcome (the feed has one row per bettable book); #438 NFL shadow games-played.
+   **On branch `claude/nfl-apply-games-played`** (see "Uncommitted" below): the owner decided to apply
+   the real game count, and NBA Outlier injuries were added as shadow columns.
+
+2. **Decision, 2026-11-29 (owner)**: apply the real nflverse game count to `best_bets` now, inside the
+   Upgrade B live trial. New gate `nflverse_games_played`, on by default; add it to
+   `config/nfl_upgrade_b_trial.json` `gates.disabled` to turn it off. It only replaces the assumed
+   17-game window when usage/NGS has no count and nflverse has at least one game. Recorded in
+   `docs/plans/2026-11-23-nfl-upgrade-b-live-trial.md`; stop criteria untouched. **Judge picks before
+   and after the merge separately**, or ablate with the backtest arm `all_but:nflverse_games_played`.
+   Replay of the saved 2026-11-29 card: applied to 2,133 picks, 183 moved `final_p` more than 5
+   points (max 43), 46 went PROVISIONAL to REJECTED, VALIDATED 0 to 0 (that card had no price
+   history, so it cannot show a VALIDATED flip; compare the first normal run against
+   `shadow.games_played.prior_base_p`).
+
+3. **Findings worth knowing**
+   - Outlier hit rates are **per line**, and a missing `l5/l10/l20` means fewer than 5 games. The
+     pipeline assumed 17 games without a usage/NGS count (usage needs 2 games and skips QBs), so a
+     100% rate over 1-3 games looked strong: 22 of the card's top 25 rows came from six such players.
+   - **Pro-Football-Reference cannot be scraped**: Cloudflare challenge (HTTP 403, even `robots.txt`).
+     Do not try to bypass it. nflverse already carries PFR advanced stats (`pfr_advstats`) and the
+     game counts. PFR terms were not read (blocked), so "no scraping" is unverified beyond that.
+   - **Correction**: my early audit said NFL did not use Outlier injuries. That was a stale `master`;
+     PR #429 (another agent) already wires `fetch_team_injuries` into the NFL pipeline and reconciles
+     it with official availability. **NBA** was the real gap: it used ESPN only.
+   - EV+ rows repeat per bettable book (up to 3 per outcome); `positiveEV` and `arbitrage` have no
+     server-side league filter (filter client-side); an unknown `devigMethod` returns HTTP 502, which
+     the client would retry, so values are validated first; `PROBIT` looks suspect (max EV 141%).
+   - NBA Popular is all player props, so it is not captured. NBA insights join only the game-line rows.
+   - The Outlier schedule endpoint throttles bursts (transient HTTP 403); a retry a minute later worked.
+
+4. **Where outputs go** (nothing was written to the repo's `data\` or `calibration\`):
+   NFL runs `~/outlier_nfl_data/NFL/runs/<run_id>/` (card `nfl_best_bets.md`/`.json`, raw feeds under
+   `raw/outlier_*.json`); NBA team bundles `~/outlier_nba_data/bundles/team/runs/<run_id>/`
+   (`team_outlier_shadow.csv`); NBA slate reports `~/outlier_nba_data/reports/`. The NFL folder started
+   empty, so its market pillar had no price history.
+
+5. **Verification**: all merged PRs passed CI (`core`, `typecheck`, `provider`). For the branch above:
+   NFL suites 270 passed, NBA feed tests 26 passed, `mypy outlier_scrapers outlier_nfl outlier_nba`
+   clean, `pyright` 0 errors on changed modules, `ruff` clean on changed files. No reasoning or desk
+   runs (house rule). Live runs of both pipelines worked; the NFL card has 0 VALIDATED.
+
+6. **Uncommitted / not yet merged** (check `git status` on `claude/nfl-apply-games-played`): the
+   `nflverse_games_played` gate in `best_bets.py` and its tests, the trial-doc decision record, and the
+   NBA injuries shadow (`outlier_nba/outlier_feeds.py`, `team_run.py`: per-team fetch,
+   `inj_home_out/uncertain`, `inj_away_out/uncertain`, `inj_latest_update`; timestamps compared as
+   instants because Outlier uses offsets like `-0800`).
+
+7. **Next steps**
+   - NCAAF (`cfb-analytics`, separate repo, dirty branch `fix/settlement-audit-week2-4`): none of the
+     feeds are wired, and it has no client fetchers. Re-check the 2026-09-05 probe live: Popular
+     returned NCAAFB rows with a `playerId`.
+   - NBA: decide whether Outlier injuries should feed the slate report's F10 gate (it rejected all 60
+     outcomes on 2026-11-29). `docs/nba/slate-report.md` still says "No Outlier call" and single-book
+     DraftKings, but the report now calls Outlier the primary price source; reconcile the doc.
+   - Re-probe Boosts (`/sportsdata/promos?promoType=BOOST`) and Middle Bets
+     (`/sportsdata/marketOpportunities/middleBets`) when the app shows rows; both were empty.
+   - After the trial review (after 2026-12-22): calibrate and decide whether the Outlier-feed shadows
+     (`shadow.outlier_feeds`, `would_delta`) earn an applied gate. They are recorded, never applied.
+   - Housekeeping: delete merged branches (`claude/superpowers-data-coverage-audit-6ecd53`,
+     `claude/nfl-outlier-feeds-shadow`, `claude/nba-outlier-feeds-shadow`,
+     `claude/outlier-ev-best-offer`, `claude/nfl-games-played-shadow`). Copilot reviews failed on every
+     PR with a quota notice, so none of these PRs had a review.
+
+---
+
+# Session Handoff: Daily Debug Review (2026-11-28, agent `claude`)
+
+1. **Work**: Automated daily debug/code-health review on branch
+   `claude/inspiring-fermat-jw413s` (HEAD `3ef91e4`). Cloud STEP 0 done: tree clean,
+   all 5 upgrade markers present (`player_id`, `round_robin_then_fill`,
+   `CANDIDATES_HEADER`, `decisions.csv` in `pack.py`; `_acquire_writer_lock` in
+   `daily_job.py`). Reviewed everything merged since the 2026-11-13 review
+   (`8e578fb..HEAD`, 136 commits): the NFL drive simulator stack (#396/#398/#399,
+   `drive_sim.py`, `external/drives.py`, pipeline wiring), the NBA `slate` command
+   (#394, `slate_report.py`, `slate_render.py`, `ingest/espn_slate.py`),
+   `refresh_nba_upstream.py` (#385/#393/#395), the NFL Cognito session refresh
+   (`outlier_nfl/session.py`), the BettingPros single-book acceptance in
+   `export_nba_extra_pack.py`, and the scheduled-task catch-up fix (#402).
+
+2. **Change made** (1 file, comment-only): `outlier_nfl/pipeline.py` lines 826 and 940 —
+   reverted double-encoded em dashes (`â€”`, bytes `C3 A2 E2 82 AC E2 80 9D`) back to
+   `—`. Introduced accidentally by `4b1e356` ("feat(nfl): build and save drive
+   simulations"), unrelated to that feature. Repo-wide mojibake grep is now clean.
+
+3. **Verification**: offline `pytest -m "not provider"` = 3829 passed, 6 skipped
+   (before and after the change); `mypy outlier_scrapers` / `outlier_nfl` /
+   `outlier_nba` all clean; `pyright --pythonpath .venv/bin/python outlier_scrapers
+   outlier_nfl` = 0 errors (1 warning: optional `playwright` import in `login.py`).
+   Provider-marked tests were NOT run (house rule: default offline).
+
+4. **Both 2026-11-13 findings are resolved** — re-verified, no action needed:
+   - The NBA refresh no longer dies on the missing roster registry.
+     `filter_csv` now catches `RegistryError` internally (`filter_nba_ruled_out.py:145-147`),
+     so a missing `resources/nba_roster_registry.json` yields exit 0 with every row
+     UNKNOWN, `status=awaiting_availability` and `availability_error` recorded —
+     fail-closed instead of exit 2. Reproduced: `before=1 after=0 removed=0`, exit 0.
+     `refresh_nba_pack.ps1:144` also now defaults `$Registry` to the upstream
+     `nba_availability_registry.json`.
+   - The `or injuries` over-filter is gone: `availability()` was rewritten to a
+     per-game sourced-evidence model (`OUT`/`AVAILABLE`/`UNKNOWN`), so a Probable
+     entry no longer removes an active player.
+
+5. **Observations left for a human (not changed, no fix recommended without a ruling)**:
+   - `slate_report._gate_failures` F4 uses `cfg.price_min <= odds < cfg.price_max`
+     (`slate_report.py:238`). The bound is inclusive at -250 but exclusive at +150,
+     so a quote of exactly +150 fails the gate while -250 passes, and the message
+     reads "price outside -250/+150". Loosening a bet gate is a desk decision, so
+     left alone — confirm whether the asymmetry is intended.
+   - `cli.run_slate_cmd` wraps `espn_slate.fetch_feeds` in `except espn.EspnError`
+     only; a malformed `--date` reaches `date.fromisoformat` and tracebacks instead
+     of printing a usage error. Cosmetic.
+   - Ruff repo-wide reports 971 findings, but every one is from a rule set outside
+     `[tool.ruff]` (which selects the default E4/E7/E9/F only); the Makefile lints
+     changed files only. Checked the bug-shaped classes by hand: all 15 `PLR0124`
+     are the deliberate NaN `x != x` idiom, and all 16 `B023` closures are invoked
+     within their own loop iteration. No real defects there.
+
+6. **Next Steps**: nothing blocking. Still open from earlier sessions: zero-stake
+   totals (#351), doubleheader starter (#345), devig decimal/American split, slate
+   date clock, placeholder quotes (#350), spread pairing in `evidence.py` (#340),
+   export flag (#334/#336/#344), bundle location (#338), roster registry /
+   injury filter (#349, draft #330).
+
+---
+
 # Session Handoff: WNBA alt-spread settlement (2026-11-15, agent `grok`)
 
 1. **Last Commit SHA**: `0d40270db7ee570debcf18281ff2f881df1cc49b` (grading fix; this handoff commit sits on top of it).
@@ -8888,3 +9063,17 @@ this sandbox cannot import.
 - Files: official_availability.py, pipeline.py, evidence documentation and collector tests.
 - Collector reads NFL news and the Denver and Pittsburgh club indexes in the two-hour pregame window. It archives admitted articles, maps explicit player statuses, and preserves starter evidence separately.
 - Next: verify a naturally timed live pregame capture and extend club sources if needed.
+
+## NBA scheduled pipeline repair
+
+- Last implementation commit: 0c3d3575c29707b69f4266e864a00c6b977f2afe. PR: https://github.com/DaSilvaDub/outlier/pull/454.
+- Files touched: NBA and NFL early task runners, NBA full/shadow/pack/snapshot runners, NBA Desktop organizer and prop exporter, NBA client session selection, shared API renewal, and regression tests.
+- Verification: Windows PowerShell 5.1 parsed all seven relevant scripts. An isolated run through the scheduled pack wrapper finished with an awaiting-odds, zero-actionable pack. A live read-only NBA schedule request returned 22 events. The OneDrive archive failure was reproduced without changing live files.
+- Next steps: Confirm the next scheduled morning, midday, and early triggers. Prop publication remains dependent on verified, timestamped quotes and official game availability. Retry the synced Desktop archive once OneDrive can read its placeholders.
+
+## NFL card decision and provisional research
+
+- Last implementation commit e3d10311fb98c5def34c2ba1f142667220b105a6. PR https://github.com/DaSilvaDub/outlier/pull/455.
+- Files touched are outlier_nfl/best_bets.py and tests/test_nfl_best_bets.py.
+- Verified 106 focused tests, Ruff, and the December 3 Chiefs at Rams card re-render against the frozen manifest. The archived run shows zero validated picks and zero stake.
+- Next steps are PR review and merge. Independently confirm a game-day capture with both official availability attestations and exact sportsbook quote rechecks if validating publication coverage.

@@ -26,11 +26,12 @@ import structlog
 from outlier_nba.identity import resolve_team
 from outlier_nba.ingest import outlier as ingest
 from outlier_nba.ingest.espn import GameRow, load_games
+from outlier_nba.outlier_feeds import fetch_outlier_feeds, shadow_csv
 from outlier_nba.market.devig import american_to_prob
 from outlier_nba.pipeline import NbaPipeline, PipelineResult, Stage
 from outlier_nba.pricing import blend, team_markets
 from outlier_nba.ratings.model import AsOf, TeamModel, TeamParams, predict
-from outlier_nba.ratings.possessions import TEAM_INDEX, TEAMS, Dataset, build_dataset
+from outlier_nba.ratings.possessions import ET, TEAM_INDEX, TEAMS, Dataset, build_dataset
 from outlier_nba.receipts import StageReceipt, failing, receipt
 from outlier_nba.run_context import (
     AsOfReader,
@@ -88,7 +89,8 @@ def opener_verified(receipt: Mapping[str, Any] | None, slate_date: str, season: 
     """True only if a recent refresh covered the previous day and saw no game of ``season``.
 
     The local store alone cannot tell "the season has not started" from "the feed stopped
-    updating"; this evidence comes from the refresh itself.
+    updating"; this evidence comes from the refresh itself. ``fetched_at`` is dated in
+    Eastern, the same calendar ``refresh_recent`` stamps onto ``covered_days``.
     """
     if not receipt:
         return False
@@ -96,7 +98,7 @@ def opener_verified(receipt: Mapping[str, Any] | None, slate_date: str, season: 
     if fetched is None:
         return False
     slate = date.fromisoformat(slate_date)
-    if not 0 <= (slate - fetched.astimezone(UTC).date()).days <= 1:
+    if not 0 <= (slate - fetched.astimezone(ET).date()).days <= 1:
         return False
     if (slate - timedelta(days=1)).strftime("%Y%m%d") not in (receipt.get("covered_days") or []):
         return False
@@ -149,7 +151,7 @@ def compute_team_state(
     usable = ds.day < slate_day  # a result can never inform a game on its own day or later
     if not usable.any():
         raise TeamStateError(f"no results before {slate_date}")
-    last = int(ds.day[usable].max())
+    last = int(ds.day[usable].max())  # type: ignore[call-overload]
     in_season = any(s == season for s, u in zip(ds.season, usable) if u)
     prior_only = False
     if slate_day - last > max_age_days:
@@ -184,9 +186,14 @@ def compute_team_state(
     )
 
 
-def ratings_rows(state: TeamState) -> list[dict[str, Any]]:
+def ratings_rows(state: TeamState, ctg_store: Path | None = None) -> list[dict[str, Any]]:
+    """One row per team. The ``ctg_*`` columns are diagnostics read from the CTG store as of the
+    slate (blank without a capture); nothing in this table feeds a probability."""
+    from outlier_nba.ctg_diag import blank_diag, ctg_diag_rows
+
     r, p = state.asof.rating, state.asof.pace
     elo = state.preds.elo.r if state.preds.elo is not None else np.full(len(TEAMS), math.nan)
+    diag = ctg_diag_rows(ctg_store, state.season, date.fromordinal(state.slate_day).isoformat())
     rows = []
     for t, code in enumerate(TEAMS):
         rows.append(
@@ -197,6 +204,7 @@ def ratings_rows(state: TeamState) -> list[dict[str, Any]]:
                 "net_per100": round(float(r.off[t] + r.deff[t]), 4),
                 "pace_effect": round(float(p.team[t]), 5),
                 "elo": round(float(elo[t]), 2),
+                **diag.get(code, blank_diag()),
             }
         )
     return sorted(rows, key=lambda x: -x["net_per100"])
@@ -388,17 +396,26 @@ def _main_lines(
 
     The rung whose paired devigged probability is nearest 50/50. Both sides of
     that rung are main, and any other priced rung is an alt. Equal distances
-    take the lower line.
+    take the lower line. Spreads ignore team and group on the home-margin
+    threshold (home -h == away +h), which is also what the tie compares.
     """
     grouped: dict[tuple[str, str, str | None], dict[float, _RungQuotes]] = defaultdict(dict)
     for rec in records:
         if rec.market == "ML" or rec.line is None:
             continue
-        lines = grouped[(rec.event_id, rec.market, rec.team)]
-        rung = lines.get(rec.line)
+        if rec.market == "SPREAD":
+            oriented = capture_mod.orientation(rec)
+            line = None if oriented is None else oriented[0]
+            if line is None:
+                continue
+        else:
+            line = rec.line
+        team = None if rec.market == "SPREAD" else rec.team
+        lines = grouped[(rec.event_id, rec.market, team)]
+        rung = lines.get(line)
         if rung is None:
             rung = _RungQuotes([], {})
-            lines[rec.line] = rung
+            lines[line] = rung
         rung.outcome_ids.append(rec.outcome_id)
         p = market_probs.get(rec.outcome_id)
         if p is not None:
@@ -454,8 +471,6 @@ def price_slate(
         alt = rec.market != "ML" and rec.outcome_id not in main and rec.outcome_id in cons
         family = (ALT_FAMILY if alt else FAMILY)[rec.market] if rec.market != "ML" else FAMILY["ML"]
         flags = ["SHADOW"] + (["ALT_LINE"] if alt else [])
-        if neutral_by_event.get(rec.event_id) is None:
-            flags.append("HOME_COURT_ASSUMED")  # the schedule feed does not state the venue
         priced: team_markets.Priced | None = None
         if draws is None:
             flags.append("MODEL_UNAVAILABLE")
@@ -528,8 +543,9 @@ def simulate_events(
             continue
         home, away = teams[event_id]
         try:
+            # None is unknown, not a home court (same rule as the master slate).
             draws[event_id] = event_draws(
-                state, home, away, slate_date, n, rng, neutral=bool(neutral[event_id])
+                state, home, away, slate_date, n, rng, neutral=neutral[event_id] is not False
             )
         except (SimInputError, KeyError, ValueError) as exc:
             logger.warning("event_sim_failed", event_id=event_id, error=str(exc))
@@ -669,6 +685,36 @@ def run_team_shadow(
             ),
         )
 
+    def outlier_feeds(
+        ctx: RunContext, writer: RunWriter, state: dict[str, Any]
+    ) -> StageReceipt | list[StageReceipt]:
+        # Shadow only: live pregame runs, because these are snapshots that cannot be replayed as of
+        # an earlier time. Optional receipts; read by nothing but team_outlier_shadow.csv.
+        state["outlier_feeds"] = None
+        if ctx.mode != "live":
+            return receipt(
+                "outlier_feeds", "EMPTY", required=False, reason=f"skipped: {ctx.mode} run"
+            )
+        event_ids = [
+            str(e.get("eventId") or e.get("id"))
+            for e in state["events"]
+            if e.get("eventId") or e.get("id")
+        ]
+        team_ids = {
+            str(e.get("eventId") or e.get("id")): (
+                str((e.get("home") or {}).get("teamId") or ""),
+                str((e.get("away") or {}).get("teamId") or ""),
+            )
+            for e in state["events"]
+            if e.get("eventId") or e.get("id")
+        }
+        capture = fetch_outlier_feeds(client, event_ids, team_ids=team_ids)
+        state["outlier_feeds"] = capture.feeds
+        for name, payload in capture.raw.items():
+            if payload:
+                writer.stage_json(f"raw/outlier_{name}.json", payload)
+        return capture.receipts
+
     def price(ctx: RunContext, writer: RunWriter, state: dict[str, Any]) -> StageReceipt:
         records = state["records"]
         state["shadow_rows"] = []  # the ledger stage reads this even when nothing was priced
@@ -689,6 +735,8 @@ def run_team_shadow(
         )
         state["shadow_rows"] = rows
         writer.stage_text("team_shadow.csv", rows_to_csv(rows))
+        if state.get("outlier_feeds") is not None:
+            writer.stage_text("team_outlier_shadow.csv", shadow_csv(rows, state["outlier_feeds"]))
         ladders = fair_ladders(event_teams(state["events"], records), draws_by_event)
         writer.stage_text(
             "team_fair_ladders.csv",
@@ -737,6 +785,7 @@ def run_team_shadow(
         Stage("feeds", True, feeds),
         Stage("team_state", True, team_state),
         Stage("normalize", True, normalize),
+        Stage("outlier_feeds", False, outlier_feeds),
         Stage("price_team_markets", True, price),
     ]
     if ledger_db is not None:
