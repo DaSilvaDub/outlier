@@ -121,6 +121,10 @@ def settle_nba(
         summary = _merge_summaries(parts)
         summary["settlement_rows"] = len(found)
         rows = found
+        # UPPER() to match results._pending_rows (and the lookback query above): a
+        # snapshot stored as 'nba' is pending there but would miss this map, and the
+        # KeyError below would lose the whole settle run before any settlement or
+        # CLV row was written.
         taken = {
             r["decision_id"]: r
             for r in conn.execute(
@@ -128,7 +132,7 @@ def settle_nba(
                 SELECT d.decision_id, d.snapshot_id, s.event_id, s.outcome_id,
                        s.event_starts_at, s.captured_at
                 FROM decisions d JOIN market_snapshots s ON s.snapshot_id = d.snapshot_id
-                WHERE s.sport = 'NBA'
+                WHERE UPPER(s.sport) = 'NBA'
                 """
             ).fetchall()
         }
