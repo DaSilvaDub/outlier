@@ -7,7 +7,8 @@ tier-1 grading + sacks taken, 71a0ac2 NBA spread pairing/neutral venue, e744374 
 reasoning models, desk runners or provider calls (house rule). Nothing written to `calibration\` or
 `data\`.
 
-1. **Open PR**: branch `claude/inspiring-fermat-lp2dex` — one doc-only commit.
+1. **Open PR**: [#469](https://github.com/DaSilvaDub/outlier/pull/469) on branch
+   `claude/inspiring-fermat-lp2dex`, last commit `c7d82d8` — one doc-only commit.
    `.agents/skills/nfl-master-betting-pipeline/SKILL.md` step 4 still told the operator to build the
    `home`/`away` vectors for `python -m outlier_nfl.drive_sim` from **six** outcomes ("TD with zero,
    one, or two conversion points, made field goal, safety conceded, and scoreless drive"). d32fbd2
