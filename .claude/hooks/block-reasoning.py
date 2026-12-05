@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse guard (Linux/cloud twin of block-reasoning.ps1).
 
-Blocks paid AI Research Desk / reasoning commands unless the command carries
+Blocks paid AI Research Desk / reasoning commands (the A-E sequence, run_desk, the
+research modules, daily_job --analysis-profile openai|full) unless the command carries
 the literal token DESK_OK (only when the user explicitly asked this turn).
 Skips itself when pwsh exists, because block-reasoning.ps1 already runs then.
 Fails open on any unparseable payload.
@@ -16,6 +17,7 @@ import time
 PATTERN = re.compile(
     r"-m\s+outlier_scrapers\.(reasoning|gemini_research|c_research|claude_reasoning|claude_synthesis|run_desk2?)\b"
     r"|daily_job\b[^;|]*--run-reasoning"
+    r"|daily_job\b[^;|]*--analysis-profile[=\s]+['\"]?(openai|full)\b"
     r"|pytest\b[^;|]*test_(reasoning|gemini_research|claude_reasoning|claude_synthesis|c_research)"
 )
 BYPASS = "DESK_OK"
