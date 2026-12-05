@@ -244,7 +244,7 @@ def load_prediction_snapshot(
         if require_tier1_or_matchup and inferred == "calibrated" and not (is_tier1 or is_matchup):
             continue
         if inferred == "tier1" and not is_tier1 and require_tier1_or_matchup:
-            pass
+            continue
         line = raw.get("line")
         if line is None:
             continue

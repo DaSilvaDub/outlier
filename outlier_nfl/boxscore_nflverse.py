@@ -537,6 +537,7 @@ def _player_stats_from_week_row(row: Mapping[str, Any]) -> dict[str, float]:
     put("PASSING:COMP", _f(row, "completions"))
     put("PASSING:ATT", _f(row, "attempts"))
     put("PASSING:INT", _f(row, "passing_interceptions"))
+    put("sacks_suffered", _f(row, "sacks_suffered"))
 
     put("RUSHING:YDS", _f(row, "rushing_yards"))
     put("RUSHING:CAR", _f(row, "carries"))
