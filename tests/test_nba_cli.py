@@ -18,7 +18,7 @@ def test_capture_command_prints_the_run_summary_and_returns_its_exit_code(
             run_id="r1", status="OK", exit_code=0, published=True, withheld_reason=None, receipts=[]
         )
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(cli, "run_capture", fake_run_capture)
     db = tmp_path / "ledger.sqlite3"
     code = cli.main(["capture", "--db", str(db), "--nba-dir", str(tmp_path / "nba")])
@@ -28,7 +28,7 @@ def test_capture_command_prints_the_run_summary_and_returns_its_exit_code(
 
 
 def test_capture_command_returns_three_when_publication_is_withheld(tmp_path, monkeypatch):
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", lambda: "client")
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", lambda: "client")
     monkeypatch.setattr(
         cli,
         "run_capture",
@@ -41,7 +41,7 @@ def test_capture_command_without_auth_exits_one(tmp_path, monkeypatch, capsys):
     def boom():
         raise RuntimeError("no session")
 
-    monkeypatch.setattr("outlier_scrapers.api.OutlierApiClient", boom)
+    monkeypatch.setattr("outlier_nba.ingest.outlier.session_client", boom)
     assert cli.main(["capture", "--db", str(tmp_path / "l.sqlite3")]) == 1
     assert "auth_required" in capsys.readouterr().out
 
@@ -69,7 +69,7 @@ def test_fixture_runs_refuse_the_shared_default_ledger(monkeypatch, capsys):
     from outlier_scrapers import paths
 
     monkeypatch.setattr(
-        "outlier_scrapers.api.OutlierApiClient", lambda: (_ for _ in ()).throw(AssertionError)
+        "outlier_nba.ingest.outlier.session_client", lambda: (_ for _ in ()).throw(AssertionError)
     )
     assert cli.main(["capture", "--fixture", "--db", str(paths.FEEDBACK_DB_PATH)]) == 2
     assert "non-default" in capsys.readouterr().out

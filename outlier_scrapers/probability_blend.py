@@ -11,11 +11,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from outlier_scrapers import paths
+from outlier_scrapers import calibration_store, paths
 
 SCHEMA_VERSION = 1
 _TRANSIENT_WINERRORS = {5, 32}
-DEFAULT_WEIGHTS_PATH = paths.PROJECT_ROOT / "calibration" / "blend_weights.json"
+# Fixed at import from OUTLIER_CALIBRATION_DIR (tests/conftest.py sets it before any
+# outlier import); changing the env var later does not move this default.
+DEFAULT_WEIGHTS_PATH = calibration_store.calibration_dir() / "blend_weights.json"
 DIMENSIONS = (
     "league",
     "market_type",
@@ -30,15 +32,12 @@ DIMENSIONS = (
 # dimension keyed by those columns, so they are quarantined before fitting.
 _CORRUPT_COLUMN_VALUES = {"50.0", "25.0", "75.0"}
 
-# Until a segment demonstrates an out-of-sample Brier improvement over the
-# market-only baseline, its learned weight is floored here rather than
-# trusted at its raw in-sample fit. fit_weight_artifact has no chronological
-# holdout of its own history, so this is the safety margin against
-# overriding the market on noise.
-DEFAULT_MARKET_WEIGHT_FLOOR = 0.75
+# Missing or failed chronological holdout evidence permits no model weight.
+# A successful holdout unlocks the train-only weight that was actually scored.
+DEFAULT_MARKET_WEIGHT_FLOOR = 1.0
 DEFAULT_HOLDOUT_FRACTION = 0.2
 # Minimum rows required on each side of the chronological split before an
-# out-of-sample verdict is trusted at all; below this, the floor applies.
+# out-of-sample verdict is trusted at all; below this, use market-only.
 MIN_HOLDOUT_SAMPLES = 20
 
 
@@ -222,8 +221,8 @@ def _evaluate_oos(
     """Fit on the earlier slice, score the later slice against the market baseline.
 
     Returns None when there isn't enough data on both sides of the split to
-    trust a verdict; callers must treat that as "no OOS evidence" and floor
-    the weight rather than trust the in-sample fit.
+    trust a verdict; callers must treat that as "no OOS evidence" and use
+    market-only rather than trust the in-sample fit.
     """
     train_pairs, holdout_pairs = _chronological_split(timestamped_pairs, holdout_fraction)
     if len(train_pairs) < min_samples or len(holdout_pairs) < MIN_HOLDOUT_SAMPLES:
@@ -244,7 +243,10 @@ def _evaluate_oos(
 
 
 def _apply_floor(fit: dict[str, Any], floor: float, holdout: dict[str, Any] | None) -> dict[str, Any]:
-    """Publish a weight the holdout actually backs, or floor it.
+    """Publish a weight the holdout actually backs, or use market-only.
+
+    ``floor`` is retained for compatibility with existing callers, but a
+    lower legacy value cannot grant model weight without OOS improvement.
 
     When the holdout split shows improvement, the published weight must be
     the train-only fit that was scored against the holdout
@@ -262,12 +264,11 @@ def _apply_floor(fit: dict[str, Any], floor: float, holdout: dict[str, Any] | No
             "market_weight": round(validated, 8),
             "model_weight": round(1.0 - validated, 8),
         }
-    floored = max(float(fit["market_weight"]), floor)
     return {
         **fit,
         "raw_market_weight": fit["market_weight"],
-        "market_weight": round(floored, 8),
-        "model_weight": round(1.0 - floored, 8),
+        "market_weight": 1.0,
+        "model_weight": 0.0,
     }
 
 
@@ -394,16 +395,20 @@ def _retry_replace(src: Path, dst: Path, retries: int = 10, delay: float = 0.1) 
 
 
 def write_weight_artifact(artifact: Mapping[str, Any], output_path: Path) -> Path:
-    output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output_path.with_suffix(f"{output_path.suffix}.tmp")
-    temporary.write_text(json.dumps(dict(artifact), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    _retry_replace(temporary, output_path)
-    return output_path
+    """Save ``artifact`` as a new write-once version and point readers at it.
+
+    ``output_path`` names the live artifact (``blend_weights.json``); it is never
+    overwritten. Returns the version file that now holds the artifact.
+    """
+    return calibration_store.publish_version(
+        artifact, Path(output_path), replace_file=_retry_replace, source="probability_blend"
+    )
 
 
 def load_weight_artifact(path: Path = DEFAULT_WEIGHTS_PATH) -> dict[str, Any] | None:
-    path = Path(path)
+    # A pointer to a missing or altered version raises CalibrationVersionError on
+    # purpose: silently falling back to older weights is how versions got lost.
+    path = calibration_store.resolve_artifact_path(Path(path))
     if not path.exists():
         return None
     try:

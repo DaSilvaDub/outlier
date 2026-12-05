@@ -5,6 +5,7 @@
     python -m outlier_nba.cli backfill --stage scoreboard|summary|build [--seasons A:B]
     python -m outlier_nba.cli ratings [--date D] [--no-refresh]   # refresh results, fit as of D
     python -m outlier_nba.cli run     [--date D] [--nba-dir DIR]  # price the slate, SHADOW only
+    python -m outlier_nba.cli slate   [--date D] [--draws N]      # 9-part report with Outlier-first odds
     python -m outlier_nba.cli backtest [--seasons A:B] [--tune-season S]
 
 Exit codes: 0 OK, 1 auth/IO failure, 3 a required stage did not pass (publication
@@ -25,6 +26,7 @@ from typing import Any
 
 import structlog
 
+from outlier_nba import data_dirs
 from outlier_nba.ingest import outlier as ingest
 from outlier_nba.pipeline import EXIT_OK, NbaPipeline, PipelineResult, Stage
 from outlier_nba.receipts import StageReceipt, failing, receipt
@@ -189,30 +191,48 @@ def _today_et() -> str:
     return datetime.now(ZoneInfo("America/New_York")).date().isoformat()
 
 
-def run_ratings(args: argparse.Namespace) -> int:
-    """Refresh recent results, rebuild the store, fit the team model as of ``--date``."""
+def _refresh_store(args: argparse.Namespace, day: str) -> int | None:
+    """Refresh recent ESPN results and install the rebuilt store; an exit code means stop."""
     from datetime import date
 
-    from outlier_nba import team_run
     from outlier_nba.ingest import espn
+
+    cache = espn.EspnCache(args.cache_dir or espn.default_cache_dir())
+    try:
+        refreshed = espn.refresh_recent(cache, date.fromisoformat(day))
+    except espn.BlockedError as exc:
+        print(f"blocked: {exc} (stopped; the existing store is used as is)")
+        refreshed = {}
+    with tempfile.TemporaryDirectory(prefix="nba-store-") as tmp:
+        built = Path(tmp) / "nba_games.sqlite3"
+        espn.build_store(cache, built)
+        if built.exists() and not args.store.exists():
+            held = espn.store_counts(built)["games"]
+            if held < espn.MIN_BOOTSTRAP_GAMES:
+                # a few refreshed days are not a history; installing them would mask the gap
+                print(
+                    f"history_missing: the cache holds {held} games and there is no "
+                    f"installed store (need {espn.MIN_BOOTSTRAP_GAMES}); {espn.BOOTSTRAP_HINT}"
+                )
+                return 3
+        try:
+            espn.install_store(built, args.store)
+        except espn.StoreRegressionError as exc:
+            # a cleared or partial cache must never shrink the installed history
+            print(f"store_not_replaced: {exc}")
+    logger.info("nba_ratings_refreshed", **refreshed)
+    return None
+
+
+def run_ratings(args: argparse.Namespace) -> int:
+    """Refresh recent results, rebuild the store, fit the team model as of ``--date``."""
+    from outlier_nba import team_run
 
     day = args.date or _today_et()
     if not args.no_refresh:
-        cache = espn.EspnCache(args.cache_dir or espn.default_cache_dir())
-        try:
-            refreshed = espn.refresh_recent(cache, date.fromisoformat(day))
-        except espn.BlockedError as exc:
-            print(f"blocked: {exc} (stopped; the existing store is used as is)")
-            refreshed = {}
-        with tempfile.TemporaryDirectory(prefix="nba-store-") as tmp:
-            built = Path(tmp) / "nba_games.sqlite3"
-            espn.build_store(cache, built)
-            try:
-                espn.install_store(built, args.store)
-            except espn.StoreRegressionError as exc:
-                # a cleared or partial cache must never shrink the installed history
-                print(f"store_not_replaced: {exc}")
-        logger.info("nba_ratings_refreshed", **refreshed)
+        stop = _refresh_store(args, day)
+        if stop is not None:
+            return stop
     params, source = team_run.load_params()
     try:
         state = team_run.compute_team_state(
@@ -239,23 +259,192 @@ def run_ratings(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+MIN_SLATE_DRAWS = 1_000  # below this the per-game probabilities are mostly sampling noise
+
+
+def _slate_team_state(args: argparse.Namespace, day: str):
+    """Team state for the slate, or an exit code (3) with a hint when it is unavailable."""
+    from outlier_nba import team_run
+
+    params, source = team_run.load_params()
+    try:
+        return team_run.compute_team_state(
+            team_run.load_store_games(args.store),
+            day,
+            params,
+            source,
+            feed_receipt=team_run.load_feed_receipt(args.cache_dir),
+        )
+    except team_run.TeamStateError as exc:
+        print(f"team_state_unavailable: {exc}")
+        print(
+            f"hint: slate reads --store {args.store} and --cache-dir {args.cache_dir}; "
+            "`backfill` and `ratings` default to different locations, so pass the same "
+            "--store/--cache-dir to all three"
+        )
+        return 3
+
+
+def _slate_injuries(espn_notes: dict, games: list) -> tuple[dict, dict]:
+    """ESPN listings with Outlier's ranked listings laid over them, plus a receipt.
+
+    F10 needs to know who is hurt, not only that someone is: Outlier ranks each injured player.
+    Any failure here (no session, schedule or team fetch error) leaves that team on ESPN's
+    unranked listings, which block exactly as before, so a feed problem never loosens F10.
+    """
+    from outlier_nba.ingest import outlier_injuries, pregame_odds
+
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    receipt: dict = {"source": "espn_only", "answered": [], "failed": [], "error": None}
+    try:
+        client = pregame_odds._client()
+        ids = outlier_injuries.team_ids_from_schedule(client.fetch_schedule("NBA"))
+        wanted = {code: ids[code] for code in slate_teams if code in ids}
+        notes, failed = outlier_injuries.fetch_injury_notes(client, wanted)
+    except Exception as exc:  # no session, network or schedule failure: keep ESPN's blanket rule
+        receipt["error"] = f"{type(exc).__name__}: {exc}"
+        return espn_notes, receipt
+    receipt.update(
+        source="outlier_ranked" if notes else "espn_only",
+        answered=sorted(notes),
+        failed=sorted(failed + [c for c in slate_teams if c not in ids]),
+        players={
+            code: [
+                {"player": n.player, "status": n.status, "priority": n.priority}
+                for n in listing
+            ]
+            for code, listing in notes.items()
+        },
+    )
+    return outlier_injuries.merge_injuries(espn_notes, notes), receipt
+
+
+def _slate_ctg_impact(injuries: dict, games: list) -> dict:
+    """Shadow receipt of CTG on/off injury impact per slate team; never changes a decision."""
+    from outlier_nba import slate_report
+    from outlier_nba.ingest import ctg_hub, ctg_onoff
+
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    try:
+        return ctg_onoff.slate_receipt(
+            ctg_hub.nba_root(),
+            {code: injuries.get(code, []) for code in sorted(slate_teams)},
+            now=_utc_now(),
+            fresh_hours=slate_report.SlateConfig().fresh_injury_hours,
+        )
+    except Exception as exc:  # shadow only: a hub or parse problem must not stop the slate
+        return {"source": "ctg_onoff_shadow", "teams": {}, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _slate_summary(result, report: Path, data: Path) -> str:
+    plays = [c for c in result.candidates if c.units > 0]
+    return json.dumps(
+        {
+            "day": result.day,
+            "games": len(result.projections),
+            "candidates": len(result.candidates),
+            "bets": len(plays),
+            "units": sum(c.units for c in plays),
+            "report": str(report),
+            "json": str(data),
+            "not_simulated": list(result.skipped),
+        },
+        sort_keys=True,
+    )
+
+
+def run_slate_cmd(args: argparse.Namespace) -> int:
+    """Simulate today’s slate with Outlier prices and an ESPN game-line fallback."""
+    from outlier_nba import slate_report
+    from outlier_nba.ingest import espn, espn_slate, pregame_odds
+
+    if args.draws < MIN_SLATE_DRAWS:
+        print(f"refused: --draws must be at least {MIN_SLATE_DRAWS} (got {args.draws})")
+        return 2
+    day = args.date or _today_et()
+    out_dir = _bundle_root(args.out_dir, data_dirs.reports_dir)
+    if out_dir is None:
+        return 2
+    try:
+        board = espn_slate.fetch_scoreboard(day)
+    except espn.EspnError as exc:  # BlockedError (403/429) is one: stop rather than retry
+        print(f"blocked: schedule unavailable ({exc}); nothing written")
+        return 4
+    observed = _utc_now()
+    games, skipped = espn_slate.parse_slate(board)
+    games = [
+        dataclasses.replace(g, lines=dataclasses.replace(g.lines, captured_at=observed.isoformat()))
+        if g.lines is not None else g
+        for g in games
+    ]
+    if not games:
+        print(json.dumps({"no_games": day, "skipped": skipped}))
+        return EXIT_OK
+    games, price_audit = pregame_odds.capture(games, clock=_utc_now)
+    price_path = out_dir / f"market_prices_{day}_{observed:%H%M%S%f}UTC.json"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    price_path.write_text(json.dumps(price_audit, indent=1), encoding="utf-8")
+    print(f"Price capture receipt: {price_path}", file=sys.stderr)
+    if not args.no_refresh:
+        stop = _refresh_store(args, day)
+        if stop is not None:
+            return stop
+    try:
+        injuries_raw = espn_slate.fetch_injuries()
+    except espn.EspnError:
+        injuries_raw = {}  # the report's injury gate blocks all bets on an unavailable feed
+    state = _slate_team_state(args, day)
+    if isinstance(state, int):
+        return state
+    injuries, injury_receipt = _slate_injuries(
+        espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)), games
+    )
+    slate_teams = {t for g in games for t in (g.home, g.away)}
+    result = slate_report.run_slate(
+        state,
+        games,
+        injuries,
+        now=_utc_now(),
+        day=day,
+        cfg=slate_report.SlateConfig(n_draws=args.draws),
+        skipped=tuple(f"event {e}: unresolved team" for e in skipped),
+        # Outlier answering for every slate team is a usable feed even when ESPN's is empty.
+        injuries_verified=espn_slate.injury_feed_usable(injuries_raw)
+        or slate_teams <= set(injury_receipt["answered"]),
+    )
+    report, data = slate_report.write_outputs(result, out_dir)
+    for name, payload in (
+        ("espn_scoreboard", board),
+        ("espn_injuries", injuries_raw),
+        ("outlier_injuries", injury_receipt),
+        ("ctg_onoff_impact", _slate_ctg_impact(injuries, games)),
+    ):
+        raw = out_dir / f"{name}_{day}_{slate_report.run_stamp(result)}.json"
+        raw.write_text(json.dumps(payload), encoding="utf-8")
+    print(_slate_summary(result, report, data))
+    return EXIT_OK
+
+
 def run_team(args: argparse.Namespace) -> int:
     from outlier_nba import team_run
 
-    from outlier_scrapers.api import OutlierApiClient
-
     try:
-        client = OutlierApiClient()
+        client = ingest.session_client()
     except Exception as exc:
         print(f"auth_required: {exc}")
         return 1
+    nba_dir = _bundle_root(args.nba_dir, data_dirs.team_bundle_root)
+    if nba_dir is None:
+        return 2
     result = team_run.run_team_shadow(
         client,
         games_loader=lambda: team_run.load_store_games(args.store),
-        nba_dir=args.nba_dir,
+        nba_dir=nba_dir,
         fixture=args.fixture,
         slate_date=args.date,
         n_draws=args.draws,
+        horizon_hours=args.horizon_hours,
+        ledger_db=None if args.no_ledger else args.db,
     )
     print(
         json.dumps(
@@ -267,6 +456,66 @@ def run_team(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def run_sbro_fetch(args: argparse.Namespace) -> int:
+    from outlier_nba.ingest import espn, sbro
+
+    first, _, last = str(args.seasons).partition(":")
+    made = sbro.fetch_seasons(espn.seasons_between(first, last or first))
+    print(json.dumps({"requested": made, "cache": str(sbro.cache_dir())}))
+    return EXIT_OK
+
+
+EXIT_NO_HUB = 5
+
+
+def run_ctg_sync(args: argparse.Namespace) -> int:
+    """Copy CTG game logs from the NBA Drive hub into the local store (hub is read-only)."""
+    import sqlite3
+
+    from outlier_nba.ingest import ctg, ctg_hub
+
+    root = args.nba_root or ctg_hub.nba_root()
+    if not root.is_dir():
+        print(json.dumps({"error": f"NBA_ROOT not found: {root} (is the Drive mounted?)"}))
+        return EXIT_NO_HUB
+    store = args.store or ctg.default_store()
+    if store.resolve().is_relative_to(root.resolve()):
+        print(json.dumps({"error": f"store {store} is inside NBA_ROOT; the hub is read-only"}))
+        return 2
+    store.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(store, timeout=30)  # wait out a concurrent sync
+    try:
+        ctg.ensure_schema(conn)
+        report = ctg_hub.sync_from_hub(conn, root, season=args.season)
+    finally:
+        conn.close()
+
+    def _rel(path: Path) -> str:
+        return path.relative_to(root).as_posix()
+
+    print(
+        json.dumps(
+            {
+                "nba_root": str(root),
+                "store": str(store),
+                "counts": report.counts,
+                "rejected_mislabeled": [
+                    {"file": _rel(f.path), "claimed": f.claimed_team, "actual": f.actual}
+                    for f in report.files
+                    if f.outcome == "rejected_mislabeled"
+                ],
+                "skipped_unusable": [
+                    {"file": _rel(f.path), "reason": f.detail}
+                    for f in report.files
+                    if f.outcome == "skipped_unusable"
+                ],
+            },
+            indent=1,
+        )
+    )
+    return EXIT_OK  # rejections are data-quality findings, not failures
+
+
 def run_backtest_cmd(args: argparse.Namespace) -> int:
     from outlier_nba import team_run
     from outlier_nba.ingest import espn
@@ -275,17 +524,66 @@ def run_backtest_cmd(args: argparse.Namespace) -> int:
 
     first, _, last = str(args.seasons).partition(":")
     games = team_run.load_store_games(args.store)
+    market_lines = None
+    sbro_report = None
+    if args.sbro:
+        from outlier_nba.ingest import sbro
+
+        market_lines, sbro_report = sbro.load_market(
+            espn.seasons_between(first, last or first), games
+        )
+        problems = sbro.coverage_problems(sbro_report, args.min_season_games)
+        if problems and (not market_lines or not args.allow_partial):
+            print("closing_lines_unavailable: " + "; ".join(problems))
+            return 6  # a run asked to compare with the market must not pass without doing so
+        sbro_report["coverage_problems"] = problems
+    elif args.closing_csv is not None:
+        from outlier_nba.market import closing
+
+        market_lines = closing.lines_from_csv(args.closing_csv)
+        if not market_lines:
+            print(f"closing_lines_unavailable: no usable rows in {args.closing_csv}")
+            return 6
+    alt_eff = None
+    ctg_report = None
+    if args.ctg_store is not None:
+        from outlier_nba import ctg_cli
+
+        alt_eff, ctg_report, code = ctg_cli.alt_eff_from_store(
+            args.ctg_store,
+            games,
+            espn.seasons_between(first, last or first),
+            min_season_games=args.min_season_games,
+            allow_partial=args.allow_partial,
+        )
+        if code is not None:
+            return code
     report = backtest.run_backtest(
         games,
         first_scored=first,
         last_scored=last or first,
+        alt_eff=alt_eff,
+        market_lines=market_lines,
         tune_season=args.tune_season,
         n_draws=args.draws,
         tune_params=not args.no_tune,
         start_params=TeamParams.from_dict(team_run.load_params()[0].to_dict()),
     )
+    if market_lines is not None:
+        compared = report.get("market_lines") or {}
+        if not compared.get("available") or not compared.get("n"):
+            # lines were supplied but none matched a scored game: nothing was compared
+            note = compared.get("note", "no scored game has a closing line")
+            print(f"closing_lines_unavailable: {note}")
+            return 6
     report["coverage"] = espn.coverage_report(args.store)
-    args.out.parent.mkdir(parents=True, exist_ok=True)
+    if ctg_report is not None:
+        report["ctg_join"] = ctg_report
+    args.out.parent.mkdir(parents=True, exist_ok=True)  # before either output is written
+    if sbro_report is not None:
+        report["sbro_join"] = sbro_report
+        manifest = args.out.with_name("sbro_manifest.json")
+        manifest.write_text(json.dumps(sbro_report, indent=2, sort_keys=True), encoding="utf-8")
     args.out.write_text(json.dumps(report, indent=2, sort_keys=True, default=str), encoding="utf-8")
     if args.write_config and not args.no_tune:
         team_run.MODEL_CONFIG_PATH.write_text(
@@ -305,6 +603,75 @@ def run_backtest_cmd(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def run_promote(args: argparse.Namespace) -> int:
+    """Evidence from settled shadow outcomes; the evaluator alone decides (and writes)."""
+    from outlier_nba.track import evidence as ev_mod
+    from outlier_nba.track import promotion
+
+    evidence = ev_mod.build_evidence(args.db)
+    if not evidence:
+        print(json.dumps({"families": 0, "note": "no settled model forecasts in the ledger yet"}))
+        return EXIT_OK
+    decide = promotion.evaluate if args.apply else promotion.preview
+    decisions = decide(evidence, args.config or promotion.DEFAULT_PATH)
+    print(
+        json.dumps(
+            {"applied": args.apply, "evidence": ev_mod.describe(evidence), "decisions": decisions},
+            sort_keys=True,
+            default=str,
+        )
+    )
+    return EXIT_OK
+
+
+def run_gate_status(args: argparse.Namespace) -> int:
+    """Per-family promotion-gate status. Read-only: reads a temp copy, writes nothing."""
+    from outlier_nba.track import gate_report
+
+    if not args.db.exists():
+        print(f"ledger not found: {args.db}")
+        return 2
+    gates = gate_report.build_gates(args.db, args.config)
+    if args.json:
+        print(json.dumps(gate_report.to_payload(gates), sort_keys=True, default=str))
+    else:
+        print(gate_report.format_gates(gates))
+    return EXIT_OK
+
+
+def _bundle_root(explicit: Path | None, default: Callable[[], Path]) -> Path | None:
+    """The explicit ``--nba-dir`` or the durable default; None (with a message) if refused."""
+    if explicit is not None:
+        return explicit
+    try:
+        return default()
+    except data_dirs.NonDurableLocationError as exc:
+        print(f"refused: {exc}")
+        return None
+
+
+def run_backfill_model_probs(args: argparse.Namespace) -> int:
+    """Recover model-row keys from run bundles. Dry run unless ``--apply`` with ``--out``."""
+    from outlier_nba.track import backfill as bf
+
+    if not args.db.exists():
+        print(f"ledger not found: {args.db}")
+        return 2
+    if args.apply and args.out is None:
+        print(
+            "--apply requires --out (a copy outside the repository; the original is never written)"
+        )
+        return 2
+    try:
+        roots = args.bundles or [data_dirs.team_bundle_root()]
+        result = bf.backfill(args.db, roots, out=args.out, apply=args.apply)
+    except (bf.UnsafeOutputError, data_dirs.NonDurableLocationError) as exc:
+        print(f"refused: {exc}")
+        return 2
+    print(json.dumps(bf.describe(result), sort_keys=True))
+    return EXIT_OK
+
+
 def run_backfill(args: argparse.Namespace) -> int:
     """Network stages fill the cache; ``build`` builds in local temp, then installs + verifies."""
     from outlier_nba.ingest import espn
@@ -312,12 +679,17 @@ def run_backfill(args: argparse.Namespace) -> int:
     cache = espn.EspnCache(args.cache_dir or espn.default_cache_dir())
     first, _, last = str(args.seasons).partition(":")
     seasons = espn.seasons_between(first, last or first)
-    if args.stage in ("scoreboard", "summary"):
+    stages = ["scoreboard", "summary", "build"] if args.stage == "all" else [args.stage]
+    for stage in stages:
+        if stage == "build":
+            break
         try:
-            print(json.dumps(espn.run_fetch(args.stage, seasons, cache), sort_keys=True))
+            result = espn.run_fetch(stage, seasons, cache)
+            print(json.dumps(result if len(stages) == 1 else {stage: result}, sort_keys=True))
         except espn.BlockedError as exc:
             print(f"blocked: {exc} (stopped; rerun later, the cache keeps what was fetched)")
             return 4
+    if "build" not in stages:
         return EXIT_OK
     with tempfile.TemporaryDirectory(prefix="nba-store-") as tmp:
         built = Path(tmp) / "nba_games.sqlite3"
@@ -348,7 +720,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             default=paths.FEEDBACK_DB_PATH,
             help="feedback ledger (default: the shared ledger, D3)",
         )
-    sub.choices["capture"].add_argument("--nba-dir", type=Path, default=DEFAULT_NBA_DIR)
+    sub.choices["capture"].add_argument(
+        "--nba-dir", type=Path, default=None, help="bundle root (default: durable bundles/capture)"
+    )
     sub.choices["capture"].add_argument(
         "--fixture", action="store_true", help="treat the run as a fixture run (publishes)"
     )
@@ -357,10 +731,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="skip unless a tip within 60 min lacks a verified-window capture (scheduler use)",
     )
-    sub.choices["settle"].add_argument("--lookback-days", type=int, default=3)
+    sub.choices["settle"].add_argument(
+        "--lookback-days",
+        type=int,
+        default=3,
+        help=(
+            "recent window in days when it already covers every unsettled tip "
+            "(default 3). Older unsettled tips are still graded, 30 days at a time"
+        ),
+    )
     bf = sub.add_parser("backfill", help="cache + store historical NBA results (ESPN public JSON)")
     bf.add_argument("--seasons", default="2016-17:2025-26", help="FIRST:LAST season labels")
-    bf.add_argument("--stage", choices=["scoreboard", "summary", "build"], required=True)
+    bf.add_argument(
+        "--stage",
+        choices=["scoreboard", "summary", "build", "all"],
+        required=True,
+        help="'all' runs scoreboard, summary and build in order (each stage resumes)",
+    )
     bf.add_argument("--cache-dir", type=Path, default=None)
     bf.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
     rt = sub.add_parser("ratings", help="refresh results and fit team ratings as of a date")
@@ -372,13 +759,80 @@ def main(argv: Sequence[str] | None = None) -> int:
     rn = sub.add_parser("run", help="price the slate from the team model (SHADOW rows only)")
     rn.add_argument("--date", default=None, help="slate date YYYY-MM-DD (default: first tip, ET)")
     rn.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
-    rn.add_argument("--nba-dir", type=Path, default=DEFAULT_NBA_DIR)
+    rn.add_argument(
+        "--nba-dir", type=Path, default=None, help="bundle root (default: durable bundles/team)"
+    )
     rn.add_argument("--draws", type=int, default=20_000)
+    rn.add_argument(
+        "--horizon-hours", type=float, default=36.0, help="price only games starting this soon"
+    )
     rn.add_argument("--fixture", action="store_true")
+    rn.add_argument("--db", type=Path, default=paths.FEEDBACK_DB_PATH, help="ledger for model rows")
+    rn.add_argument(
+        "--no-ledger", action="store_true", help="bundle only; do not record in the ledger"
+    )
+    sl = sub.add_parser(
+        "slate", help="today's slate: simulate, price single-book ESPN lines, gate, write a report"
+    )
+    sl.add_argument("--date", default=None, help="slate date YYYY-MM-DD (default: today, ET)")
+    sl.add_argument("--draws", type=int, default=50_000, help="simulations per game")
+    sl.add_argument("--no-refresh", action="store_true", help="skip the ESPN results refresh")
+    sl.add_argument("--store", type=Path, default=None, help="default: <data dir>/store")
+    sl.add_argument("--cache-dir", type=Path, default=None, help="default: <data dir>/cache")
+    sl.add_argument("--out-dir", type=Path, default=None, help="default: <data dir>/reports")
+    pm = sub.add_parser("promote", help="build promotion evidence from settled shadow outcomes")
+    pm.add_argument("--db", type=Path, default=paths.FEEDBACK_DB_PATH)
+    pm.add_argument("--apply", action="store_true", help="let the evaluator write the decision")
+    pm.add_argument("--config", type=Path, default=None, help="promotion file (default: config/)")
+    gs = sub.add_parser("gate-status", help="read-only promotion-gate status per market family")
+    gs.add_argument("--db", type=Path, default=paths.FEEDBACK_DB_PATH)
+    gs.add_argument("--config", type=Path, default=None, help="promotion file (read only)")
+    gs.add_argument("--json", action="store_true", help="machine-readable output")
+    bm = sub.add_parser(
+        "backfill-model-probs", help="recover market_id/side on old model rows from run bundles"
+    )
+    bm.add_argument("--db", type=Path, default=paths.FEEDBACK_DB_PATH)
+    bm.add_argument(
+        "--bundles",
+        type=Path,
+        action="append",
+        default=[],
+        help="bundle root (repeatable; default: the durable bundles/team root)",
+    )
+    bm.add_argument(
+        "--apply", action="store_true", help="write the result to --out (default: dry run)"
+    )
+    bm.add_argument("--out", type=Path, default=None, help="new ledger copy (never the original)")
     bk = sub.add_parser("backtest", help="walk-forward backtest of the team model")
     bk.add_argument("--seasons", default="2018-19:2025-26", help="scoring window FIRST:LAST")
     bk.add_argument("--tune-season", default="2017-18", help="last season used for tuning")
     bk.add_argument("--no-tune", action="store_true")
+    bk.add_argument("--sbro", action="store_true", help="compare with cached SBRO closing lines")
+    bk.add_argument(
+        "--closing-csv", type=Path, default=None, help="closing lines from a CSV instead"
+    )
+    bk.add_argument("--min-season-games", type=int, default=400, help="matched games per season")
+    bk.add_argument(
+        "--allow-partial", action="store_true", help="proceed despite coverage problems"
+    )
+    bk.add_argument(
+        "--ctg-store",
+        type=Path,
+        default=None,
+        help="fit the ridge on the CTG garbage-filtered target from this store (default: ESPN)",
+    )
+    sf = sub.add_parser("sbro-fetch", help="cache SBRO season pages (private research only)")
+    sf.add_argument("--seasons", default="2018-19:2022-23", help="FIRST:LAST season labels")
+    cs = sub.add_parser("ctg-sync", help="import CTG game logs from the NBA Drive hub (read-only)")
+    cs.add_argument("--nba-root", type=Path, default=None, help="default: NBA_ROOT env or Drive")
+    cs.add_argument("--season", default=None, help="only files of this season, e.g. 2025-26")
+    cs.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    ci = sub.add_parser("ctg-import", help="import hand-downloaded CTG files into the local store")
+    ci.add_argument("files", nargs="+", type=Path, help="FOURFACTORS/SUMMARY csv, or a game log")
+    ci.add_argument("--season", default=None, help="default: the season of today's Eastern date")
+    ci.add_argument("--as-of", default=None, help="aware ISO time of download (default: mtime)")
+    ci.add_argument("--team", default=None, help="the files are this team's JSON game logs")
+    ci.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
@@ -389,10 +843,35 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "backfill":
         return run_backfill(args)
+    if args.command == "sbro-fetch":
+        return run_sbro_fetch(args)
+    if args.command == "ctg-sync":
+        return run_ctg_sync(args)
+    if args.command == "ctg-import":
+        from outlier_nba import ctg_cli
+
+        return ctg_cli.run_ctg_import(args)
     if args.command == "ratings":
         return run_ratings(args)
+    if args.command == "slate":
+        try:
+            args.store = args.store or data_dirs.store_path()
+            args.cache_dir = args.cache_dir or data_dirs.espn_cache_dir()
+        except data_dirs.NonDurableLocationError as exc:
+            print(f"refused: {exc}")
+            return 2
+        return run_slate_cmd(args)
     if args.command == "run":
+        if args.fixture and not args.no_ledger and args.db == paths.FEEDBACK_DB_PATH:
+            print("--fixture requires an explicit non-default --db (or --no-ledger)")
+            return 2
         return run_team(args)
+    if args.command == "promote":
+        return run_promote(args)
+    if args.command == "backfill-model-probs":
+        return run_backfill_model_probs(args)
+    if args.command == "gate-status":
+        return run_gate_status(args)
     if args.command == "backtest":
         return run_backtest_cmd(args)
 
@@ -418,16 +897,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return EXIT_OK
         logger.info("nba_capture_due", reason=due.reason)
-        due_mod.record_attempt(args.db, now)
-
-    from outlier_scrapers.api import OutlierApiClient
 
     try:
-        client = OutlierApiClient()
+        client = ingest.session_client()
     except Exception as exc:
         print(f"auth_required: {exc}")
         return 1
-    result = run_capture(client, db_path=args.db, nba_dir=args.nba_dir, fixture=args.fixture)
+    nba_dir = _bundle_root(args.nba_dir, data_dirs.capture_bundle_root)
+    if nba_dir is None:
+        return 2
+    result = run_capture(client, db_path=args.db, nba_dir=nba_dir, fixture=args.fixture)
+    if args.only_if_due and result.exit_code == EXIT_OK:
+        due_mod.record_attempt(args.db, now)  # pyright: ignore[reportPossiblyUnboundVariable]
     print(
         json.dumps(
             {**dataclasses.asdict(result), "receipts": [r.to_dict() for r in result.receipts]},

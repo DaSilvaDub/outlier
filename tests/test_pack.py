@@ -37,6 +37,7 @@ from outlier_scrapers.pack import (
     select_date,
     write_pack,
 )
+from outlier_scrapers.pack_selection import _resolve_candidate_identity
 from outlier_scrapers.sizing import compute_historical_edge
 from outlier_scrapers.schema import ValidationError
 
@@ -231,7 +232,7 @@ def test_player_prop_with_insight_stays_capped():
     row = make_row(
         card,
         ev,
-        probable_pitchers={"STL": {"pitcher": "Matthew Liberatore", "confirmed": True}},
+        probable_pitchers=[{"team": "STL", "pitcher": "Matthew Liberatore", "confirmed": True}],
     )
     assert row["actionable"] == "true"
     assert row["recommended_units_pre_news"] == 1.0
@@ -542,7 +543,7 @@ def test_audit_only_projection_side_conflict_is_kept_but_flagged():
             "calculated_ev_pct": 0.05,
         }
     ]
-    probable = {"DET": {"pitcher": "Jackson Jobe", "confirmed": True}}
+    probable = [{"team": "DET", "pitcher": "Jackson Jobe", "confirmed": True}]
 
     row = make_row(card, ev, probable_pitchers=probable)
 
@@ -694,7 +695,7 @@ def test_league_average_so_projection_is_audit_only(monkeypatch):
             "calculated_ev_pct": 0.05,
         }
     ]
-    probable = {"DET": {"pitcher": "Jackson Jobe", "confirmed": True}}
+    probable = [{"team": "DET", "pitcher": "Jackson Jobe", "confirmed": True}]
     row = make_row(card, ev, probable_pitchers=probable)
     assert row["independent_model_prob"] == ""
     assert row["projection_model_version"]
@@ -767,8 +768,9 @@ def test_gamelog_so_projection_sets_independent_model_prob():
             "calculated_ev_pct": 0.05,
         }
     ]
-    probable = {
-        "DET": {
+    probable = [
+        {
+            "team": "DET",
             "pitcher": "Jackson Jobe",
             "confirmed": True,
             "pitcher_id": 683242,
@@ -777,7 +779,7 @@ def test_gamelog_so_projection_sets_independent_model_prob():
             "feature_source": "mlb_stats_gamelog",
             "starts": 5,
         }
-    }
+    ]
     row = make_row(card, ev, probable_pitchers=probable)
     assert row["independent_model_prob"] != ""
     assert float(row["independent_model_prob"]) > 0
@@ -819,7 +821,7 @@ def test_failed_explicit_projection_is_not_replaced_by_league_average():
         card,
         ev,
         projections={"o1": projection},
-        probable_pitchers={"DET": {"pitcher": "Jackson Jobe", "confirmed": True}},
+        probable_pitchers=[{"team": "DET", "pitcher": "Jackson Jobe", "confirmed": True}],
     )
     assert row["independent_model_prob"] == ""
     assert "projection_line_mismatch" in row["projection_quality_flags"]
@@ -1515,9 +1517,9 @@ def test_implausible_line_withholds_units():
     card = ev_card(
         line=350.5,
         market_type="PLAYER_PROP",
-        market="HITS",
-        proposition="HITS",
-        market_raw="Hits",
+        market="SO",
+        proposition="STRIKEOUTS",
+        market_raw="Strikeouts",
         player_id="p1",
     )
     ev = [
@@ -2428,6 +2430,79 @@ def test_mlb_team_total_uses_market_alias_when_proposition_is_missing():
     assert row["selection"] == "LAD Team Total OVER 4.5"
 
 
+def test_wnba_first_half_player_prop_rejected_by_candidate_gate():
+    # normalize_player_props keeps a WNBA period prop as market=None,
+    # scope=first_half. The candidate gate must drop it.
+    card = {
+        "headline_side": "OVER",
+        "card_id": "aja-pts-1h",
+        "player": "Aja Wilson",
+        "player_id": "aja-wilson",
+        "market": None,
+        "market_type": "PLAYER_PROP",
+        "market_label": "Aja Wilson - Points 1st Half",
+        "proposition": "POINTS",
+        "scope": "first_half",
+        "team": "LVA",
+        "matchup": "LVA @ NYL",
+        "sides": {"OVER": {"outcome_id": "o-aja-1h", "line": 9.5, "best_odds": -115}},
+    }
+    assert (
+        _resolve_candidate_identity(card, ev_records=[], by_outcome={}, sport="WNBA") is None
+    )
+
+
+def test_mlb_hits_player_prop_rejected_by_candidate_gate():
+    # ALLOWED_MLB_PLAYER_PROPS is SO only. A canonical hits card must not
+    # receive a candidate identity.
+    card = {
+        "headline_side": "OVER",
+        "card_id": "judge-h",
+        "player": "Aaron Judge",
+        "player_id": "aaron-judge",
+        "market": "H",
+        "market_type": "PLAYER_PROP",
+        "market_label": "Aaron Judge - Hits",
+        "proposition": "HITS",
+        "scope": "full_game",
+        "team": "NYY",
+        "matchup": "NYY @ BOS",
+        "sides": {"OVER": {"outcome_id": "o-judge-h", "line": 1.5, "best_odds": -120}},
+    }
+    assert _resolve_candidate_identity(card, ev_records=[], by_outcome={}, sport="MLB") is None
+
+
+def test_full_game_allowed_player_props_still_resolve():
+    wnba = {
+        "headline_side": "OVER",
+        "card_id": "aja-pts",
+        "player": "Aja Wilson",
+        "player_id": "aja-wilson",
+        "market": "PTS",
+        "market_type": "PLAYER_PROP",
+        "proposition": "POINTS",
+        "scope": "full_game",
+        "team": "LVA",
+        "matchup": "LVA @ NYL",
+        "sides": {"OVER": {"outcome_id": "o-aja", "line": 18.5, "best_odds": -115}},
+    }
+    mlb = {
+        "headline_side": "OVER",
+        "card_id": "cole-so",
+        "player": "Gerrit Cole",
+        "player_id": "gerrit-cole",
+        "market": "SO",
+        "market_type": "PLAYER_PROP",
+        "proposition": "STRIKEOUTS",
+        "scope": "full_game",
+        "team": "NYY",
+        "matchup": "NYY @ BOS",
+        "sides": {"OVER": {"outcome_id": "o-cole-so", "line": 6.5, "best_odds": -115}},
+    }
+    assert _resolve_candidate_identity(wnba, ev_records=[], by_outcome={}, sport="WNBA") is not None
+    assert _resolve_candidate_identity(mlb, ev_records=[], by_outcome={}, sport="MLB") is not None
+
+
 def test_period_scoped_team_total_excluded_from_general_candidate_pool():
     # Quarter/period team totals belong exclusively to the dedicated totals
     # pipeline (game_totals.py). Letting them through build_row surfaces them
@@ -3156,10 +3231,10 @@ def test_gore_on_wrong_team_is_fail_closed_flagged():
     # Gore confirmed TEX vs TB, but the card put him on WSH @ LAD.
     # Board B identity failures stay on Board B so they do not occupy the
     # Board A EV quota.
-    probable = {
-        "TEX": {"pitcher": "MacKenzie Gore", "confirmed": True},
-        "WSH": {"pitcher": "Andrew Alvarez", "confirmed": True},
-    }
+    probable = [
+        {"team": "TEX", "pitcher": "MacKenzie Gore", "confirmed": True},
+        {"team": "WSH", "pitcher": "Andrew Alvarez", "confirmed": True},
+    ]
     row = make_row(
         _gore_so_card("WSH", "LAD", "WSH @ LAD"),
         [],
@@ -3175,10 +3250,10 @@ def test_gore_on_wrong_team_is_fail_closed_flagged():
 
 
 def test_board_a_identity_mismatch_is_a_flagged():
-    probable = {
-        "TEX": {"pitcher": "MacKenzie Gore", "confirmed": True},
-        "WSH": {"pitcher": "Andrew Alvarez", "confirmed": True},
-    }
+    probable = [
+        {"team": "TEX", "pitcher": "MacKenzie Gore", "confirmed": True},
+        {"team": "WSH", "pitcher": "Andrew Alvarez", "confirmed": True},
+    ]
     row = make_row(
         _gore_so_card("WSH", "LAD", "WSH @ LAD", board="A"),
         [],
@@ -3209,7 +3284,7 @@ def test_missing_probable_lookup_fail_closes_so_row():
 
 
 def test_gore_matching_confirmed_starter_stays_unflagged():
-    probable = {"TEX": {"pitcher": "MacKenzie Gore", "confirmed": True}}
+    probable = [{"team": "TEX", "pitcher": "MacKenzie Gore", "confirmed": True}]
     row = make_row(
         _gore_so_card("TEX", "TB", "TB @ TEX"),
         [],
@@ -3237,7 +3312,7 @@ def test_so_token_market_label_does_not_unconfirm_confirmed_starter():
         matchup="DET @ PIT",
         event_id="game-1",
     )
-    probable = {"DET": {"pitcher": "Jackson Jobe", "confirmed": True}}
+    probable = [{"team": "DET", "pitcher": "Jackson Jobe", "confirmed": True}]
     row = make_row(card, [], sport="MLB", probable_pitchers=probable)
     assert row is not None
     flags = row["data_quality_flags"].split(";") if row["data_quality_flags"] else []
@@ -3413,8 +3488,8 @@ def test_reconcile_team_total_identity_includes_team():
 
 
 def test_market_label_disambiguates_terse_code():
-    # 'PT' reads as basketball points but is Pitches Thrown; market_label spells it out.
-    card = _ctx_card(
+    # Pitches thrown is outside ALLOWED_MLB_PLAYER_PROPS, so it never reaches the label.
+    pitched = _ctx_card(
         "ATL",
         "STL",
         "ATL @ STL",
@@ -3422,8 +3497,17 @@ def test_market_label_disambiguates_terse_code():
         market_raw="Pitches Thrown",
         market_label="Test Pitcher - Pitches Thrown",
     )
+    assert make_row(pitched, [], sport="MLB") is None
+    card = _ctx_card(
+        "ATL",
+        "STL",
+        "ATL @ STL",
+        market="SO",
+        market_raw="Strikeouts",
+        market_label="Test Pitcher - Strikeouts",
+    )
     row = make_row(card, [], sport="MLB")
-    assert "Pitches Thrown" in row["market_label"]
+    assert "Strikeouts" in row["market_label"]
     assert row["home_away"] == "AWAY"  # ATL is the away token in 'ATL @ STL'
 
 
@@ -3481,7 +3565,7 @@ def test_negative_spread_line_keeps_explicit_sign():
 def test_non_spread_line_is_not_signed():
     # A positive TOTAL/prop line must never gain a '+' — only spread/run-line/
     # puck-line markets carry a signed margin.
-    card = _ctx_card("ATL", "STL", "ATL @ STL", market="TOTAL", market_raw="Total")
+    card = _ctx_card("ATL", "STL", "ATL @ STL", market="SO", market_raw="Strikeouts")
     row = make_row(card, [], sport="MLB")
     assert row["line"] == 6.5  # unchanged float, no sign added
     assert "+" not in row["selection"]
@@ -3616,13 +3700,13 @@ def test_cross_sport_market_flagged_not_dropped():
 
 
 def test_valid_market_not_falsely_flagged():
-    # A real, high-but-plausible MLB line (134.5 pitches thrown) must NOT flag.
-    row = make_row(_dq_card("PITCHES_THROWN", 134.5, market_raw="Pitches Thrown"), [])
+    # A line under the player-prop ceiling must not be flagged implausible.
+    row = make_row(_dq_card("STRIKEOUTS", 134.5, market_raw="Strikeouts"), [])
     assert row["data_quality_flags"] == ""
 
 
 def test_implausible_player_prop_line_flagged():
-    row = make_row(_dq_card("HITS", 999, market_raw="Hits"), [])
+    row = make_row(_dq_card("STRIKEOUTS", 999, market_raw="Strikeouts"), [])
     assert "implausible_line" in row["data_quality_flags"]
 
 

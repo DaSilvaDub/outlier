@@ -165,7 +165,8 @@ def test_missing_config_fails_closed(tmp_path: Path) -> None:
 
 def _passing(**kw) -> promotion.Evidence:
     base = {"n_settled": 2000, "distinct_dates": 80, "calibration_gap": 0.01,
-            "oos_logloss_beats_market": True, "median_clv": 0.002, "fitted_weight": 0.4}  # fmt: skip
+            "oos_logloss_beats_market": True, "median_clv": 0.002, "fitted_weight": 0.4,
+            "n_games": 900, "clv_n": 400, "clv_dates": 60, "clv_coverage": 0.9}  # fmt: skip
     return promotion.Evidence(**{**base, **kw})
 
 
@@ -203,6 +204,33 @@ def test_a_failed_reevaluation_demotes(tmp_path: Path) -> None:
     promotion.evaluate({"team.ML": _passing()}, path)
     promotion.evaluate({"team.ML": _passing(calibration_gap=0.2)}, path)
     assert promotion.status("team.ML", path) == "shadow"
+
+
+def test_evaluate_redecides_every_family_and_drops_one_with_no_settled_rows(
+    tmp_path: Path,
+) -> None:
+    """A later evaluation names only team.SPREAD. team.ML was promoted and is absent
+    from this evidence (no settled rows), so it must return to shadow at weight 0.
+    """
+    path = tmp_path / "p.json"
+    promotion.initialize(path)
+    promotion.evaluate({"team.ML": _passing(fitted_weight=0.2)}, path)
+    assert promotion.status("team.ML", path) == "promoted"
+    assert promotion.model_weight("team.ML", path) == 0.2
+
+    decisions = promotion.evaluate({"team.SPREAD": _passing()}, path)
+    assert set(decisions) == set(promotion.TEAM_FAMILIES)
+    assert decisions["team.ML"]["status"] == "shadow"
+    assert decisions["team.ML"]["model_weight"] == 0.0
+    assert "n_settled" in decisions["team.ML"]["failed_keys"]
+    assert promotion.status("team.ML", path) == "shadow"
+    assert promotion.model_weight("team.ML", path) == 0.0
+    assert promotion.status("team.SPREAD", path) == "promoted"
+    for family in promotion.TEAM_FAMILIES:
+        if family == "team.SPREAD":
+            continue
+        assert promotion.status(family, path) == "shadow"
+        assert promotion.model_weight(family, path) == 0.0
 
 
 def test_unknown_family_is_rejected(tmp_path: Path) -> None:

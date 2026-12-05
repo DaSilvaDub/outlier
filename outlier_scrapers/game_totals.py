@@ -581,7 +581,8 @@ def _starter_flags_for_row(
     kind: str,
     team: str,
     matchup: str,
-    probable_pitchers: dict[str, dict[str, Any]] | None,
+    probable_pitchers: list[dict[str, Any]] | None,
+    game_pk: Any = None,
 ) -> str:
     """Return comma-joined ``STARTER_UNCONFIRMED:<TEAM>`` tokens for any side of
     this total whose probable starting pitcher is not yet confirmed.
@@ -596,12 +597,14 @@ def _starter_flags_for_row(
     """
     if not probable_pitchers:
         return ""
+    from outlier_scrapers.probable_pitchers import resolve_starter
+
     teams = (team,) if kind == TOTAL_KIND_TEAM else _teams_from_matchup(matchup)
     tokens: list[str] = []
     for code in teams:
         if not code:
             continue
-        entry = probable_pitchers.get(code)
+        entry = resolve_starter(probable_pitchers, team=code, game_pk=game_pk)
         if entry is None:
             continue
         if not entry.get("confirmed"):
@@ -616,7 +619,7 @@ def build_totals(
     sport: str,
     kind: str,
     now: datetime | None = None,
-    probable_pitchers: dict[str, dict[str, Any]] | None = None,
+    probable_pitchers: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build projection rows for one totals stream (game or team)."""
     if kind not in (TOTAL_KIND_GAME, TOTAL_KIND_TEAM):
@@ -869,6 +872,8 @@ def build_totals(
 
         hard_flags = [f for f in flags if f not in SOFT_QUALITY_FLAGS]
         has_soft_flag = any(f in SOFT_QUALITY_FLAGS for f in flags)
+        raw_units = sizing.recommended_units_pre_news if sizing is not None else None
+        positive_units = raw_units is not None and raw_units > 0
         actionable = (
             "true"
             if (
@@ -881,6 +886,7 @@ def build_totals(
                 and not hard_flags
                 and not push_blocked
                 and fair_total is not None
+                and positive_units
             )
             else "false"
         )
@@ -904,13 +910,13 @@ def build_totals(
                 quality_flags = "NON_BRACKETING_LADDER"
 
         recommended_units: float | str = ""
-        if actionable == "true" and sizing is not None:
-            recommended_units = sizing.recommended_units_pre_news or 0.0
-            if has_soft_flag and recommended_units:
+        if actionable == "true" and raw_units is not None and raw_units > 0:
+            recommended_units = raw_units
+            if has_soft_flag:
                 recommended_units = round(recommended_units * SOFT_FLAG_UNITS_DISCOUNT, 4)
         shadow_recommended_units: float | str = ""
-        if shadow_actionable == "true" and sizing is not None:
-            shadow_recommended_units = sizing.recommended_units_pre_news or 0.0
+        if shadow_actionable == "true" and raw_units is not None and raw_units > 0:
+            shadow_recommended_units = raw_units
 
         side_for_selection = best_side or "OVER"
         label = "Total O/U" if total_kind == "game" else "Team Total"
@@ -970,7 +976,11 @@ def build_totals(
                 "money_pct": cand.get("money_pct") or "",
                 "injury_flags": cand.get("injury_flags") or "",
                 "starter_flags": _starter_flags_for_row(
-                    kind=kind, team=team, matchup=matchup, probable_pitchers=probable_pitchers
+                    kind=kind,
+                    team=team,
+                    matchup=matchup,
+                    probable_pitchers=probable_pitchers,
+                    game_pk=identity.get("game_pk"),
                 ),
                 "research_leverage": cand.get("research_leverage")
                 or _research_leverage(prop, scope, sport),
@@ -997,7 +1007,7 @@ def build_game_totals(
     *,
     sport: str,
     now: datetime | None = None,
-    probable_pitchers: dict[str, dict[str, Any]] | None = None,
+    probable_pitchers: list[dict[str, Any]] | None = None,
     alt_team_totals_rows: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build projection rows for game totals only (GAMELINE / TOTAL)."""
@@ -1161,7 +1171,7 @@ def build_team_totals(
     *,
     sport: str,
     now: datetime | None = None,
-    probable_pitchers: dict[str, dict[str, Any]] | None = None,
+    probable_pitchers: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build projection rows for sport-aware full-game TEAM_PROP totals."""
     return build_totals(

@@ -4,7 +4,9 @@ import gzip
 import json
 import random
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -42,6 +44,19 @@ RETRYABLE_STATUS_CODES = {403, 429, 500, 502, 503, 504}
 MAX_PROP_PAGES = 60
 TOKEN_PARAM_CANDIDATES = ("pageToken", "nextPageToken", "page_token")
 NUMBER_PARAM_CANDIDATES = ("pageNumber", "page", "pageNo", "page_number")
+
+# EV+ feed. Verified live 2026-11-28 (docs/popular_ev_api_map.md): the path carries no league
+# and no query param filters by league (league/leagueId/leagues/leagueIds were all ignored).
+POSITIVE_EV_PATH = "/sportsdata/marketOpportunities/positiveEV"
+# Arbitrage tab. Same shape of problem: no params, every league in one list, and a league
+# param is ignored by the server (verified live 2026-11-28, docs/popular_ev_api_map.md §7).
+ARBITRAGE_PATH = "/sportsdata/marketOpportunities/arbitrage"
+# Keys seen in every opportunity's ``calculatedEV``. Passing one as ``devigMethod`` keeps only
+# that key and drops opportunities under +1% EV; an unknown value returns HTTP 502, which this
+# client treats as retryable, so values are validated before any request is made.
+DEVIG_METHODS = frozenset(
+    {"MULTIPLICATIVE", "ADDITIVE", "POWER", "SHIN", "PROBIT", "WORSTCASE", "AVERAGE"}
+)
 
 
 def _as_int(value: Any) -> int | None:
@@ -122,13 +137,19 @@ class OutlierApiClient:
         self,
         *,
         storage_state: dict[str, Any] | None = None,
+        session_path: Path | None = None,
         opener: Callable[..., Any] = urlopen,
         retry_policy: RetryPolicy | None = None,
         max_retries: int | None = None,
         timeout: int | None = None,
         base_url: str = API_BASE_URL,
     ) -> None:
+        if session_path is not None:
+            if storage_state is not None:
+                raise ValueError("Specify either a saved session path or a storage state.")
+            storage_state = json.loads(session_path.read_text(encoding="utf-8"))
         self.storage_state = storage_state if storage_state is not None else load_storage_state()
+        self._session_path = session_path
         self.opener = opener
         default_policy = RetryPolicy()
         self.retry_policy = retry_policy or RetryPolicy(
@@ -148,13 +169,33 @@ class OutlierApiClient:
     def url_for(self, path: str) -> str:
         return path if path.startswith("http") else f"{self.base_url}{path}"
 
+    def _renew_expiring_session(self, headers: dict[str, str]) -> dict[str, str]:
+        from outlier_nfl.session import SessionRefreshError, refresh_saved_session, token_needs_refresh
+
+        path = self._session_path
+        token = headers.get("Authorization", "").removeprefix("Bearer ")
+        if path is None or not token_needs_refresh(token):
+            return headers
+        try:
+            _, self.storage_state = refresh_saved_session(
+                path, token, opener=self.opener, timeout=self.timeout
+            )
+        except SessionRefreshError:
+            raise AuthRequiredError(
+                "Saved Outlier session expired and could not be renewed. Sign in again."
+            ) from None
+        return build_api_headers(self.storage_state)
+
     def fetch_json(self, path: str) -> dict[str, Any]:
         url = self.url_for(path)
         policy = self.retry_policy
         last_error: Exception | None = None
         
         for attempt in range(1, policy.max_retries + 1):
-            request = Request(url, headers=build_api_headers(self.storage_state))
+            headers = build_api_headers(self.storage_state)
+            if self._session_path is not None:
+                headers = self._renew_expiring_session(headers)
+            request = Request(url, headers=headers)
             start_time = time.monotonic()
             
             try:
@@ -351,6 +392,98 @@ class OutlierApiClient:
     def fetch_team_injuries(self, league: str, team_id: str) -> dict[str, Any]:
         token = league.strip().upper()
         return self.fetch_json(f"/sportsdata/leagues/{token}/teams/{team_id}/injuries")
+
+    def fetch_popular_bets(self, league: str) -> dict[str, Any]:
+        """The app's Popular tab: ``{"etag", "content": {"leagueId", "lastUpdated", "bets"}}``.
+
+        Returned unchanged. Each bet is a ``playerProps``-shaped outcome plus ``uniqueUsers`` and
+        ``activityCounts``. Live 2026-11-28: NFL returned exactly 100 distinct bets sorted by
+        ``uniqueUsers``, with no page token and ``limit``/``pageSize`` ignored, so treat 100 as a
+        server-side top-N cap rather than the full set.
+        """
+        token = league.strip().upper()
+        return self.fetch_json(f"/sportsdata/leagues/{token}/popularBets")
+
+    def fetch_positive_ev(
+        self,
+        *,
+        req_books: Sequence[str] | None = None,
+        weights: Sequence[float] | None = None,
+        min_books: int | None = None,
+        devig_method: str | None = None,
+        league: str | None = None,
+    ) -> dict[str, Any]:
+        """The app's EV+ tab: ``{"opportunities": [...]}`` across every league.
+
+        ``req_books`` are the reference (sharp) books and ``weights`` their blend weights, one per
+        book (the server rejects ``weights`` without ``reqBooks`` and a count mismatch with 400).
+        Without ``devig_method`` every opportunity is returned with all seven ``calculatedEV``
+        methods, including non-positive ones; with it, only opportunities at or above 1% EV under
+        that method. ``league`` is applied here, after the fetch, because the server ignores it.
+        """
+        query = _positive_ev_query(req_books, weights, min_books, devig_method)
+        payload = self.fetch_json(POSITIVE_EV_PATH + (f"?{query}" if query else ""))
+        return _filter_opportunities_by_league(payload, league)
+
+    def fetch_arbitrage(self, *, league: str | None = None) -> dict[str, Any]:
+        """The app's Arbitrage tab: ``{"opportunities": [...]}`` across every league.
+
+        Each opportunity has ``percent`` (the guaranteed return), the ``event``, and two ``bets``
+        legs with ``stake``/``profit`` and the book to place each at. The endpoint takes no
+        params and ignores a league param, so ``league`` is applied here after the fetch.
+        """
+        return _filter_opportunities_by_league(self.fetch_json(ARBITRAGE_PATH), league)
+
+
+def _filter_opportunities_by_league(
+    payload: dict[str, Any], league: str | None
+) -> dict[str, Any]:
+    """Keep only ``opportunities`` rows for ``league``; a copy, never mutating ``payload``."""
+    if league is None:
+        return payload
+    token = league.strip().upper()
+    kept = [
+        row
+        for row in payload.get("opportunities") or []
+        if isinstance(row, dict) and str(row.get("leagueId") or "").upper() == token
+    ]
+    return {**payload, "opportunities": kept}
+
+
+def _positive_ev_query(
+    req_books: Sequence[str] | None,
+    weights: Sequence[float] | None,
+    min_books: int | None,
+    devig_method: str | None,
+) -> str:
+    """Validate positiveEV params and encode them; raises ValueError before any request."""
+    parts: list[str] = []
+    books: list[str] = []
+    if req_books is not None:
+        books = [str(book).strip().upper() for book in req_books]
+        if not books or not all(books):
+            raise ValueError("req_books must be a non-empty sequence of non-blank book ids")
+        parts.append("reqBooks=" + quote(",".join(books), safe=","))
+    if weights is not None:
+        if not books:
+            raise ValueError("weights requires req_books (the server answers 400 otherwise)")
+        if len(weights) != len(books):
+            raise ValueError("weights must have exactly one entry per req_books entry")
+        if any(weight <= 0 for weight in weights):
+            raise ValueError("weights must all be positive (the server rejects 0)")
+        parts.append("weights=" + quote(",".join(f"{weight:g}" for weight in weights), safe=","))
+    if min_books is not None:
+        if min_books < 1:
+            raise ValueError("min_books must be at least 1")
+        parts.append(f"minBooks={int(min_books)}")
+    if devig_method is not None:
+        method = devig_method.strip().upper()
+        if method not in DEVIG_METHODS:
+            raise ValueError(
+                f"devig_method must be one of {sorted(DEVIG_METHODS)}, got {devig_method!r}"
+            )
+        parts.append(f"devigMethod={method}")
+    return "&".join(parts)
 
 
 def _safe_http_error_message(exc: HTTPError, url: str) -> str:

@@ -16,9 +16,13 @@ from outlier_nfl.best_bets import (
     PROVISIONAL,
     REJECTED,
     STALE,
+    UPGRADE_B_GATES,
     VALIDATED,
     VERIFIED,
     TraceInputs,
+    _best_book,
+    _f,
+    _price,
     american_to_decimal,
     build_best_bets,
     merge_payloads,
@@ -29,6 +33,7 @@ from outlier_nfl.snapshots import (
     append_snapshot,
     load_snapshots,
     movement_index,
+    prop_key,
     snapshot_path,
     week_start,
 )
@@ -49,17 +54,17 @@ def _prop(position: str = "OVER", odds: int = -110, implied: float = 52.381, **k
         "opponent": "DAL",
         "player_name": "A.J. Brown",
         "player_id": "p1",
-        "market": "REC_YDS",
-        "market_raw": "Receiving Yards",
+        "market": "REC",
+        "market_raw": "Receptions",
         "position": position,
-        "line": 70.5,
+        "line": 5.5,
         "books": [{"book": "DraftKings", "odds": odds, "odds_raw": str(odds)}],
         "best_odds": odds,
         "implied_probability": implied,
         "l5_hit_rate": 0.8,
-        "l10_hit_rate": 0.7,
+        "l10_hit_rate": 0.8,
         "l20_hit_rate": None,
-        "season_hit_rate": 0.65,
+        "season_hit_rate": 0.75,
         "scope": "full_game",
         "is_consensus_line": True,
         "confidence_tier": "TIER_2_STRONG",
@@ -87,14 +92,14 @@ def _external():
     return records
 
 
-def _movement(open_line=69.5, last_line=72.5, snapshots=2):
+def _movement(open_line=5.5, last_line=5.5, snapshots=2, open_implied=50.0, last_implied=52.4):
     from outlier_nfl.snapshots import prop_key
 
     return {
         prop_key(_prop()): {
             "snapshots": snapshots, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": open_line,
-            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
-            "last_line": last_line, "last_odds": -110, "last_implied": 52.4,
+            "open_odds": -100, "open_implied": open_implied, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": last_line, "last_odds": -110, "last_implied": last_implied,
         }
     }
 
@@ -120,6 +125,50 @@ def _inputs(props=None, run_date=GAME_DAY, movement=None, inactive=None, **kw):
 
 def _pick(payload, position="OVER"):
     return next(p for p in payload["picks"] if p["position"] == position)
+
+
+def test_card_with_provisional_rows_reports_no_bet():
+    payload = build_best_bets(_inputs(run_date="2026-10-02"))
+    assert payload["counts"][PROVISIONAL] > 0
+
+    report = render_best_bets_markdown(payload, title="NFL card")
+
+    assert "**NO BET** | Total stake 0.00% of bankroll" in report
+    sections = report.split("## Provisional research (zero stake)")
+    assert "## Validated card\n\nNo validated picks." in sections[0]
+    assert "A.J. Brown" not in sections[0]
+    assert "| 0.00% |" in sections[1]
+
+
+def test_card_totals_all_validated_stakes_even_when_display_is_limited():
+    payload = build_best_bets(_inputs())
+    approved = _pick(payload)
+    assert approved["verdict"] == VALIDATED
+    approved["stake_fraction"] = 0.003
+    research = {**approved, "verdict": PROVISIONAL, "player_name": "Research player"}
+    approved_second = {**approved, "rank": 2, "player_name": "Second validated player"}
+    payload["picks"] = [research, approved, approved_second]
+    payload["counts"] = {VALIDATED: 2, PROVISIONAL: 1, REJECTED: 0}
+
+    report = render_best_bets_markdown(payload, title="NFL card", limit=1)
+
+    assert "**BET** | Total stake 0.60% of bankroll" in report
+    assert "| 0.30% |" in report
+    assert "Second validated player" not in report
+    assert "Research player" not in report
+
+    approved["stake_fraction"] = approved_second["stake_fraction"] = 0.0
+    report = render_best_bets_markdown(payload, title="NFL card")
+    assert "**NO BET** | Total stake 0.00% of bankroll" in report
+    validated_section, research_section = report.split("## Provisional research (zero stake)")
+    assert "Second validated player" in validated_section
+    assert "Research player" not in validated_section
+    assert "| 0.00% |" in research_section.split("## Candidate traces")[0]
+
+    approved["stake_fraction"] = 0.00001
+    report = render_best_bets_markdown(payload, title="NFL card")
+    assert "**BET** | Total stake <0.01% of bankroll" in report
+    assert "| <0.01% |" in report
 
 
 def test_fully_traced_pick_validates_on_game_day():
@@ -186,6 +235,64 @@ def test_no_edge_at_price_rejects():
     assert pick["verdict"] == REJECTED
 
 
+def _by_line(*rows):
+    return {prop_key(row) + (_f(row.get("line")),): row for row in rows}
+
+
+def test_mixed_board_prices_stakes_and_grades_at_the_regulated_book():
+    """PrizePicks -137 must not outrank DraftKings -250. Model 0.62, under -110."""
+    over = _prop(
+        odds=-137,
+        implied=57.806,
+        books=[
+            {"book": "PrizePicks", "odds": -137, "odds_raw": "-137"},
+            {"book": "DraftKings", "odds": -250, "odds_raw": "-250"},
+        ],
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.62, _by_line(over, under))
+    evidence = pillar.evidence
+    assert evidence["best_odds"] == -250
+    assert evidence["decimal"] == 1.4
+    assert evidence["implied"] == 0.7143
+    assert evidence["devig"] == "two_sided"
+    assert evidence["fair_p"] == 0.5769
+    assert evidence["edge"] == 0.0431
+    assert evidence["ev_per_unit"] == -0.132
+    assert evidence["stake_if_validated"] == 0.0
+    assert pillar.status == CONTRADICTS
+    assert "no positive expected return at the quoted price" in pillar.notes
+    assert _best_book(over) == "DraftKings"
+
+    pick = _pick(build_best_bets(_inputs(props=[over, under])))
+    assert pick["best_odds"] == -250
+    assert pick["best_book"] == "DraftKings"
+    assert pick["pillars"]["price"]["status"] == CONTRADICTS
+    assert pick["pillars"]["price"]["evidence"]["stake_if_validated"] == 0.0
+    assert pick["edge"] == pick["pillars"]["price"]["evidence"]["edge"]
+    assert pick["ev_per_unit"] == pick["pillars"]["price"]["evidence"]["ev_per_unit"]
+    assert pick["verdict"] == REJECTED
+    assert pick["stake_fraction"] == 0.0
+
+
+def test_prizepicks_only_board_stays_estimated_under_the_dfs_cap():
+    """No regulated quote: keep the PrizePicks price and the pick'em cap."""
+    over = _prop(
+        odds=-137,
+        implied=57.806,
+        books=[{"book": "PrizePicks", "odds": -137, "odds_raw": "-137"}],
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.62, _by_line(over, under))
+    assert pillar.evidence["devig"] == "two_sided"
+    assert pillar.evidence["best_odds"] == -137
+    assert pillar.evidence["edge"] == 0.0954
+    assert pillar.evidence["stake_if_validated"] == 0.02
+    assert pillar.status == ESTIMATED
+    assert any("DFS pick'em" in note for note in pillar.notes)
+    assert _best_book(over) == "PrizePicks"
+
+
 def test_one_sided_price_is_estimated_not_verified():
     pick = _pick(build_best_bets(_inputs(props=[_prop()])))
     assert pick["pillars"]["price"]["status"] == ESTIMATED
@@ -219,7 +326,8 @@ def test_weather_signal_flows_once_and_misnamed_market_is_orphaned():
              "reason": "wind", "confidence": "HIGH", "volume_adjustment": -0.10},
         ],
     }]
-    payload = build_best_bets(_inputs(scripts=scripts))
+    props = [_prop(market="REC_YDS", line=70.5), _prop("UNDER", market="REC_YDS", line=70.5)]
+    payload = build_best_bets(_inputs(props=props, scripts=scripts))
     over = _pick(payload)
     weather = over["pillars"]["injury_weather"]
     assert [s["tag"] for s in weather["evidence"]["signals"]] == ["WEATHER_WIND_HIGH"]
@@ -263,7 +371,8 @@ def test_regression_signal_counts_in_historical_pillar_only():
              "volume_adjustment": 0.15},
         ],
     }]
-    over = _pick(build_best_bets(_inputs(scripts=scripts)))
+    props = [_prop(market="REC_YDS", line=70.5), _prop("UNDER", market="REC_YDS", line=70.5)]
+    over = _pick(build_best_bets(_inputs(props=props, scripts=scripts)))
     assert over["pillars"]["historical"]["evidence"]["overridden_signals"] == [
         "OVERRIDDEN_MATCHUP_COVERAGE_LEAK"
     ]
@@ -430,7 +539,7 @@ def test_run_week_forwards_reports_dir_to_each_slate_run(tmp_path, monkeypatch):
 
 def test_trace_failure_removes_stale_card_and_weekly_run_fails(tmp_path, monkeypatch):
     import outlier_nfl.pipeline as pipeline_mod
-    from outlier_nfl.weekly import run_week
+    from outlier_nfl.weekly import RequiredStageError, run_week
 
     normalized = tmp_path / "NFL" / "normalized"
     normalized.mkdir(parents=True)
@@ -464,7 +573,7 @@ def test_trace_failure_removes_stale_card_and_weekly_run_fails(tmp_path, monkeyp
     assert "trace exploded" in summary["best_bets_error"]
     assert not stale_latest.exists()
     events = json.loads((FIXTURES_DIR / "schedule.json").read_text(encoding="utf-8"))["events"]
-    with pytest.raises(RuntimeError, match="trace exploded"):
+    with pytest.raises(RequiredStageError, match="best_bets=FAILED"):
         run_week(pipeline, date(2026, 9, 13), events=events, offline_fixtures_dir=FIXTURES_DIR,
                  reports_dir=tmp_path / "reports")
 
@@ -591,19 +700,19 @@ def test_zero_hit_rate_longshot_td_is_rejected_not_validated():
 def test_same_player_correlation_guard_caps_one_validated_pick_per_player():
     from outlier_nfl.snapshots import prop_key
 
-    p1_over = _prop(market="REC_YDS", line=70.5, odds=-110, implied=52.381)
-    p1_under = _prop("UNDER", market="REC_YDS", line=70.5, odds=-110, implied=52.381)
+    p1_over = _prop(market="TARGETS", line=7.5, odds=-110, implied=52.381)
+    p1_under = _prop("UNDER", market="TARGETS", line=7.5, odds=-110, implied=52.381)
     p2_over = _prop(market="REC", line=5.5, odds=-110, implied=52.381)
     p2_under = _prop("UNDER", market="REC", line=5.5, odds=-110, implied=52.381)
     movement = {
         prop_key(p1_over): {
-            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 69.5,
-            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
-            "last_line": 72.5, "last_odds": -110, "last_implied": 52.4,
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 7.5,
+            "open_odds": -100, "open_implied": 50.0, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": 7.5, "last_odds": -110, "last_implied": 52.4,
         },
         prop_key(p2_over): {
-            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 4.5,
-            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 5.5,
+            "open_odds": -100, "open_implied": 50.0, "last_taken_at": "2026-10-04T14:30:00Z",
             "last_line": 5.5, "last_odds": -110, "last_implied": 52.4,
         },
     }
@@ -617,3 +726,241 @@ def test_same_player_correlation_guard_caps_one_validated_pick_per_player():
     assert len(provisional_same) == 1
     assert "correlation:CORRELATED_SAME_PLAYER" in provisional_same[0]["gaps"]
 
+
+# --- Upgrade B win-rate gates & bug fixes -----------------------------------
+
+
+def test_line_move_chase_caps_at_provisional_instead_of_boosting():
+    """Chasing a line that already moved >=0.5 toward our side must not validate or boost."""
+    pick = _pick(build_best_bets(_inputs(movement=_movement(open_line=4.5, last_line=5.5))))
+    mkt = pick["pillars"]["market"]
+    assert mkt["status"] == ESTIMATED
+    assert mkt["delta"] == 0.0
+    assert mkt["evidence"]["line_move_chase"] is True
+    assert pick["verdict"] == PROVISIONAL
+    assert pick["stake_fraction"] == 0.0
+
+
+def test_price_move_only_on_stable_line_verifies_and_boosts():
+    """Price-only steam on an unmoved line earns VERIFIED + positive delta."""
+    pick = _pick(build_best_bets(_inputs(movement=_movement(open_line=5.5, last_line=5.5, open_implied=50.0, last_implied=52.4))))
+    mkt = pick["pillars"]["market"]
+    assert mkt["status"] == VERIFIED
+    assert mkt["delta"] == pytest.approx(0.01)
+    assert pick["verdict"] == VALIDATED
+
+
+def test_sub_one_percent_implied_move_stays_in_percentage_points():
+    """0.99 -> 0.50 is -0.49 pts, the same unit as 52.00 -> 52.49."""
+    longshot = _pick(build_best_bets(_inputs(movement=_movement(open_implied=0.99, last_implied=0.50))))
+    ordinary = _pick(build_best_bets(_inputs(movement=_movement(open_implied=52.00, last_implied=52.49))))
+    assert longshot["pillars"]["market"]["evidence"]["implied_move_pts"] == -0.49
+    assert ordinary["pillars"]["market"]["evidence"]["implied_move_pts"] == 0.49
+    assert longshot["pillars"]["market"]["status"] == VERIFIED
+    assert ordinary["pillars"]["market"]["status"] == VERIFIED
+    assert longshot["verdict"] == ordinary["verdict"] == VALIDATED
+
+
+@pytest.mark.parametrize(
+    ("rates", "expected_token"),
+    [
+        ({"l5_hit_rate": 0.4, "l10_hit_rate": 0.8, "season_hit_rate": 0.8}, "L5"),
+        ({"l5_hit_rate": 0.8, "l10_hit_rate": 0.6, "season_hit_rate": 0.8}, "L10"),
+        ({"l5_hit_rate": 0.8, "l10_hit_rate": 0.8, "season_hit_rate": 0.6}, "season"),
+    ],
+)
+def test_multi_window_convergence_caps_cooling_or_weak_season_at_provisional(rates, expected_token):
+    props = [_prop(**rates), _prop("UNDER")]
+    pick = _pick(build_best_bets(_inputs(props=props)))
+    hist = pick["pillars"]["historical"]
+    assert hist["status"] == ESTIMATED
+    assert any(expected_token in note for note in hist["notes"])
+    assert pick["verdict"] == PROVISIONAL
+
+
+def test_market_prior_beta_shrinkage_uses_real_games_played():
+    """Standard -110 prop uses market_prior (kappa=12) and real usage_games, not Laplace(a=2)."""
+    pick = _pick(build_best_bets(_inputs()))
+    hist_ev = pick["pillars"]["historical"]["evidence"]
+    assert hist_ev["shrink_method"] == "market_prior"
+    assert hist_ev["shrink_kappa"] == 12.0
+    assert hist_ev["games_played_effective"] == 3
+    # With emp ~0.785, n=3, prior=0.5, kappa=12 -> base_p = (0.785*3 + 6) / 15 = 0.557 (not ~0.714 Laplace!)
+    assert 0.53 < pick["base_p"] < 0.60
+
+
+@pytest.mark.parametrize(
+    "bad_odds, bad_imp, opp_odds, opp_imp",
+    [(145, 40.82, -175, 63.64), (-180, 64.29, 150, 40.0)],
+)
+def test_odds_outside_validated_band_capped_at_provisional(bad_odds, bad_imp, opp_odds, opp_imp):
+    props = [
+        _prop(odds=bad_odds, implied=bad_imp, l5_hit_rate=0.95, l10_hit_rate=0.95, season_hit_rate=0.95),
+        _prop("UNDER", odds=opp_odds, implied=opp_imp),
+    ]
+    usage = [{"player": "A.J. Brown", "team": "PHI", "games": 10, "target_share": 0.27,
+              "carry_share": 0.0, "targets_pg": 9.0, "carries_pg": 0.0}]
+    pick = _pick(build_best_bets(_inputs(props=props, usage_players=usage)))
+    assert pick["pillars"]["price"]["evidence"]["ev_at_quote_positive"] is True
+    assert pick["pillars"]["price"]["status"] == ESTIMATED
+    assert any("outside validated band" in n for n in pick["pillars"]["price"]["notes"])
+    assert pick["verdict"] == PROVISIONAL
+
+
+@pytest.mark.parametrize("mkt", ["REC_YDS", "PASS_YDS", "RUSH_YDS", "RUSH_REC_YDS", "PASS_RUSH_YDS"])
+def test_continuous_yardage_over_capped_at_provisional(mkt):
+    over = _prop(market=mkt, line=65.5, l5_hit_rate=0.9, l10_hit_rate=0.9, season_hit_rate=0.9)
+    under = _prop("UNDER", market=mkt, line=65.5)
+    pillar = _price(over, 0.72, _by_line(over, under))
+    assert pillar.status == ESTIMATED
+    assert any("continuous yardage OVER" in n for n in pillar.notes)
+
+
+def test_continuous_yardage_under_still_validates():
+    from outlier_nfl.snapshots import prop_key
+
+    over = _prop("OVER", market="REC_YDS", line=70.5, l5_hit_rate=0.2, l10_hit_rate=0.2, season_hit_rate=0.2)
+    under = _prop("UNDER", market="REC_YDS", line=70.5, l5_hit_rate=0.8, l10_hit_rate=0.8, season_hit_rate=0.8)
+    movement = {
+        prop_key(under): {
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 70.5,
+            "open_odds": -100, "open_implied": 50.0, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": 70.5, "last_odds": -110, "last_implied": 52.4,
+        }
+    }
+    pick = _pick(build_best_bets(_inputs(props=[over, under], movement=movement)), "UNDER")
+    assert pick["pillars"]["price"]["status"] == VERIFIED
+    assert pick["verdict"] == VALIDATED
+
+
+def test_int_market_negates_opponent_pass_epa_sign():
+    """Bad pass defense (+pass_epa_z) must reduce INT OVER probability, not boost it."""
+    int_over = _prop(player_name="Jalen Hurts", player_id="qb1", market="INT", position="OVER", line=0.5)
+    int_under = _prop(player_name="Jalen Hurts", player_id="qb1", market="INT", position="UNDER", line=0.5)
+    ext = _external() + [
+        {"source": "ngs", "kind": "passing", "week": w, "player": "Jalen Hurts", "team": "PHI", "attempts": 30}
+        for w in (1, 2, 3)
+    ]
+    payload = build_best_bets(_inputs(props=[int_over, int_under], external_metrics=ext))
+    over = _pick(payload, "OVER")
+    under = _pick(payload, "UNDER")
+    # DAL has +pass_epa_z (bad pass defense): OVER INT gets negative delta, UNDER INT gets positive delta
+    assert over["pillars"]["matchup"]["evidence"]["epa_sign_inverted"] is True
+    assert over["pillars"]["matchup"]["evidence"]["epa_delta"] < 0
+    assert under["pillars"]["matchup"]["evidence"]["epa_delta"] > 0
+
+
+def test_opportunity_role_surge_contradicts_under():
+    """A >=1.5x recent usage surge must reject UNDER picks symmetrically to role_collapse on OVER."""
+    ext = [r for r in _external() if not (r.get("source") == "ngs" and r.get("player") == "A.J. Brown")]
+    for week, targets in ((1, 4), (2, 5), (3, 14)):  # avg=7.67, last=14 >= 1.5*7.67
+        ext.append({"source": "ngs", "kind": "receiving", "week": week, "player": "A.J. Brown",
+                    "team": "PHI", "targets": targets, "avg_separation": 3.0})
+    under = _prop("UNDER", l5_hit_rate=0.8, l10_hit_rate=0.8, season_hit_rate=0.8)
+    over = _prop("OVER", l5_hit_rate=0.2, l10_hit_rate=0.2, season_hit_rate=0.2)
+    pick = _pick(build_best_bets(_inputs(props=[over, under], external_metrics=ext)), "UNDER")
+    assert pick["pillars"]["opportunity"]["evidence"]["role_surge"] is True
+    assert pick["pillars"]["opportunity"]["status"] == CONTRADICTS
+    assert pick["verdict"] == REJECTED
+
+
+def test_opportunity_thin_sample_caps_at_provisional():
+    """Fewer than 3 games of NGS/usage history caps opportunity at ESTIMATED."""
+    ext = [r for r in _external() if not (r.get("source") == "ngs" and r.get("player") == "A.J. Brown")]
+    ext.append({"source": "ngs", "kind": "receiving", "week": 1, "player": "A.J. Brown",
+                "team": "PHI", "targets": 9, "avg_separation": 3.2})
+    usage = [{"player": "A.J. Brown", "team": "PHI", "games": 1, "target_share": 0.25,
+              "carry_share": 0.0, "targets_pg": 9.0, "carries_pg": 0.0}]
+    pick = _pick(build_best_bets(_inputs(external_metrics=ext, usage_players=usage)))
+    assert pick["pillars"]["opportunity"]["status"] == ESTIMATED
+    assert pick["verdict"] == PROVISIONAL
+
+
+def test_exchange_vs_retail_gap_filter_h_caps_outlier_exchange():
+    """Exchange quote >4.5 implied pts better than retail median is capped at PROVISIONAL."""
+    over = _prop(
+        odds=130,
+        implied=43.48,
+        books=[
+            {"book": "Novig", "odds": 130, "odds_raw": "+130"},
+            {"book": "DraftKings", "odds": -110, "odds_raw": "-110"},
+            {"book": "FanDuel", "odds": -112, "odds_raw": "-112"},
+        ],
+        l5_hit_rate=0.9,
+        l10_hit_rate=0.9,
+        season_hit_rate=0.9,
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.70, _by_line(over, under))
+    assert pillar.evidence["exchange_retail_gap_pts"] > 4.5
+    assert pillar.status == ESTIMATED
+    assert any("Filter H" in n for n in pillar.notes)
+
+
+def test_audit_records_upgrade_b_gates_and_stake_mode():
+    payload = build_best_bets(_inputs())
+    audit = payload["audit"]["upgrade_b"]
+    assert audit["enabled_gates"] == list(UPGRADE_B_GATES)
+    assert audit["stake_mode"] == "kelly"
+    assert "audit_rules" not in payload["audit"]
+
+
+def test_publication_checks_hold_affected_rows_and_cap_exposure():
+    from outlier_nfl.best_bets import TraceInputs, apply_publication_checks
+
+    def pick(event, player, scope="full_game"):
+        return {
+            "verdict": "VALIDATED", "gaps": [], "event_id": event,
+            "event_starts_at": "2026-11-27T20:00:00Z", "player_name": player,
+            "scope": scope, "market": "REC", "position": "OVER",
+            "best_book": "HARDROCK", "best_odds": -110, "final_p": 0.60,
+            "ev_per_unit": 0.14, "stake_fraction": 0.005, "kelly_stake_fraction": 0.01,
+        }
+
+    unsupported = pick("den-pit", "Independent Player", "first_half")
+    update = pick("den-pit", "Independent Player")
+    remaining = [pick(event, name) for event in ("den-pit", "other")
+                 for name in ("Able", "Baker", "Clark", "Davis", "Evans", "Ford")]
+    picks = [unsupported, update, *remaining]
+    apply_publication_checks(picks, TraceInputs(
+        props=[], run_date="2026-11-27", publication_capture_utc="2026-11-27T19:55:00Z",
+    ))
+    assert unsupported["gaps"] == ["publication:UNSUPPORTED_SETTLEMENT_SCOPE"]
+    assert unsupported["stake_fraction"] == 0
+    assert update["stake_fraction"] == 0.005
+    assert sum(p["stake_fraction"] for p in picks if p["event_id"] == "den-pit") == 0.015
+    assert sum(p["stake_fraction"] for p in picks) == pytest.approx(0.03)
+
+    post_kickoff = pick("den-pit", "Independent Player")
+    apply_publication_checks([post_kickoff], TraceInputs(
+        props=[], run_date="2026-11-27", publication_capture_utc="2026-11-27T20:00:00Z",
+    ))
+    assert post_kickoff["gaps"] == ["publication:PRE_GAME_CAPTURE_REQUIRED"]
+    assert post_kickoff["stake_fraction"] == 0
+
+
+def test_publication_evidence_is_scoped_to_player_and_exact_price():
+    from datetime import datetime, timezone
+
+    from outlier_nfl.best_bets import _publication_evidence_holds
+
+    decision = datetime(2026, 11, 27, 19, 55, tzinfo=timezone.utc)
+    pick = {
+        "event_id": "den-pit", "team": "PIT", "player_id": "warren",
+        "market": "REC", "position": "OVER", "scope": "full_game",
+        "line": 1.5, "best_book": "HARDROCK", "best_odds": -110,
+    }
+    provenance = {
+        "observed_at": "2026-11-27T19:50:00Z", "expires_at": "2026-11-27T20:00:00Z",
+        "source": "fixture",
+    }
+    active = {**pick, **provenance, "status": "active"}
+    quote = {**pick, **provenance}
+    evidence = {"availability": [active], "quotes": [quote]}
+    assert _publication_evidence_holds(pick, evidence, decision) is None
+    evidence["availability"].append({**active, "player_id": "pittman", "status": "inactive"})
+    assert _publication_evidence_holds(pick, evidence, decision) is None
+    evidence["quotes"].append({**quote, "best_odds": -120})
+    assert _publication_evidence_holds(pick, evidence, decision) == "publication:EXACT_PRICE_UNVERIFIED"
+    evidence["availability"].append({**active, "status": "inactive"})
+    assert _publication_evidence_holds(pick, evidence, decision) == "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"

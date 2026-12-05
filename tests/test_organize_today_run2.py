@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
+import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
@@ -483,3 +484,65 @@ def test_generate_playable_props_empty_disclaimer_when_no_fallbacks(tmp_path: Pa
     content = md_file.read_text(encoding="utf-8")
     assert "*No qualifying alternate team total fallbacks identified for current slate.*" in content
 
+
+
+def test_reachable_out_dirs_keeps_destinations_without_a_drive(tmp_path: Path, capsys):
+    dirs = [tmp_path / "desktop_today", tmp_path / "drive_today"]
+
+    assert org.reachable_out_dirs(dirs) == dirs
+    assert capsys.readouterr().err == ""
+
+
+def test_reachable_out_dirs_names_each_unmounted_destination(monkeypatch, capsys):
+    # The drive check only means anything on Windows, where the scheduled export
+    # runs; parse paths with Windows semantics so the skip branch is exercised.
+    monkeypatch.setattr(org, "Path", PureWindowsPath)
+    # G:/H: may really be mounted here (Google Drive); treat drive roots as absent.
+    real_exists = org.os.path.exists
+    monkeypatch.setattr(org.os.path, "exists",
+                        lambda p: False if str(p)[1:2] == ":" and len(str(p)) <= 3 else real_exists(p))
+
+    kept = org.reachable_out_dirs(["exports\\today", "G:\\My Drive\\today"])
+
+    assert [str(k) for k in kept] == ["exports\\today"]
+    err = capsys.readouterr().err
+    assert "G:\\My Drive\\today" in err
+    assert "not mounted" in err
+
+
+def test_reachable_out_dirs_warns_when_nothing_is_reachable(monkeypatch, capsys):
+    monkeypatch.setattr(org, "Path", PureWindowsPath)
+    # G:/H: may really be mounted here (Google Drive); treat drive roots as absent.
+    real_exists = org.os.path.exists
+    monkeypatch.setattr(org.os.path, "exists",
+                        lambda p: False if str(p)[1:2] == ":" and len(str(p)) <= 3 else real_exists(p))
+
+    assert org.reachable_out_dirs(["G:\\My Drive\\today", "H:\\today"]) == []
+
+    err = capsys.readouterr().err
+    assert "no export destination is reachable" in err
+    assert "G:\\My Drive\\today" in err
+    assert "H:\\today" in err
+
+
+def test_no_tracked_date_pack_ships_as_the_latest_slate():
+    """A date directory under packs/ is a slate, and the organizer publishes the last one.
+
+    packs/ is gitignored, but a still-tracked date dir is in every checkout.
+    find_all_pack_dirs keeps any all-digit directory, and organize_today_additive
+    publishes subdirs[-1], so that dir is the card when nothing newer exists.
+    """
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "--", "packs"],
+        capture_output=True,
+        check=True,
+        text=True,
+    ).stdout.splitlines()
+    slates = sorted(
+        {
+            Path(path).parts[1]
+            for path in tracked
+            if len(Path(path).parts) >= 2 and Path(path).parts[1].replace("-", "").isdigit()
+        }
+    )
+    assert slates == []

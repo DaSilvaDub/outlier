@@ -7,6 +7,24 @@ outlier_scrapers.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+# Where NFL reports (alt floors, matchup rankings, game scripts, weekly cards) are
+# published. Scheduled tasks set OUTLIER_NFL_REPORTS_DIR to an untracked folder so a
+# run never rewrites tracked files in the canonical checkout.
+REPORTS_DIR_ENV: str = "OUTLIER_NFL_REPORTS_DIR"
+DEFAULT_REPORTS_DIR: str = "reports/NFL"
+
+
+def resolve_reports_dir(default: Path | str | None = None) -> Path:
+    """``OUTLIER_NFL_REPORTS_DIR`` when set, else ``default`` (or ``reports/NFL``)."""
+    override = os.environ.get(REPORTS_DIR_ENV, "").strip()
+    if override:
+        return Path(override)
+    return Path(default) if default is not None else Path(DEFAULT_REPORTS_DIR)
+
+
 # Outlier API Base Configuration
 API_BASE_URL: str = "https://api.outlier.bet"
 APP_ORIGIN: str = "https://app.outlier.bet"
@@ -46,6 +64,16 @@ EVENT_INSIGHTS_ENDPOINT: str = "/sportsdata/events/{event_id}/insights"
 TEAM_INJURIES_ENDPOINT: str = f"/sportsdata/leagues/{LEAGUE_TOKEN}/teams/{{team_id}}/injuries"
 EVENT_METADATA_ENDPOINT: str = "/sportsdata/events/{event_id}"
 MARKET_DETAIL_ENDPOINT: str = "/sportsdata/markets/{market_id}"
+# Popular tab (``/{L}/trending/picks``). Live 2026-11-28: a top-100 list, no page token.
+POPULAR_BETS_ENDPOINT: str = "/sportsdata/leagues/{league}/popularBets"
+# EV+ tab (``/pro/ev``). No league in the path and no server-side league filter.
+POSITIVE_EV_ENDPOINT: str = "/sportsdata/marketOpportunities/positiveEV"
+# Arbitrage tab (``/pro/arbitrage``). No params; every league in one list, league param ignored.
+ARBITRAGE_ENDPOINT: str = "/sportsdata/marketOpportunities/arbitrage"
+# ``calculatedEV`` keys; an unknown ``devigMethod`` answers HTTP 502 (which the client retries).
+DEVIG_METHODS: frozenset[str] = frozenset(
+    {"MULTIPLICATIVE", "ADDITIVE", "POWER", "SHIN", "PROBIT", "WORSTCASE", "AVERAGE"}
+)
 
 # Timezone for NFL game slates (night games kick off across midnight UTC)
 SLATE_TIMEZONE: str = "America/New_York"

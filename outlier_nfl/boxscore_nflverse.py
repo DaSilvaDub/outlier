@@ -57,7 +57,7 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from outlier_nfl.boxscore import BoxScoreError, NflBoxScoreEvent, _number, _token
+from outlier_nfl.boxscore import BoxScoreError, NflBoxScoreEvent, _number, _team_token, _token
 from outlier_nfl.tape_nflverse import SCHEDULES_URL
 from outlier_nfl.utils import nfl_season_for_date
 
@@ -537,6 +537,7 @@ def _player_stats_from_week_row(row: Mapping[str, Any]) -> dict[str, float]:
     put("PASSING:COMP", _f(row, "completions"))
     put("PASSING:ATT", _f(row, "attempts"))
     put("PASSING:INT", _f(row, "passing_interceptions"))
+    put("sacks_suffered", _f(row, "sacks_suffered"))
 
     put("RUSHING:YDS", _f(row, "rushing_yards"))
     put("RUSHING:CAR", _f(row, "carries"))
@@ -591,7 +592,7 @@ def _player_keys(
         per_token[token] = per_token.get(token, 0) + 1
     out: dict[str, dict[str, float]] = {}
     for pid, (token, team, stats) in sorted(by_id.items()):
-        key = token if per_token[token] == 1 else f"{token}#{_token(team)}#{_token(pid)}"
+        key = token if per_token[token] == 1 else f"{token}#{_team_token(team)}#{_token(pid)}"
         out[key] = stats
     return out
 
