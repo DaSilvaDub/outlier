@@ -4,22 +4,20 @@
 ``Diff #``, the team's net rating (points per 100 possessions) with him on the floor minus off. This
 module only reads those files (never writes the hub) and turns a team's fresh injury listings into
 an expected change in team net rating. Nothing here moves a bet; it is shadow data.
-
-Early-season samples are noisy (a 40-minute sample can read -25), so the diff is shrunk toward zero
-by minutes, then scaled by the share of team minutes the player plays.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from outlier_nba.identity import name_key
 from outlier_nba.ingest import ctg_players
-from outlier_nba.ingest.ctg_hubfiles import newest_by_team, num
+from outlier_nba.ingest.ctg import season_for
+from outlier_nba.ingest.ctg_hubfiles import _file_stamp, newest_by_team, num
 from outlier_nba.ingest.espn_slate import InjuryNote
 
 # Same two hub layouts as ctg_hub.GAMELOG_GLOBS (the exporter moved to Current_Matchups in 2026).
@@ -98,22 +96,41 @@ def load_onoff(path: Path, team_id: int | None = None) -> list[OnOffRow]:
         raise OnOffRejected(f"{path} holds rows scraped from a team other than {team_id}")
     rows = []
     for r in raw:
+        if not r.get("Player"):
+            continue
         minutes, diff = num(r.get("MIN")), num(r.get("Diff #"))
-        if r.get("Player") and minutes and diff is not None:
+        if minutes and diff is None:
+            raise OnOffRejected(f"{path} has a minutes row with no on/off diff")
+        if minutes and diff is not None:
             rows.append(OnOffRow(str(r["Player"]), name_key(r["Player"]), minutes, diff))
     if not rows:
         raise OnOffRejected(f"{path} has no rows with minutes and an on/off diff")
     return rows
 
 
-def find_onoff_files(root: Path) -> dict[str, Path]:
-    """Newest ONOFF file per team tricode, from both hub layouts (read-only)."""
-    return newest_by_team(root, ONOFF_GLOBS)
+def find_onoff_files(root: Path, *, as_of: datetime | None = None) -> dict[str, Path]:
+    """Newest ONOFF file per team whose filename date falls in ``as_of``'s season."""
+    season = season_for((as_of or datetime.now(UTC)).date())
+
+    def rank(path: Path) -> tuple[int, ...] | None:
+        stamp = _file_stamp(path)
+        if stamp == (0, 0, 0) or season_for(date(*stamp)) != season:
+            return None
+        return stamp
+
+    return newest_by_team(root, ONOFF_GLOBS, rank=rank)
 
 
 def find_prior_onoff_files(root: Path) -> dict[str, Path]:
-    """Newest last-season ONOFF file per team tricode (``SEASON<year>_ONOFF_*``)."""
-    return newest_by_team(root, PRIOR_ONOFF_GLOBS)
+    """Prior ONOFF file per team: highest ``SEASON<year>`` token, then newest filename date."""
+
+    def rank(path: Path) -> tuple[int, ...]:
+        head = path.name.split("_", 1)[0]
+        year = head[6:] if head.startswith("SEASON") else ""
+        token = int(year) if year.isdigit() else -1
+        return (token, *_file_stamp(path))
+
+    return newest_by_team(root, PRIOR_ONOFF_GLOBS, rank=rank)
 
 
 def shrunk_diff(minutes: float, diff: float) -> float:
@@ -154,8 +171,8 @@ def injury_impact(
 
     A player's loss is ``-blended_diff * minute_share * status_weight``, where the diff is shrunk
     toward last season's (``prior_rows``) when he has one. Only fresh listings count
-    (older absences are already in recent results). Players with no on/off row are listed in
-    ``unmatched`` rather than guessed; with no team data at all the answer is ``None``.
+    (older absences are already in recent results). A fresh listing with no on/off row is listed
+    in ``unmatched`` and the total is ``None``. With no team data the answer is ``None``.
     """
     if not rows:
         return InjuryImpact(None, (), [])
@@ -172,7 +189,7 @@ def injury_impact(
             unmatched.append(note.player)
             continue
         weight = STATUS_WEIGHT.get(note.status, 0.0)
-        share = min(shares[row.key], 1.0)
+        share = shares[row.key]
         prior = prior_by_key.get(row.key)
         shrunk = blended_diff(
             row.minutes, row.diff, prior.minutes if prior else 0.0, prior.diff if prior else None
@@ -183,17 +200,19 @@ def injury_impact(
                 prior.minutes if prior else 0.0,
             )
         )  # fmt: skip
-    total = sum(p.net_rating_change for p in players)
+    total = None if unmatched else sum(p.net_rating_change for p in players)
     return InjuryImpact(total, tuple(players), unmatched)
 
 
 def _usage_shift(path: Path | None, absent: dict[str, float]) -> dict[str, Any] | None:
-    """Freed usage and the top three absorbers, or ``None`` when no valid players file exists."""
+    """Freed usage and the top three absorbers, or ``None`` when that shift cannot be measured."""
     if path is None or not absent:
         return None
     try:
         shift = ctg_players.usage_shift(ctg_players.load_players(path), absent)
     except ctg_players.PlayersRejected:
+        return None
+    if shift is None:
         return None
     return {
         "freed": shift.freed,
@@ -220,7 +239,7 @@ def slate_receipt(
     fresh_hours: float,
 ) -> dict[str, Any]:
     """Shadow receipt: per slate team, the on/off injury impact or the reason there is none."""
-    files = find_onoff_files(root)
+    files = find_onoff_files(root, as_of=now)
     prior_files = find_prior_onoff_files(root)
     players_files = ctg_players.find_players_files(root)
     teams: dict[str, Any] = {}
@@ -246,6 +265,8 @@ def slate_receipt(
                     file=path.name,
                     prior_file=prior_name,
                 )
+                if impact.unmatched:
+                    entry["reason"] = "no on/off row for " + ", ".join(impact.unmatched)
                 entry["usage_shift"] = _usage_shift(
                     players_files.get(code), {name_key(p.player): p.weight for p in impact.players}
                 )

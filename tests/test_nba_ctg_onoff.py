@@ -1,9 +1,8 @@
 """CTG player on/off -> a shadow injury-impact number (net rating points per 100 possessions).
 
 The hub's ``ONOFF_<date>.json`` holds each player's on/off ``Diff #`` (team net rating with him on
-the floor minus off) and ``MIN``. Early-season samples swing wildly, so the diff is shrunk toward
-zero by minutes, then scaled by the share of team minutes the player plays. Only *fresh* absences
-count, because older ones are already in the team's recent results. This is read-only shadow data.
+the floor minus off) and ``MIN``. Only *fresh* absences count, because older ones are already in
+the team's recent results. This is read-only shadow data.
 """
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from outlier_nba.ingest import ctg_onoff as co
+from outlier_nba.ingest.ctg_hubfiles import num
 from outlier_nba.ingest.espn_slate import InjuryNote
 
 NOW = datetime(2026, 12, 2, 18, 0, tzinfo=UTC)
@@ -66,10 +66,10 @@ def test_a_league_table_or_empty_file_is_rejected(tmp_path):
 
 def test_newest_file_per_team_is_found_in_both_hub_locations(tmp_path):
     old = _write(tmp_path, _doc(), rel="TEAMS/DEN/CLEANINGdaGLASS")
-    old.rename(old.with_name("ONOFF_03_24_2026.json"))
+    old.rename(old.with_name("ONOFF_10_15_2026.json"))
     new = _write(tmp_path, _doc())
 
-    found = co.find_onoff_files(tmp_path)
+    found = co.find_onoff_files(tmp_path, as_of=NOW)
 
     assert found == {"DEN": new}
 
@@ -88,6 +88,32 @@ def test_minutes_share_uses_team_minutes_from_the_roster_total(tmp_path):
     shares = co.minute_shares(rows)
 
     assert shares["jamal murray"] == pytest.approx(660 / (1400 / 5))
+
+
+def test_minute_share_above_one_is_not_capped(tmp_path):
+    rows = co.load_onoff(_write(tmp_path, _doc()), team_id=8)
+
+    impact = co.injury_impact(rows, [_note("Jamal Murray")], now=NOW, fresh_hours=36)
+
+    share = 660 / (1400 / 5)
+    assert share > 1
+    assert impact.players[0].minute_share == pytest.approx(share)
+    assert impact.net_rating_change == pytest.approx(-co.shrunk_diff(660, 27.7) * share)
+
+
+def test_a_minutes_row_without_a_diff_makes_the_file_unusable(tmp_path):
+    rows = [
+        {"Player": "Jamal Murray", "MIN": 660, "Diff #": 27.7},
+        {"Player": "Bench Guy", "MIN": 400},
+    ]
+    _write(tmp_path, _doc(rows=rows))
+
+    with pytest.raises(co.OnOffRejected, match="diff"):
+        co.load_onoff(next(tmp_path.rglob("ONOFF_*.json")), team_id=8)
+    den = co.slate_receipt(
+        tmp_path, {"DEN": [_note("Jamal Murray")]}, now=NOW, fresh_hours=36
+    )["teams"]["DEN"]
+    assert den["net_rating_change"] is None and "diff" in den["reason"]
 
 
 def _note(player, status="Out", reported=FRESH, priority=1):
@@ -118,12 +144,22 @@ def test_a_questionable_player_counts_half_and_stale_or_probable_count_zero(tmp_
 
 
 def test_a_player_with_no_on_off_row_is_reported_not_guessed(tmp_path):
-    rows = co.load_onoff(_write(tmp_path, _doc()), team_id=8)
+    _write(tmp_path, _doc())
+    rows = co.load_onoff(next(tmp_path.rglob("ONOFF_*.json")), team_id=8)
 
-    impact = co.injury_impact(rows, [_note("Rookie Nobody")], now=NOW, fresh_hours=36)
+    solo = co.injury_impact(rows, [_note("Rookie Nobody")], now=NOW, fresh_hours=36)
+    mixed = co.injury_impact(
+        rows, [_note("Jamal Murray"), _note("Rookie Nobody")], now=NOW, fresh_hours=36
+    )
 
-    assert impact.net_rating_change == 0
-    assert impact.unmatched == ["Rookie Nobody"]
+    assert solo.net_rating_change is None and solo.unmatched == ["Rookie Nobody"]
+    assert mixed.net_rating_change is None and mixed.unmatched == ["Rookie Nobody"]
+    team = co.slate_receipt(
+        tmp_path, {"DEN": [_note("Rookie Nobody")]}, now=NOW, fresh_hours=36
+    )["teams"]["DEN"]
+    assert team["net_rating_change"] is None
+    assert team["unmatched"] == ["Rookie Nobody"]
+    assert "no on/off row" in team["reason"]
 
 
 def test_no_on_off_data_for_the_team_is_unknown_not_zero():
@@ -154,6 +190,32 @@ def test_receipt_flags_a_rejected_file_instead_of_using_it(tmp_path):
 
     den = receipt["teams"]["DEN"]
     assert den["net_rating_change"] is None and "other than" in den["reason"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "nan", "NaN", "inf", "+inf", "-inf", "Infinity", "-", "\u2014", "none", "",
+        float("nan"), float("inf"), float("-inf"),
+    ],
+)
+def test_num_blanks_non_finite_values_and_dash_tokens(raw):
+    assert num(raw) is None
+
+
+def test_num_still_reads_signed_numbers_and_percents():
+    assert num("+3.9") == 3.9
+    assert num("28.9%") == 28.9
+    assert num(-2.5) == -2.5
+
+
+def test_a_nan_diff_does_not_reach_the_receipt(tmp_path):
+    _write(tmp_path, _doc(rows=[{"Player": "Jamal Murray", "MIN": 660, "Diff #": "nan"}]))
+
+    receipt = co.slate_receipt(tmp_path, {"DEN": [_note("Jamal Murray")]}, now=NOW, fresh_hours=36)
+
+    assert "NaN" not in json.dumps(receipt)
+    assert receipt["teams"]["DEN"]["net_rating_change"] is None
 
 
 def test_receipt_survives_a_missing_hub(tmp_path):
@@ -212,7 +274,61 @@ def test_prior_files_are_found_and_never_mistaken_for_the_current_season(tmp_pat
     prior = _write_prior(tmp_path)
 
     assert co.find_prior_onoff_files(tmp_path) == {"DEN": prior}
-    assert co.find_onoff_files(tmp_path) == {"DEN": current}
+    assert co.find_onoff_files(tmp_path, as_of=NOW) == {"DEN": current}
+
+
+def test_prior_file_follows_the_season_token_not_the_export_date(tmp_path):
+    folder = tmp_path / "Current_Matchups/CLEANING_THE_GLASS/DEN/CLEANINGdaGLASS"
+    folder.mkdir(parents=True)
+    newer_old = folder / "SEASON2024_ONOFF_12_05_2026.json"
+    older_new = folder / "SEASON2025_ONOFF_12_04_2026.json"
+    body = json.dumps(_prior_doc())
+    newer_old.write_text(body, encoding="utf-8")
+    older_new.write_text(body, encoding="utf-8")
+    _write(tmp_path, _doc())
+
+    assert co.find_prior_onoff_files(tmp_path) == {"DEN": older_new}
+    team = co.slate_receipt(
+        tmp_path, {"DEN": [_note("Jamal Murray")]}, now=NOW, fresh_hours=36
+    )["teams"]["DEN"]
+    assert team["prior_file"] == older_new.name
+
+
+def test_the_newer_export_wins_within_one_season_token(tmp_path):
+    folder = tmp_path / "TEAMS/DEN/CLEANINGdaGLASS"
+    folder.mkdir(parents=True)
+    older = folder / "SEASON2025_ONOFF_11_01_2026.json"
+    newer = folder / "SEASON2025_ONOFF_12_04_2026.json"
+    body = json.dumps(_prior_doc())
+    older.write_text(body, encoding="utf-8")
+    newer.write_text(body, encoding="utf-8")
+
+    assert co.find_prior_onoff_files(tmp_path)["DEN"] == newer
+
+
+def test_a_current_file_dated_outside_the_season_counts_as_no_file(tmp_path):
+    path = _write(tmp_path, _doc())
+    path.rename(path.with_name("ONOFF_03_24_2026.json"))
+
+    assert co.find_onoff_files(tmp_path, as_of=NOW) == {}
+    den = co.slate_receipt(
+        tmp_path, {"DEN": [_note("Jamal Murray")]}, now=NOW, fresh_hours=36
+    )["teams"]["DEN"]
+    assert den["net_rating_change"] is None and "no on/off file" in den["reason"]
+
+
+def test_the_slate_clock_decides_which_season_a_current_file_belongs_to(tmp_path):
+    _write(tmp_path, _doc())  # 2026-12-01 is next season when the slate is still March
+    march = datetime(2026, 3, 24, 18, 0, tzinfo=UTC)
+
+    den = co.slate_receipt(
+        tmp_path,
+        {"DEN": [_note("Jamal Murray", reported=march - timedelta(hours=3))]},
+        now=march,
+        fresh_hours=36,
+    )["teams"]["DEN"]
+    assert den["net_rating_change"] is None and "no on/off file" in den["reason"]
+    assert co.find_onoff_files(tmp_path, as_of=march) == {}
 
 
 def test_injury_impact_uses_the_prior_rows_when_given(tmp_path):
