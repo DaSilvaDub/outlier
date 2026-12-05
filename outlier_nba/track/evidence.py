@@ -216,10 +216,6 @@ def _load_report(conn: sqlite3.Connection) -> tuple[dict[str, list[Obs]], dict[s
     return out, excl
 
 
-def _load(conn: sqlite3.Connection) -> dict[str, list[Obs]]:
-    return _load_report(conn)[0]
-
-
 def calibration_gap(model: np.ndarray, won: np.ndarray) -> float | None:
     """Largest |predicted - observed| over closed buckets holding at least MIN_BUCKET_N."""
     gaps = [
