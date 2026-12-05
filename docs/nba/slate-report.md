@@ -49,3 +49,25 @@ locations, so pass the same `--store` and `--cache-dir` to all three if they sho
 
 Exit codes: 0 ok (including "no games today"), 2 refused location, 3 team state unavailable
 (stale or missing store: run `backfill`), 4 ESPN feed blocked.
+
+## CTG on/off injury impact (shadow)
+
+`slate` also writes `ctg_onoff_impact_<day>_<HHMM>ET.json`: for each slate team, the expected change in
+team net rating (points per 100 possessions) from its *fresh* absences, built from the hub's
+`ONOFF_<date>.json` (`outlier_nba/ingest/ctg_onoff.py`, read-only). Each player's on/off `Diff #` is
+shrunk by minutes (`m / (m + 500)`), scaled by his share of team minutes and weighted by status
+(Out 1.0, Doubtful 0.75, Questionable and Day-To-Day 0.5). A team with no valid file, or with a file
+scraped from another team's page, gets `null` and a reason, never a guess. **It changes no bet.**
+It is unvalidated: no absence history exists locally to backtest it, and it does not yet blend in
+last season's on/off.
+
+The same receipt carries `usage_shift` per team when the hub's `PLAYERS_<date>.json`
+(`outlier_nba/ingest/ctg_players.py`) is valid: the team possession share freed by fresh absences
+(usage x minutes per game / 48, weighted by status) and the top three absorbers. Active players are
+assumed to absorb it in proportion to the share they already use, which is an assumption, not a
+fitted effect. `null` when there is no valid players file.
+
+The on/off diff is shrunk toward last season's when the hub holds `SEASON2025_ONOFF_<date>.json`
+(`nba-props-pipeline`'s `--season 2025`): `(m * diff + 500 * prior_mean) / (m + 500)`, where
+`prior_mean` is last season's diff shrunk by its own minutes. A player with no prior row keeps the
+old shrink toward zero. The receipt names `prior_file` per team (`null` when none was usable).
