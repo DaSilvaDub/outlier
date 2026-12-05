@@ -1356,6 +1356,21 @@ _INJURY_STATUS_PAREN_RE = re.compile(r"\((?P<status>[^)]*)\)")
 _SHOOTING_HAND_RE = re.compile(r"\b(?:hand|wrist|finger|thumb)s?\b", re.IGNORECASE)
 
 
+def _same_person(name: str, target: str) -> bool:
+    """True when two normalized names are one person, comparing whole name tokens.
+
+    An injury report may list only a surname ("Gray") where the row carries the
+    full name, so a one-sided token subset counts. Raw substrings do not: "Li"
+    sits inside "Lil Smith" without being that player.
+    """
+    if not name or not target:
+        return False
+    if name == target:
+        return True
+    name_tokens, target_tokens = set(name.split()), set(target.split())
+    return name_tokens <= target_tokens or target_tokens <= name_tokens
+
+
 def _shooting_hand_injury(injury_flags: object, player: object) -> bool:
     """True when *this* player's own injury entry cites a hand/wrist/finger issue.
 
@@ -1372,7 +1387,7 @@ def _shooting_hand_injury(injury_flags: object, player: object) -> bool:
         if not body:
             continue
         name = _normalize_person_name(body.split("(", 1)[0].split(":", 1)[0])
-        if not name or (name != target and target not in name and name not in target):
+        if not _same_person(name, target):
             continue
         status_match = _INJURY_STATUS_PAREN_RE.search(body)
         status = status_match.group("status") if status_match else body

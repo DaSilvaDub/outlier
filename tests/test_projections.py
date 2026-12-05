@@ -935,3 +935,33 @@ def test_wnba_shooting_impairment_ignores_hand_inside_other_words():
     assert _wnba_pts_mean(
         "ATL: Allisha Gray (Out; Left-Handed Shooting Hand Contusion)"
     ) == pytest.approx(healthy * 0.85, abs=0.01)
+
+
+def test_wnba_shooting_impairment_matches_whole_name_tokens():
+    """A short name must not match another player by raw substring ("Li" in "Lil Smith")."""
+    healthy = _wnba_pts_mean("")
+
+    def mean_for(player: str, injury_flags: str) -> float:
+        record = wnba_projection_record(
+            {
+                "sport": "WNBA",
+                "market_type": "PTS",
+                "player": player,
+                "line": 15.5,
+                "selection": f"{player} - Points OVER 15.5",
+                "_event_starts_at": "2026-10-25T20:00:00Z",
+                "injury_flags": injury_flags,
+            },
+            features={"projected_minutes": 30.0, "points_per_minute": 0.60},
+        )
+        assert record is not None
+        return float(record["distribution"]["mean"])
+
+    # "Li" is a substring of "Lil Smith" but is not that player.
+    assert mean_for("Li", "ATL: Lil Smith (Out; Right Wrist Fracture)") == pytest.approx(
+        healthy, abs=0.01
+    )
+    # A report that lists only the surname is still this player.
+    assert mean_for(
+        "Allisha Gray", "ATL: Gray (Questionable; Right Finger Sprain)"
+    ) == pytest.approx(healthy * 0.85, abs=0.01)
