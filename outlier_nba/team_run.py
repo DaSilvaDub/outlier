@@ -396,17 +396,26 @@ def _main_lines(
 
     The rung whose paired devigged probability is nearest 50/50. Both sides of
     that rung are main, and any other priced rung is an alt. Equal distances
-    take the lower line.
+    take the lower line. Spreads ignore team and group on the home-margin
+    threshold (home -h == away +h), which is also what the tie compares.
     """
     grouped: dict[tuple[str, str, str | None], dict[float, _RungQuotes]] = defaultdict(dict)
     for rec in records:
         if rec.market == "ML" or rec.line is None:
             continue
-        lines = grouped[(rec.event_id, rec.market, rec.team)]
-        rung = lines.get(rec.line)
+        if rec.market == "SPREAD":
+            oriented = capture_mod.orientation(rec)
+            line = None if oriented is None else oriented[0]
+            if line is None:
+                continue
+        else:
+            line = rec.line
+        team = None if rec.market == "SPREAD" else rec.team
+        lines = grouped[(rec.event_id, rec.market, team)]
+        rung = lines.get(line)
         if rung is None:
             rung = _RungQuotes([], {})
-            lines[rec.line] = rung
+            lines[line] = rung
         rung.outcome_ids.append(rec.outcome_id)
         p = market_probs.get(rec.outcome_id)
         if p is not None:
@@ -462,8 +471,6 @@ def price_slate(
         alt = rec.market != "ML" and rec.outcome_id not in main and rec.outcome_id in cons
         family = (ALT_FAMILY if alt else FAMILY)[rec.market] if rec.market != "ML" else FAMILY["ML"]
         flags = ["SHADOW"] + (["ALT_LINE"] if alt else [])
-        if neutral_by_event.get(rec.event_id) is None:
-            flags.append("HOME_COURT_ASSUMED")  # the schedule feed does not state the venue
         priced: team_markets.Priced | None = None
         if draws is None:
             flags.append("MODEL_UNAVAILABLE")
@@ -536,8 +543,9 @@ def simulate_events(
             continue
         home, away = teams[event_id]
         try:
+            # None is unknown, not a home court (same rule as the master slate).
             draws[event_id] = event_draws(
-                state, home, away, slate_date, n, rng, neutral=bool(neutral[event_id])
+                state, home, away, slate_date, n, rng, neutral=neutral[event_id] is not False
             )
         except (SimInputError, KeyError, ValueError) as exc:
             logger.warning("event_sim_failed", event_id=event_id, error=str(exc))
