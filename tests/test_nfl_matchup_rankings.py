@@ -172,6 +172,8 @@ def test_engine_evaluation_and_reports(tmp_path: Path):
         p = tmp_path / fname
         assert p.exists(), f"Expected file {fname} not created"
         assert p.stat().st_size > 0, f"File {fname} is empty"
+        if fname.endswith(".md"):
+            assert "``" not in p.read_text(encoding="utf-8"), f"Double backticks in {fname}"
 
     # Verify CSV structure
     csv_file = tmp_path / "Matchup_Boost_Rankings.csv"

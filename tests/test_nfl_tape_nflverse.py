@@ -378,6 +378,22 @@ def test_weekly_rosters_ir_and_dev_merged_into_inactives(monkeypatch: pytest.Mon
     assert payload["inactive"]["PHI"] == ["Tank Bigsby", "Zach Ertz"]
 
 
+def test_inactive_roster_players_drops_stale_cuts_and_former_teams() -> None:
+    roster_rows = [
+        {"season": "2026", "game_type": "REG", "week": "1", "team": "PHI",
+         "full_name": "Old Cut", "gsis_id": "00-CUT", "status": "CUT", "position": "WR"},
+        {"season": "2026", "game_type": "REG", "week": "2", "team": "PHI",
+         "full_name": "Moved Player", "gsis_id": "00-MOVED", "status": "CUT", "position": "CB"},
+        {"season": "2026", "game_type": "REG", "week": "3", "team": "NYG",
+         "full_name": "Moved Player", "gsis_id": "00-MOVED", "status": "ACT", "position": "CB"},
+        {"season": "2026", "game_type": "REG", "week": "3", "team": "PHI",
+         "full_name": "Current IR", "gsis_id": "00-IR", "status": "RES", "position": "LB"},
+    ]
+    out = tape.inactive_roster_players(roster_rows, week=3, season=2026)
+    assert [p["name"] for p in out.get("PHI", [])] == ["Current IR"]
+    assert "NYG" not in out
+
+
 def test_pipeline_refresh_failure_keeps_existing_tape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
