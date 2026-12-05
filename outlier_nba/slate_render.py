@@ -80,10 +80,11 @@ def _section_a(r: SlateResult, bets: list[Candidate]) -> list[str]:
         "A capture time does not establish when a sportsbook last updated the quote.",
         "2. Outlier player-prop quotes are retained in the market receipt for research. This "
         "team-model report prices full-game spreads, totals and moneylines.",
-        "3. **Injuries and lineups are not model inputs.** Listings are shown and used only as a "
-        "rejection filter (F10). Outlier ranks each injured player; a game is rejected only for "
-        f"a star or key-rotation player (priority ≤{cfg.max_blocking_priority}) or an unranked "
-        "listing, and falls back to ESPN's unranked listings for a team Outlier did not answer.",
+        "3. **Injuries and CTG on/off adjustments.** Fresh injury impacts from CTG player on/off "
+        "data are applied to team net ratings before simulation when available; F10 rejects a game "
+        "only for unmodeled fresh listings of a star or key-rotation player "
+        f"(priority ≤{cfg.max_blocking_priority}) or an unranked listing, falling back to ESPN's "
+        "unranked listings for any team Outlier did not answer.",
         *(
             []
             if r.injuries_verified

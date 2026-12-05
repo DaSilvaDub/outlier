@@ -27,6 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from outlier_nba import team_run
+from outlier_nba.identity import name_key
 from outlier_nba.ingest.espn_slate import BookLines, InjuryNote, SlateGame
 from outlier_nba.market.devig import american_to_decimal, american_to_prob, devig
 from outlier_nba.pricing import blend, team_markets
@@ -271,6 +272,8 @@ def evaluate_game(
     now: datetime,
     cfg: SlateConfig,
     injuries_verified: bool = True,
+    modeled_players_home: frozenset[str] = frozenset(),
+    modeled_players_away: frozenset[str] = frozenset(),
 ) -> list[Candidate]:
     """Every quoted side of the game priced from ``draws`` and run through the gates."""
     if game.lines is None:
@@ -278,7 +281,12 @@ def evaluate_game(
     started = _started(game, now, cfg)
     fresh = any(
         n.blocks_game(now, cfg.fresh_injury_hours, cfg.max_blocking_priority)
-        for n in (*injuries_home, *injuries_away)
+        and name_key(n.player) not in modeled
+        for injuries_side, modeled in (
+            (injuries_home, modeled_players_home),
+            (injuries_away, modeled_players_away),
+        )
+        for n in injuries_side
     )
     out: list[Candidate] = []
     for market, side, line, odds, other in _quotes(game.lines):
@@ -411,6 +419,21 @@ def _project(
     )  # fmt: skip
 
 
+def _ctg_team_adjustments(
+    ctg_impact: dict[str, Any] | None, team: str
+) -> tuple[float, frozenset[str]]:
+    """Return ``(net_rating_change, modeled_player_keys)`` for ``team`` from a CTG on/off receipt."""
+    entry = (ctg_impact or {}).get("teams", {}).get(team)
+    if not isinstance(entry, dict) or entry.get("net_rating_change") is None:
+        return 0.0, frozenset()
+    modeled = frozenset(
+        name_key(p["player"])
+        for p in entry.get("players", ())
+        if isinstance(p, dict) and p.get("player")
+    )
+    return float(entry["net_rating_change"]), modeled
+
+
 def run_slate(
     state: team_run.TeamState,
     games: list[SlateGame],
@@ -421,6 +444,7 @@ def run_slate(
     cfg: SlateConfig = SlateConfig(),
     skipped: tuple[str, ...] = (),
     injuries_verified: bool = True,
+    ctg_impact: dict[str, Any] | None = None,
 ) -> SlateResult:
     """Simulate every game once, price its quoted lines, gate, cap and summarise."""
     rng = np.random.default_rng(cfg.seed)
@@ -429,11 +453,21 @@ def run_slate(
     cands: list[Candidate] = []
     unsimulated = list(skipped)
     for game in games:
+        home_delta, home_modeled = _ctg_team_adjustments(ctg_impact, game.home)
+        away_delta, away_modeled = _ctg_team_adjustments(ctg_impact, game.away)
         try:
             # None is unknown, not a home court. F3 already zeros the stake.
             neutral = game.neutral is not False
             draws = team_run.event_draws(
-                state, game.home, game.away, day, cfg.n_draws, rng, neutral=neutral
+                state,
+                game.home,
+                game.away,
+                day,
+                cfg.n_draws,
+                rng,
+                neutral=neutral,
+                home_net_delta=home_delta,
+                away_net_delta=away_delta,
             )
         except (KeyError, ValueError) as exc:  # SimInputError is a ValueError
             unsimulated.append(f"{game.event_id}: {exc}")
@@ -449,6 +483,8 @@ def run_slate(
             now=now,
             cfg=cfg,
             injuries_verified=injuries_verified,
+            modeled_players_home=home_modeled,
+            modeled_players_away=away_modeled,
         )
     capped = apply_caps(cands, cfg)
     teams = {t for g in games for t in (g.home, g.away)}
