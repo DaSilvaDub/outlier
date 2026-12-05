@@ -63,6 +63,7 @@ def test_slate_writes_the_report_json_and_raw_feeds(tmp_path, capsys) -> None:
     assert names == {
         "NBA_Master_Report_2026-10-21_1800ET.md", "nba_master_2026-10-21_1800ET.json",
         "espn_scoreboard_2026-10-21_1800ET.json", "espn_injuries_2026-10-21_1800ET.json",
+        "outlier_injuries_2026-10-21_1800ET.json",
         "market_prices_2026-10-21_230000000000UTC.json",
     }  # fmt: skip
     receipt, = out.glob("market_prices_*.json")
@@ -141,7 +142,7 @@ def test_a_rerun_keeps_the_earlier_snapshot_instead_of_overwriting_it(
     monkeypatch.setattr(cli, "_utc_now", lambda: NOW.replace(hour=23, minute=30))  # 18:30 ET
     cli.main(_args(tmp_path))
     names = sorted(p.name for p in (tmp_path / "out").iterdir())
-    assert len(names) == 10
+    assert len(names) == 12
     assert any("1800ET" in n for n in names) and any("1830ET" in n for n in names)
     assert len(list((tmp_path / "out").glob("market_prices_*.json"))) == 2
 
@@ -174,3 +175,51 @@ def test_a_nonsensical_draw_count_is_refused_before_any_work(tmp_path, capsys, b
     assert cli.main(args) == 2
     assert "--draws" in capsys.readouterr().out
     assert not (tmp_path / "out").exists()  # nothing created, nothing fetched
+
+
+class _RankedClient:
+    """Outlier answering for both teams with a single depth (priority 3) listing."""
+
+    def __init__(self, priority, fail=False):
+        self.priority, self.fail = priority, fail
+
+    def fetch_schedule(self, league):
+        team = lambda code: {"alias": code, "teamId": f"t-{code}"}  # noqa: E731
+        return {"events": [{"home": team("NYK"), "away": team("CLE")}]}
+
+    def fetch_team_injuries(self, league, team_id):
+        if self.fail:
+            raise RuntimeError("down")
+        injury = {"status": "Out", "lastUpdated": "2026-11-25T20:00:00-0500"}
+        player = {"firstName": "Some", "lastName": "Body", "priority": self.priority}
+        return {"players": [{**player, "injury": injury}]}
+
+
+def _f10(out):
+    data = json.loads(next(out.glob("nba_master_*.json")).read_text(encoding="utf-8"))
+    return {any(f.startswith("F10") for f in c["fails"]) for c in data["candidates"]}
+
+
+def test_outlier_ranked_injuries_replace_espn_and_leave_a_receipt(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(pregame_odds, "_client", lambda: _RankedClient(priority=3))
+    assert cli.main(_args(tmp_path)) == 0
+    out = tmp_path / "out"
+    receipt = json.loads(next(out.glob("outlier_injuries_*.json")).read_text(encoding="utf-8"))
+    assert receipt["source"] == "outlier_ranked" and receipt["error"] is None
+    assert set(receipt["answered"]) == {"CLE", "NYK"}
+    assert receipt["players"]["NYK"][0]["priority"] == 3
+    assert _f10(out) == {False}  # a depth player no longer blocks either game
+
+
+def test_a_star_listing_from_outlier_still_blocks(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(pregame_odds, "_client", lambda: _RankedClient(priority=1))
+    assert cli.main(_args(tmp_path)) == 0
+    assert _f10(tmp_path / "out") == {True}
+
+
+def test_an_outlier_failure_leaves_espn_unranked_listings_in_force(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(pregame_odds, "_client", lambda: _RankedClient(priority=3, fail=True))
+    assert cli.main(_args(tmp_path)) == 0
+    out = tmp_path / "out"
+    receipt = json.loads(next(out.glob("outlier_injuries_*.json")).read_text(encoding="utf-8"))
+    assert receipt["source"] == "espn_only" and {"CLE", "NYK"} <= set(receipt["failed"])
