@@ -219,7 +219,13 @@ def log_report_generation(
         safe_copy(src_path, desktop_dst)
         if DRIVE_TODAY_ROOT.exists():
             safe_copy(src_path, drive_dst)
-            betting_reports_dir = Path(r"G:\My Drive\BETTING REPORTS") / canon_sport / slate_date
+            # Derived from DRIVE_TODAY_ROOT (``G:\My Drive\today``) so it follows the same
+            # redirection as the exports above. A hardcoded ``G:\My Drive\BETTING REPORTS``
+            # ignored a redirected drive root and wrote to the real Drive (or, off Windows,
+            # created a literal ``G:\My Drive\...`` folder under the process CWD).
+            betting_reports_dir = (
+                DRIVE_TODAY_ROOT.parent / "BETTING REPORTS" / canon_sport / slate_date
+            )
             safe_copy(src_path, betting_reports_dir / filename)
 
     sha256 = compute_sha256(src_path)
