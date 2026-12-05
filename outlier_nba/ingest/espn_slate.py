@@ -48,6 +48,7 @@ class SlateGame:
     status: str
     lines: BookLines | None
     neutral: bool | None  # None = unknown: home court is never assumed
+    all_lines: tuple[BookLines, ...] = ()
 
     @property
     def scheduled(self) -> bool:

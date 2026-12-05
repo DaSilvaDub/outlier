@@ -84,6 +84,7 @@ class Candidate:
     overround: float
     fails: tuple[str, ...] = ()
     units: float = 0.0
+    book: str = ""
 
     @property
     def codes(self) -> str:
@@ -112,6 +113,7 @@ class GameProjection:
     lines: BookLines | None
     injuries_home: tuple[InjuryNote, ...] = ()
     injuries_away: tuple[InjuryNote, ...] = ()
+    all_lines: tuple[BookLines, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -288,14 +290,25 @@ def evaluate_game(
         )
         for n in injuries_side
     )
+    books = game.all_lines or (game.lines,)
     out: list[Candidate] = []
     for market, side, line, odds, other in _quotes(game.lines):
-        implied = (american_to_prob(odds), american_to_prob(other))
-        decimal = american_to_decimal(odds)
-        if implied[0] is None or implied[1] is None or decimal is None:
+        matching: list[tuple[str, int, float, float, float]] = []
+        for bk in books:
+            for b_mkt, b_side, b_line, b_odds, b_other in _quotes(bk):
+                if (b_mkt, b_side, b_line) != (market, side, line):
+                    continue
+                imp = (american_to_prob(b_odds), american_to_prob(b_other))
+                dec = american_to_decimal(b_odds)
+                if imp[0] is None or imp[1] is None or dec is None:
+                    continue
+                ovr = imp[0] + imp[1]
+                pm = devig([imp[0], imp[1]], "multiplicative")[0]
+                matching.append((bk.book, b_odds, dec, ovr, pm))
+        if not matching:
             continue  # parse_american already rejects stubs; this is a defensive guard
-        overround = implied[0] + implied[1]
-        p_market = devig([implied[0], implied[1]], "multiplicative")[0]
+        best_book, odds, decimal, overround, _ = max(matching, key=lambda x: x[2])
+        p_market = sum(x[4] for x in matching) / len(matching)
         priced = price_outcome(draws, market, side, line)
         stress = price_outcome(_shifted(draws, market, side, cfg.stress_pts), market, side, line)
         sizing = compute_sizing(
@@ -328,7 +341,7 @@ def evaluate_game(
                     if market != "ML" and line is not None and edge > 0
                     else None
                 ),
-                overround=overround, fails=tuple(fails),
+                overround=overround, fails=tuple(fails), book=best_book,
             )
         )  # fmt: skip
     return out
@@ -416,6 +429,7 @@ def _project(
         poss=float(draws.poss[0].mean()), lines=game.lines,
         injuries_home=tuple(injuries.get(game.home, ())),
         injuries_away=tuple(injuries.get(game.away, ())),
+        all_lines=game.all_lines or ((game.lines,) if game.lines else ()),
     )  # fmt: skip
 
 

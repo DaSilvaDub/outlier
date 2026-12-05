@@ -96,11 +96,12 @@ def _pairs(market: dict[str, Any], sides: tuple[str, str]) -> list[dict[str, Any
     ]
 
 
-def _game_lines(
+def _all_game_lines(
     markets: list[dict[str, Any]],
     event_id: str,
     captured: datetime,
-) -> tuple[BookLines | None, dict[str, list[dict[str, Any]]]]:
+) -> tuple[list[BookLines], dict[str, list[dict[str, Any]]]]:
+    """Return a ``BookLines`` for every book in ``BOOKS`` with a complete 3-market board."""
     pairs: dict[str, list[dict[str, Any]]] = {name: [] for name in GAME_SIDES}
     for market in markets:
         name = market.get("proposition")
@@ -109,25 +110,37 @@ def _game_lines(
                 pair | {"market_id": market.get("marketId")}
                 for pair in _pairs(market, GAME_SIDES[name])
             )
+    boards: list[BookLines] = []
     for book, label in BOOKS.items():
         available = [[q for q in pairs[market] if q["book"] == book] for market in GAME_SIDES]
         if any(len(market) != 1 for market in available):
             continue
         ml, spread, total = (market[0] for market in available)
-        return BookLines(
-            label,
-            ml["sides"]["HOME"]["odds"],
-            ml["sides"]["AWAY"]["odds"],
-            spread["line"],
-            spread["sides"]["HOME"]["odds"],
-            spread["sides"]["AWAY"]["odds"],
-            total["line"],
-            total["sides"]["OVER"]["odds"],
-            total["sides"]["UNDER"]["odds"],
-            source="Outlier",
-            captured_at=captured.isoformat(),
-        ), pairs
-    return None, pairs
+        boards.append(
+            BookLines(
+                label,
+                ml["sides"]["HOME"]["odds"],
+                ml["sides"]["AWAY"]["odds"],
+                spread["line"],
+                spread["sides"]["HOME"]["odds"],
+                spread["sides"]["AWAY"]["odds"],
+                total["line"],
+                total["sides"]["OVER"]["odds"],
+                total["sides"]["UNDER"]["odds"],
+                source="Outlier",
+                captured_at=captured.isoformat(),
+            )
+        )
+    return boards, pairs
+
+
+def _game_lines(
+    markets: list[dict[str, Any]],
+    event_id: str,
+    captured: datetime,
+) -> tuple[BookLines | None, dict[str, list[dict[str, Any]]]]:
+    boards, pairs = _all_game_lines(markets, event_id, captured)
+    return (boards[0] if boards else None), pairs
 
 
 def _prop_lines(markets: list[dict[str, Any]], event_id: str) -> list[dict[str, Any]]:
@@ -238,15 +251,19 @@ def capture(
                     stage["error"] = error or "capture_at_or_after_tip"
                     continue
                 if kind == "GAMELINE":
-                    lines, pairs = _game_lines(markets, key, completed)
+                    boards, pairs = _all_game_lines(markets, key, completed)
                     stage["price_pairs"] = pairs
-                    if lines is not None:
-                        selected[game.event_id] = lines
-                        row["selected_source"] = lines.source
+                    if boards:
+                        selected[game.event_id] = boards
+                        row["selected_source"] = boards[0].source
+                        row["books_captured"] = [b.book for b in boards]
                     else:
                         stage["error"] = "no_complete_same_book_board"
                 else:
                     stage["price_pairs"] = _prop_lines(markets, key)
     return [
-        replace(g, lines=selected[g.event_id]) if g.event_id in selected else g for g in games
+        replace(g, lines=selected[g.event_id][0], all_lines=tuple(selected[g.event_id]))
+        if g.event_id in selected
+        else g
+        for g in games
     ], audit

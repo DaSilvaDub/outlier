@@ -121,7 +121,9 @@ def _section_b(r: SlateResult) -> list[str]:
     for g in r.projections:
         ln = g.lines
         if ln:
-            book = (f"{ln.book} via {ln.source}: {ln.sp_home_line:+g} / {ln.tot_line:g}"
+            n_extra = len(g.all_lines) - 1
+            book_label = f"{ln.book} (+{n_extra} books)" if n_extra > 0 else ln.book
+            book = (f"{book_label} via {ln.source}: {ln.sp_home_line:+g} / {ln.tot_line:g}"
                     f" / {ln.ml_home}/{ln.ml_away}")
             diff = (
                 f"spr {g.margin_mean + ln.sp_home_line:+.1f}, tot {g.total_mean - ln.tot_line:+.1f}"
@@ -195,8 +197,12 @@ def _section_d(r: SlateResult, bets: list[Candidate]) -> list[str]:
             )
             + ".",
             "- **Risks:** team-level model with CTG on/off injury deltas (no lineup/rest inputs); "
-            "single-book quote-update time unknown; the model has underperformed the closing market "
-            "out of sample"
+            + (
+                "multi-book Outlier capture (quote-update time unknown)"
+                if any(len(p.all_lines) > 1 for p in r.projections)
+                else "single-book quote-update time unknown"
+            )
+            + "; the model has underperformed the closing market out of sample"
             + (
                 "; the market-anchored EV is not positive, so the edge may be model noise."
                 if b.edge_blend <= 0
@@ -282,14 +288,17 @@ def _section_g(r: SlateResult, bets: list[Candidate]) -> list[str]:
     out = ["## G. Official NBA Daily Bet Card\n"]
     if not bets:
         return [*out, "**No plays.**\n"]
+    multi = any(len(p.all_lines) > 1 for p in r.projections)
+    odds_hdr = "Odds (best of captured books)" if multi else "Odds (captured single book)"
     out += [
-        "| Bet | Odds (captured single book) | Units | Model EV | Anchored EV | Status |",
+        f"| Bet | {odds_hdr} | Units | Model EV | Anchored EV | Status |",
         "|---|---|---|---|---|---|",
     ]
     for b in bets:
         status = "model-qualified, **low confidence**" if b.edge_blend <= 0 else "qualified"
+        odds_cell = f"{b.odds:+d} ({b.book})" if b.book else f"{b.odds:+d}"
         out.append(
-            f"| {b.game} **{_sel(b)}** | {b.odds:+d} | {b.units:.1f}u | {_pct(b.edge)} | "
+            f"| {b.game} **{_sel(b)}** | {odds_cell} | {b.units:.1f}u | {_pct(b.edge)} | "
             f"{_pct(b.edge_blend)} | {status} |"
         )
     weak = [b for b in bets if b.edge_blend <= 0]
@@ -337,23 +346,26 @@ def _section_i(r: SlateResult, bets: list[Candidate]) -> list[str]:
     weak = [b for b in bets if b.edge_blend <= 0]
     blind = any(f.startswith(("F7 ", "F8 ")) for c in r.candidates for f in c.fails)
     names = ", ".join(f"{b.game} {_sel(b)} ({b.units:.1f}u)" for b in bets)
+    multi = any(len(p.all_lines) > 1 for p in r.projections)
     if len(weak) == len(bets):
+        lines_note = "multi-book Outlier lines" if multi else "single-book"
+        missing_note = "" if multi else "multi-book odds, "
         out.append(
             f"**Lean PASS.** {len(bets)} play(s) cleared the model's gates ({names}), but none "
-            "is confirmed once the model is anchored to the market, and the lines are "
-            "single-book."
+            f"is confirmed once the model is anchored to the market, and the lines are {lines_note}."
             + (
                 " Large model edges elsewhere were rejected as likely missing-information "
                 "artifacts."
                 if blind
                 else ""
             )
-            + " For a real card: multi-book odds, props, and an injury/lineup layer."
+            + f" For a real card: {missing_note}props, and a lineup/rest layer."
         )
     else:
+        src_note = "Multi-book Outlier prices" if multi else "Single-book research prices"
         out.append(
             f"**{len(bets)} play(s) qualified** ({names}); {len(bets) - len(weak)} keep a "
-            "positive expected value after market anchoring. Single-book research prices and "
+            f"positive expected value after market anchoring. {src_note} and "
             "prices from an unpromoted model: size down and re-verify before betting."
         )
     return [*out, ""]
