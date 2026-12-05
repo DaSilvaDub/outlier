@@ -12,6 +12,7 @@ import pytest
 
 from outlier_nba import team_run
 from outlier_nba.ratings.model import TeamParams
+from outlier_nba.sim.engine import SimInputError
 from outlier_nba.track import promotion
 from tests import nba_fixtures as fx
 from tests.nba_synth import synth_history
@@ -341,6 +342,7 @@ def test_a_promoted_family_blends_the_model_in(tmp_path, games, promo) -> None:
             "team.ML": promotion.Evidence(
                 n_settled=5000, distinct_dates=120, calibration_gap=0.01,
                 oos_logloss_beats_market=True, median_clv=0.01, fitted_weight=0.2,
+                n_games=900, clv_n=400, clv_dates=60, clv_coverage=0.9,
             )
         },
         promo,
@@ -380,3 +382,178 @@ def test_state_for_a_new_season_with_no_games_uses_the_prior_chain(games) -> Non
     )
     assert state.asof.rating.n_games == 0
     assert abs(float(state.asof.rating.off.sum())) > 0  # carried from the prior season, not zero
+
+
+def test_only_games_inside_the_horizon_are_priced(tmp_path, games, promo) -> None:
+    # NOW is 17:30Z: EV1 tips at 23:30Z (6h away), EV2 at 02:00Z the next day (8.5h away)
+    near = _run(tmp_path / "a", games, promo, horizon_hours=7.0)
+    rows = _rows(tmp_path / "a", near)
+    assert {r["event_id"] for r in rows} == {fx.EV1}
+    summary = json.loads(
+        (tmp_path / "a" / "nba" / "runs" / near.run_id / "team_run_summary.json").read_text("utf-8")
+    )
+    assert summary["beyond_horizon"] > 0 and summary["horizon_hours"] == 7.0
+    ladder = tmp_path / "a" / "nba" / "runs" / near.run_id / "team_fair_ladders.csv"
+    assert {r["event_id"] for r in csv.DictReader(io.StringIO(ladder.read_text("utf-8")))} == {
+        fx.EV1
+    }
+    both = _rows(tmp_path / "b", _run(tmp_path / "b", games, promo))  # default horizon: 36h
+    assert {r["event_id"] for r in both} == {fx.EV1, fx.EV2}
+
+
+def test_nothing_inside_the_horizon_is_an_empty_run_not_a_failure(tmp_path, games, promo) -> None:
+    result = _run(tmp_path, games, promo, horizon_hours=1.0)
+    assert result.exit_code == 0
+    price = next(r for r in result.receipts if r.name == "price_team_markets")
+    assert price.status == "EMPTY"
+
+
+def test_rows_say_whether_the_venue_is_known(tmp_path, games, promo) -> None:
+    sched = fx.schedule()
+    for ev in sched["events"]:
+        if ev["eventId"] == fx.EV1:
+            ev["neutralSite"] = False
+        elif ev["eventId"] == fx.EV2:
+            ev["neutralSite"] = True
+    rows = _rows(tmp_path, _run(tmp_path, games, promo, client=fx.FakeClient(sched=sched)))
+    venue = {r["event_id"]: r["venue"] for r in rows}
+    assert venue == {fx.EV1: "home", fx.EV2: "neutral"}
+    plain = _rows(tmp_path / "p", _run(tmp_path / "p", games, promo))
+    assert {r["venue"] for r in plain} == {"unknown"}
+
+
+class _StructlogSignatureLogger:
+    """A logger with structlog's real signature: the message is the parameter ``event``.
+
+    ``FilteringBoundLogger`` (the default wrapper class) and ``structlog.stdlib.BoundLogger``
+    both declare their level methods as ``def warning(self, event, *args, **kw)``, so a call
+    that passes the message positionally *and* ``event=...`` binds ``event`` twice.
+    """
+
+    def __init__(self) -> None:
+        self.records: list[tuple[str, str, dict]] = []
+
+    def _record(self, level: str, event: str, *args, **kw) -> None:
+        self.records.append((level, event, kw))
+
+    def debug(self, event, *args, **kw):
+        self._record("debug", event, *args, **kw)
+
+    def info(self, event, *args, **kw):
+        self._record("info", event, *args, **kw)
+
+    def warning(self, event, *args, **kw):
+        self._record("warning", event, *args, **kw)
+
+    def error(self, event, *args, **kw):
+        self._record("error", event, *args, **kw)
+
+
+def test_an_event_that_cannot_be_simulated_is_logged_and_degraded_not_raised(monkeypatch) -> None:
+    """The except clause must survive its own logging call.
+
+    ``event`` is structlog's parameter for the message, so logging the failed event under that
+    keyword raises TypeError inside the handler; the pipeline counts a crashing stage as FAILED,
+    so one unsimulable game would fail the whole run instead of being flagged MODEL_UNAVAILABLE.
+    """
+    log = _StructlogSignatureLogger()
+    monkeypatch.setattr(team_run, "logger", log)
+
+    def refuse(*args, **kw):
+        raise SimInputError("sigma_e is not finite")
+
+    monkeypatch.setattr(team_run, "event_draws", refuse)
+    events = fx.schedule()["events"]
+    teams = team_run.event_teams(events)
+    assert teams, "the fixture schedule must resolve its teams for this to test anything"
+
+    draws, neutral = team_run.simulate_events(None, events, "2026-10-21", 10, 1)
+
+    assert set(draws.values()) == {None} and set(neutral) == set(draws)
+    failed = [r for r in log.records if r[1] == "event_sim_failed"]
+    assert {r[2]["event_id"] for r in failed} == set(teams)
+    assert all("event" not in r[2] for r in failed)  # structlog's own keyword, never reused
+
+
+def _total(oid: str, side: str, line: float):
+    from outlier_nba.ingest.outlier import OutcomeRecord
+
+    return OutcomeRecord(
+        "GAME", "e1", "m-total", oid, "TOTAL", side, line, (), fx.TIP1, "NYK", "BOS"
+    )
+
+
+def test_one_main_rung_puts_both_sides_in_the_same_family(promo) -> None:
+    """One total ladder, one main rung: both sides share a family.
+
+    OVER 110.5 is a two-way quote at 0.62/0.38. UNDER 108.5 is 0.48 and its over
+    was not devigged. Picking the nearest rung per side crowns both of those,
+    so the two sides of 110.5 land in team.TOTAL and team.ALT_TOTAL.
+    """
+    from datetime import UTC, datetime
+
+    from outlier_nba.track.capture import ShadowCapture
+
+    records = [
+        _total("over-110.5", "OVER", 110.5),
+        _total("under-110.5", "UNDER", 110.5),
+        _total("over-108.5", "OVER", 108.5),
+        _total("under-108.5", "UNDER", 108.5),
+    ]
+    probs = {"over-110.5": 0.62, "under-110.5": 0.38, "under-108.5": 0.48}
+    capture = ShadowCapture(
+        rows=[
+            {
+                "outcome_id": oid,
+                "market_consensus_prob": f"{p:.6f}",
+                "price": "",
+                "selection": "",
+                "book": "",
+                "data_quality_flags": "",
+            }
+            for oid, p in probs.items()
+        ]
+    )
+    rows, _stats = team_run.price_slate(
+        None,  # TeamState is unused; the empty draw map leaves the model unpriced
+        records,
+        capture,
+        captured_at=datetime(2026, 11, 15, tzinfo=UTC),
+        draws_by_event={},
+        neutral_by_event={},
+        promotion_path=promo,
+    )
+    by_line: dict[float, list[dict[str, str]]] = {}
+    for row in rows:
+        by_line.setdefault(float(row["line"]), []).append(row)
+
+    for line in (108.5, 110.5):
+        pair = by_line[line]
+        assert {r["side"] for r in pair} == {"OVER", "UNDER"}
+        assert len({r["family"] for r in pair}) == 1
+        assert len({r["alt_line"] for r in pair}) == 1
+
+    # 108.5 is 0.02 from a coin flip; 110.5 is 0.12. Both of its sides are the main.
+    assert {r["family"] for r in by_line[108.5]} == {"team.TOTAL"}
+    assert {r["alt_line"] for r in by_line[108.5]} == {"false"}
+    assert {r["family"] for r in by_line[110.5]} == {"team.ALT_TOTAL"}
+    assert {r["alt_line"] for r in by_line[110.5]} == {"true"}
+    assert team_run._main_lines(records, probs) == {"over-108.5", "under-108.5"}
+
+
+def test_equal_distance_main_rung_is_the_lower_line() -> None:
+    """Two rungs the same distance from 50/50: the lower line wins, both sides."""
+    records = [
+        _total("over-110.5", "OVER", 110.5),
+        _total("under-110.5", "UNDER", 110.5),
+        _total("over-108.5", "OVER", 108.5),
+        _total("under-108.5", "UNDER", 108.5),
+    ]
+    # 0.625 and 0.375 are equally far from 1/2, and exactly representable.
+    probs = {
+        "over-110.5": 0.625,
+        "under-110.5": 0.375,
+        "over-108.5": 0.375,
+        "under-108.5": 0.625,
+    }
+    assert team_run._main_lines(records, probs) == {"over-108.5", "under-108.5"}

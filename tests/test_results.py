@@ -189,9 +189,213 @@ def test_spread_and_push_grading():
         event,
     ) == (4, "PUSH")
     assert results._grade_row(
+        {"selection": "ATL @ WAS Point Spread AWAY -4", "line": "-4", "market_type": "GAMELINE"},
+        event,
+    ) == (4, "PUSH")
+    assert results._grade_row(
         {"selection": "ATL @ WAS Money Line HOME 0", "line": "0", "market_type": "GAMELINE"},
         event,
     ) == (-4, "L")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS ML AWAY 0", "line": "0", "market_type": "GAMELINE"},
+        event,
+    ) == (4, "W")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Moneyline HOME 0", "line": "0", "market_type": "GAMELINE"},
+        event,
+    ) == (-4, "L")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS ML_3WAY AWAY 0", "line": "0", "market_type": "GAMELINE"},
+        event,
+    ) == (4, "W")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Moneyline Three Way HOME 0", "line": "0", "market_type": "GAMELINE"},
+        event,
+    ) == (-4, "L")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Total Three Way UNDER 178", "line": "178", "market_type": "GAMELINE"},
+        event,
+    ) == (178, "L")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Total Three Way OVER 177.5", "line": "177.5", "market_type": "GAMELINE"},
+        event,
+    ) == (178, "W")
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Total O/U UNDER 180.5", "line": "180.5", "market_type": "GAMELINE"},
+        event,
+    ) == (178, "W")
+
+
+def test_wnba_compact_alt_spread_grades_win_loss_and_integer_push():
+    """WNBA alt spreads are stored as "TEAM ±line", not a full gameline selection.
+
+    Away ATL 91, home WSH 87. ATL -3 covers, ATL -5 does not, and WAS +4
+    (Outlier's Mystics code; ESPN says WSH) lands on the number and pushes.
+    A team that did not play, or a selection whose sign disagrees with the
+    row line, stays ungraded.
+    """
+    event = results.FinalEvent(
+        provider_event_id="1",
+        sport="WNBA",
+        event_date=NOW.date(),
+        away="ATL",
+        home="WSH",
+        away_score=91,
+        home_score=87,
+        players={},
+    )
+    assert results._grade_row(
+        {"selection": "ATL -3", "line": "-3", "market_type": "GAMELINE"},
+        event,
+    ) == (4, "W")
+    assert results._grade_row(
+        {"selection": "ATL -5", "line": "-5", "market_type": "GAMELINE"},
+        event,
+    ) == (4, "L")
+    assert results._grade_row(
+        {"selection": "WAS +4", "line": "4", "market_type": "GAMELINE"},
+        event,
+    ) == (-4, "PUSH")
+    assert (
+        results._grade_row(
+            {"selection": "NYL +4", "line": "4", "market_type": "GAMELINE"},
+            event,
+        )
+        is None
+    )
+    assert (
+        results._grade_row(
+            {"selection": "ATL +4", "line": "-4", "market_type": "GAMELINE"},
+            event,
+        )
+        is None
+    )
+
+
+def test_wnba_compact_alt_spread_settles_instead_of_staying_unsupported(tmp_path):
+    """The collector must attach the final and grade the compact selection.
+
+    Without a matchup in the selection these rows never reach a W/L/P, so the
+    ledger keeps them unsettled.
+    """
+    db = tmp_path / "feedback.sqlite3"
+    feedback.initialize_database(db)
+    with feedback.open_database(db) as conn:
+        _seed(conn, "alt-win", "ATL -3", "GAMELINE", "-3")
+        _seed(conn, "alt-loss", "ATL -5", "GAMELINE", "-5")
+        _seed(conn, "alt-push", "WAS +4", "GAMELINE", "4")
+        rows, summary = results.collect_settlement_rows(
+            conn,
+            ["WNBA"],
+            lookback_days=3,
+            now=NOW,
+            fetch_json=lambda _url: _scoreboard(),
+        )
+
+    by_market = {row["market_id"]: row for row in rows}
+    assert summary["unsupported_count"] == 0
+    assert summary["unmatched_event_count"] == 0
+    assert summary["settlement_rows"] == 3
+    assert by_market["market-alt-win"]["win_loss_push"] == "W"
+    assert by_market["market-alt-win"]["actual_result"] == "4"
+    assert by_market["market-alt-loss"]["win_loss_push"] == "L"
+    assert by_market["market-alt-push"]["win_loss_push"] == "PUSH"
+    assert by_market["market-alt-push"]["actual_result"] == "-4"
+
+
+def test_three_way_gamelines_lose_on_a_draw_instead_of_pushing():
+    """Three-way markets carry a third outcome, so a tie is a loss, not a push.
+
+    ``normalizer.game_sides("MONEYLINE_THREE_WAY")`` is ``(HOME, AWAY, DRAW)``
+    and ``pack_market.NO_PUSH_MARKETS`` lists ``ML_3WAY``: a draw settles the
+    DRAW side, so HOME and AWAY both lose and the stake is not returned.
+    Grading one as PUSH drops a real loss out of the hit-rate and calibration
+    fit in ``calibration.py``, which only keeps W/L rows.
+    """
+    tied = results.FinalEvent(
+        provider_event_id="1",
+        sport="NFL",
+        event_date=NOW.date(),
+        away="ATL",
+        home="WSH",
+        away_score=20,
+        home_score=20,
+        players={},
+    )
+    for selection in (
+        "ATL @ WAS ML_3WAY HOME 0",
+        "ATL @ WAS ML_3WAY AWAY 0",
+        "ATL @ WAS Moneyline Three Way HOME 0",
+        "ATL @ WAS Moneyline 3-Way AWAY 0",
+    ):
+        assert results._grade_row(
+            {"selection": selection, "line": "0", "market_type": "GAMELINE"}, tied
+        ) == (0, "L"), selection
+
+    # A two-way moneyline has no third outcome, so a tie still pushes.
+    for selection in ("ATL @ WAS Money Line HOME 0", "ATL @ WAS ML AWAY 0"):
+        assert results._grade_row(
+            {"selection": selection, "line": "0", "market_type": "GAMELINE"}, tied
+        ) == (0, "PUSH"), selection
+
+
+def test_three_way_total_landing_on_the_number_loses_both_sides():
+    event = results.FinalEvent(
+        provider_event_id="2",
+        sport="WNBA",
+        event_date=NOW.date(),
+        away="ATL",
+        home="WSH",
+        away_score=91,
+        home_score=87,
+        players={},
+    )
+    for selection in (
+        "ATL @ WAS Total Three Way OVER 178",
+        "ATL @ WAS Total Three Way UNDER 178",
+        "ATL @ WAS Total 3-Way OVER 178",
+        "ATL @ WAS Total 3 Way UNDER 178",
+    ):
+        assert results._grade_row(
+            {"selection": selection, "line": "178", "market_type": "GAMELINE"}, event
+        ) == (178, "L"), selection
+
+
+def test_game_total_grading_rejects_unknown_scope_and_embedded_patterns():
+    event = results.FinalEvent(
+        provider_event_id="3",
+        sport="WNBA",
+        event_date=NOW.date(),
+        away="ATL",
+        home="WSH",
+        away_score=91,
+        home_score=87,
+        players={},
+    )
+    for selection in (
+        "ATL @ WAS 1H Total O/U OVER 178.5",
+        "ATL @ WAS Unknown Period Total O/U OVER 178.5",
+        "commentary Total O/U OVER 178.5 ATL @ WAS",
+        "ATL @ WAS Team Total OVER 91.5",
+        "ATL @ WAS WSH Team Total OVER 87.5",
+        "ATL @ WAS 1st Half Total OVER 90.5",
+        "ATL @ WAS 1H Spread HOME -2",
+        "ATL @ WAS 1st Half Moneyline HOME 0",
+    ):
+        assert results._grade_row(
+            {"selection": selection, "line": "178.5", "market_type": "GAMELINE"}, event
+        ) is None, selection
+
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Total O/U OVER 178.5", "line": "178.5", "market_type": "GAMELINE"},
+        event,
+    ) == (178, "L")
+
+    # A two-way total landing on the number still pushes.
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Total O/U UNDER 178", "line": "178", "market_type": "GAMELINE"},
+        event,
+    ) == (178, "PUSH")
 
 
 def test_team_total_matches_by_exact_team_alias_and_grades():
@@ -600,3 +804,186 @@ def test_double_and_triple_double_are_unsupported_when_a_category_is_missing():
     stats = {"PTS": 12, "REB": 9, "AST": 4}  # no STL/BLK in the box score
     assert results._player_actual("Double Double", stats, "NBA") is None
     assert results._player_actual("Triple Double", stats, "NBA") is None
+
+
+def _scored_event():
+    """ATL 86 at WSH 92: game total 178, home margin 6, home team total 92."""
+    return results.FinalEvent(
+        provider_event_id="1",
+        sport="WNBA",
+        event_date=NOW.date(),
+        away="ATL",
+        home="WSH",
+        away_score=86.0,
+        home_score=92.0,
+        players={},
+    )
+
+
+def test_period_scoped_lines_are_skipped_not_graded_off_the_full_game():
+    """A half/quarter line cannot be settled from a final box score, so skip it.
+
+    ``normalize_games`` keeps period markets and records their ``scope``
+    (see ``test_games.test_scope_metadata_preserved``), so such a selection can
+    exist. Grading one off the full-game result books a wrong W/L into the
+    ledger, which ``calibration.py`` and ``feedback_reporting.py`` then treat as
+    a real outcome. Returning None leaves the row unsettled, which is this
+    module's documented behaviour for anything it cannot grade.
+    """
+    event = _scored_event()
+    for selection, line in (
+        ("ATL @ WAS 1st Half Total OVER 90.5", "90.5"),
+        ("ATL @ WAS 2nd Half Total UNDER 88.5", "88.5"),
+        ("ATL @ WAS 1st Quarter Total UNDER 45.5", "45.5"),
+        ("ATL @ WAS 1H Spread HOME -2", "-2"),
+        ("ATL @ WAS 2H Money Line AWAY 0", "0"),
+        ("ATL @ WAS 1st 5 Innings Total O/U OVER 4.5", "4.5"),
+    ):
+        row = {"selection": selection, "line": line, "market_type": "GAMELINE"}
+        assert results._grade_row(row, event) is None, selection
+    # the full-game equivalents still grade
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Total O/U OVER 170.5", "line": "170.5",
+         "market_type": "GAMELINE"},
+        event,
+    ) == (178.0, "W")  # fmt: skip
+    assert results._grade_row(
+        {"selection": "ATL @ WAS Spread HOME -2", "line": "-2", "market_type": "GAMELINE"},
+        event,
+    ) == (6.0, "W")  # fmt: skip
+
+
+def test_a_team_total_is_never_graded_off_the_game_total():
+    """"<matchup> <team> Team Total" must not fall through to the game-total branch.
+
+    The bare ``TOTAL`` alternative in the game-total pattern used to match the
+    "Total" inside "Team Total", grading an 87.5 team total off the game's 178.
+    A team total is graded from one team's score or not at all.
+    """
+    event = _scored_event()
+    for side, _ in (("OVER", None), ("UNDER", None)):
+        row = {
+            "selection": f"ATL @ WAS WSH Team Total {side} 87.5",
+            "line": "87.5",
+            "market_type": "TEAM_PROP",
+        }
+        assert results._grade_row(row, event) is None, side
+    # the unprefixed form is still graded off the team's own score
+    assert results._grade_row(
+        {"selection": "WSH Team Total OVER 87.5", "line": "87.5", "market_type": "TEAM_PROP"},
+        event,
+    ) == (92.0, "W")  # fmt: skip
+
+
+EARLY_DH = "2026-08-07T21:05:00Z"  # 17:05 ET
+LATE_DH = "2026-08-07T23:10:00Z"  # 19:10 ET
+
+
+def _mlb_schedule_game(
+    game_pk: int,
+    game_date: str,
+    away_score: int,
+    home_score: int,
+    *,
+    final: bool,
+) -> dict:
+    return {
+        "gamePk": game_pk,
+        "gameDate": game_date,
+        "status": {"abstractGameState": "Final" if final else "Live"},
+        "teams": {
+            "away": {"score": away_score, "team": {"abbreviation": "NYY"}},
+            "home": {"score": home_score, "team": {"abbreviation": "BOS"}},
+        },
+    }
+
+
+def _seed_mlb_total(
+    conn: sqlite3.Connection,
+    suffix: str,
+    selection: str,
+    line: str,
+    starts_at: str,
+) -> None:
+    snapshot_id = f"snapshot-{suffix}"
+    conn.execute(
+        """
+        INSERT INTO market_snapshots (
+            snapshot_id, captured_at, sport, event_id, market_id, outcome_id,
+            selection, line, price, book, market_type, event_starts_at, created_at
+        ) VALUES (?, ?, 'MLB', ?, ?, ?, ?, ?, -110, 'Book', 'GAMELINE', ?, ?)
+        """,
+        (
+            snapshot_id,
+            "2026-08-07T16:00:00+00:00",
+            f"event-{suffix}",
+            f"market-{suffix}",
+            f"outcome-{suffix}",
+            selection,
+            line,
+            starts_at,
+            "2026-08-07T16:00:00+00:00",
+        ),
+    )
+    conn.execute(
+        """
+        INSERT INTO decisions (
+            decision_id, snapshot_id, pipeline_verdict, final_verdict, units,
+            created_at, updated_at
+        ) VALUES (?, ?, 'PLAY', 'PLAY', 1, ?, ?)
+        """,
+        (f"decision-{suffix}", snapshot_id, NOW.isoformat(), NOW.isoformat()),
+    )
+
+
+def _collect_doubleheader(tmp_path, *, late_final: bool):
+    db = tmp_path / "feedback.sqlite3"
+    feedback.initialize_database(db)
+    games = [
+        _mlb_schedule_game(746001, EARLY_DH, 2, 1, final=True),
+        _mlb_schedule_game(746002, LATE_DH, 10, 8, final=late_final),
+    ]
+    with feedback.open_database(db) as conn:
+        _seed_mlb_total(conn, "early", "NYY @ BOS Total O/U OVER 8.5", "8.5", EARLY_DH)
+        _seed_mlb_total(conn, "late", "NYY @ BOS Total O/U OVER 9.5", "9.5", LATE_DH)
+
+        def fake_fetch(url: str) -> dict:
+            if "/boxscore" in url:
+                return {}
+            return {"dates": [{"date": "2026-08-07", "games": games}]}
+
+        return results.collect_settlement_rows(
+            conn, ["MLB"], lookback_days=3, now=NOW, fetch_json=fake_fetch
+        )
+
+
+def test_mlb_doubleheader_totals_grade_on_their_own_finals(tmp_path):
+    """Each NYY@BOS total settles on the final that started with that row.
+
+    Both games share away/home labels. The early total is the 2-1 game and the
+    late total is the 10-8 game; grading either off the other books the wrong
+    result.
+    """
+    rows, summary = _collect_doubleheader(tmp_path, late_final=True)
+
+    assert summary["unmatched_event_count"] == 0
+    assert summary["settlement_rows"] == 2
+    by_market = {row["market_id"]: row for row in rows}
+    assert by_market["market-early"]["actual_result"] == "3"
+    assert by_market["market-late"]["actual_result"] == "18"
+    assert by_market["market-late"]["win_loss_push"] == "W"
+
+
+def test_mlb_doubleheader_live_game_stays_unsettled(tmp_path):
+    """A still-live twin must not inherit the finished game's 2-1 total.
+
+    OVER 9.5 on the night game would be booked as a loss against 3 runs if the
+    only final with those team labels were accepted.
+    """
+    rows, summary = _collect_doubleheader(tmp_path, late_final=False)
+
+    assert summary["settlement_rows"] == 1
+    assert summary["unmatched_event_count"] == 1
+    assert rows[0]["market_id"] == "market-early"
+    assert rows[0]["actual_result"] == "3"
+    assert all(row["market_id"] != "market-late" for row in rows)

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date, datetime, timezone
 import logging
+import os
 import uuid
 from pathlib import Path
 import sys
@@ -25,6 +26,8 @@ _stdout_reconfigure = getattr(sys.stdout, "reconfigure", None) if sys.stdout els
 if callable(_stdout_reconfigure):
     _stdout_reconfigure(encoding="utf-8", errors="replace")
 
+from outlier_nfl.availability import capture_outlier_injuries
+from outlier_nfl.official_availability import collect_official_availability
 from outlier_nfl.api import IncompletePaginationError, OutlierNflApiClient
 from outlier_nfl.archive import record_run
 from outlier_nfl.constants import (
@@ -77,6 +80,8 @@ from outlier_nfl.stage_receipts import (
     validation_receipt,
 )
 from outlier_nfl.snapshots import append_snapshot, load_snapshots, movement_index, snapshot_path
+from outlier_nfl.trace_capture import CAPTURE_NAME, save_trace_inputs
+from outlier_nfl.upgrade_b_trial import load_trial_config
 from outlier_nfl.enrich_close import attach_close_fields
 from outlier_nfl.calibration import (
     DEFAULT_MARKET_PRIOR_KAPPA,
@@ -142,6 +147,7 @@ class NflPipeline:
         as_of_utc: datetime | str | None = None,
         refresh_tape: bool = False,
         tape_last_n: int | None = None,
+        publication_evidence: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Execute full extraction and normalization run.
 
@@ -165,6 +171,16 @@ class NflPipeline:
         Returns:
             NflExtractionSummary dictionary.
         """
+        if publication_evidence is None and offline_fixtures_dir is None and self.inputs is None:
+            evidence_path = os.environ.get("OUTLIER_NFL_PUBLICATION_EVIDENCE")
+            if evidence_path:
+                publication_evidence = safe_read_json(evidence_path, default={})
+        if publication_evidence is not None and (
+            not isinstance(publication_evidence, dict)
+            or any(not isinstance(publication_evidence.get(key, []), list)
+                   for key in ("availability", "quotes", "starters"))
+        ):
+            raise ValueError("Publication evidence must contain lists for availability, quotes and starters when present.")
         now_dt = parse_utc(self.clock())
         now_utc = now_dt.isoformat()
         target_date = date or to_eastern_date(now_dt) or "2026-09-13"
@@ -383,6 +399,7 @@ class NflPipeline:
 
         # Load external advanced metrics for the season
         # Offline fixture replays never touch the network.
+        drive_history: dict = {}
         external_metrics: list[dict[str, Any]] = []
         phase_records: list[dict[str, Any]] = []
         # First week whose data is not admissible at ctx.as_of_utc (None: no verified cutoff).
@@ -409,6 +426,7 @@ class NflPipeline:
                                 else ExternalClient(cache_dir=self.nfl_dir / "cache" / "external")),
                     )
                     external_metrics = loaded.records
+                    drive_history = loaded.drives
                     phase_records = loaded.phase_records
                     before_week = loaded.before_week
                     sources.extend(loaded.sources)
@@ -454,9 +472,36 @@ class NflPipeline:
                 dests.append(norm / f"{stem}_latest.json")
             writer.stage_json(f"{stem}.json", payload, publish=dests)
 
+        from outlier_nfl.external.drives import matchup_receipts
+
+        writer.stage_json("nfl_drive_simulations.json", {
+            "run_id": run_id,
+            "records": matchup_receipts(
+                slate_events, drive_history,
+                [row for row in external_metrics if row.get("source") == "schedule"],
+                ctx.as_of_utc, _event_team_codes,
+            ),
+        })
         writer.stage_json("raw/schedule.json", schedule_raw)
         writer.stage_json("raw/event_markets.json", raw_markets)
         writer.stage_json("raw/player_props.json", raw_props)
+        evidence = dict(publication_evidence or {})
+        if ctx.mode == "live" and self.inputs is None and publish:
+            client = self._get_client()
+            fetch_injuries = getattr(client, "fetch_team_injuries", None)
+            if callable(fetch_injuries):
+                evidence["outlier_injuries"] = capture_outlier_injuries(
+                    slate_events, fetch_injuries, self.clock,
+                )
+                official = collect_official_availability(
+                    slate_events, (prop.to_dict() for prop in all_player_props), self.clock,
+                )
+                for field, rows in official.items():
+                    if rows:
+                        evidence[field] = [*evidence.get(field, []), *rows]
+        if evidence:
+            writer.stage_json("raw/publication_evidence.json", evidence)
+
 
         # =====================================================================
         # 1.5 Per-matchup tape analysis, then consensus + calibration
@@ -728,6 +773,7 @@ class NflPipeline:
             before_week=before_week,
             props_dict=props_dict,
             scripts_records=scripts_to_records(matchup_scripts),
+            publication_evidence=evidence if ctx.mode != "fixture" else None,
             external_metrics=external_metrics,
             usage_players=usage_players,
             weather_records=weather_records,
@@ -737,6 +783,15 @@ class NflPipeline:
             publish_latest=publish_latest,
             writer=writer,
         )
+        if best_bets.get("error"):
+            receipts.append(
+                receipt(
+                    "best_bets",
+                    "FAILED",
+                    reason=str(best_bets["error"]),
+                    errors=[str(best_bets["error"])],
+                )
+            )
 
         # Compute counts and breakdown
         spreads_count = sum(1 for g in all_game_lines if g.market == "SPREAD")
@@ -779,6 +834,9 @@ class NflPipeline:
                 as_of_utc=ctx.as_of_utc,
                 inactive_by_team=tape.injury_report(),
                 require_injury_evidence=True,
+                publication_inventory_reason=(
+                    None if ctx.mode == "fixture" else "V2_FLOOR_EDGE_NOT_VERIFIED"
+                ),
             )
             if publish:
                 writer.stage_tree("exports", self.data_dir / "NFL" / "exports")
@@ -788,10 +846,19 @@ class NflPipeline:
                 target_alt_book,
             )
         except Exception as exc:
-            logger.warning("Failed generating alt floor props: %s", exc)
+            logger.error("Failed generating alt floor props: %s", exc)
+            receipts.append(
+                receipt(
+                    "alt_floors",
+                    "FAILED",
+                    reason=f"alt floors failed: {exc}",
+                    errors=[str(exc)],
+                )
+            )
+            errors.append(f"alt floors failed: {exc}")
 
         # =====================================================================
-        # 8 & 9. REQUIRED — Calculate Matchup Advantage Rankings & Generate Reports
+        # 8 & 9. REQUIRED â€” Calculate Matchup Advantage Rankings & Generate Reports
         # =====================================================================
         matchup_rankings_summary: dict[str, Any] = {}
         try:
@@ -810,16 +877,22 @@ class NflPipeline:
                 suffix=suffix,
                 write_latest=publish_latest,
             )
+            ranked = matchup_rankings_summary.get("count", 0)
             if len(slate_events) == 0:
                 receipts.append(receipt("matchup_rankings", "EMPTY", received=0))
-            else:
+            elif ranked == 0:
+                # props_admission_check: events on the slate and zero rows is INCOMPLETE.
                 receipts.append(
                     receipt(
                         "matchup_rankings",
-                        "OK",
-                        received=matchup_rankings_summary.get("count", 0),
+                        "INCOMPLETE",
+                        reason=f"0 matchup rankings for {len(slate_events)} slate events",
+                        expected=len(slate_events),
+                        received=0,
                     )
                 )
+            else:
+                receipts.append(receipt("matchup_rankings", "OK", received=ranked))
             logger.info(
                 "Matchup Advantage Rankings generated: %d finalists (Top 10 ranked)",
                 matchup_rankings_summary.get("count", 0),
@@ -899,7 +972,7 @@ class NflPipeline:
         }
 
         report_root = Path(reports_dir) if reports_dir is not None else Path("reports/NFL")
-        # Optional Game Script Generation — one markdown file per matchup
+        # Optional Game Script Generation â€” one markdown file per matchup
         if generate_game_script and all_game_lines:
             try:
                 from scripts.nfl_game_script import NflGameScriptGenerator
@@ -931,7 +1004,30 @@ class NflPipeline:
                         "Generated %d matchup game scripts under %s", len(written), report_root
                     )
             except Exception as exc:
-                logger.warning("Failed generating game script: %s", exc)
+                logger.error("Failed generating game script: %s", exc)
+                receipts.append(
+                    receipt(
+                        "game_script",
+                        "FAILED",
+                        reason=f"game script failed: {exc}",
+                        errors=[str(exc)],
+                    )
+                )
+                errors.append(f"game script failed: {exc}")
+                # Summary was snapshotted before this stage; copy the gate back onto it.
+                if publish:
+                    writer.withhold_publication()
+                    publish, publish_latest = False, False
+                    publication_reason = gate_reason(receipts)
+                    logger.warning("Bundle-only run (%s)", publication_reason)
+                status = run_status(receipts)
+                summary["status"] = status
+                summary["publication"] = "published" if publish else "bundle_only"
+                summary["publication_reason"] = publication_reason
+                summary["stage_receipts"] = [r.to_dict() for r in receipts]
+                summary["errors"] = errors + (
+                    [best_bets["error"]] if best_bets.get("error") else []
+                )
 
         # Reports (alt floors, game scripts) publish under the reports root; summary
         # paths name the published copies, not the staging directory.
@@ -1001,6 +1097,7 @@ class NflPipeline:
         before_week: int | None,
         props_dict: list[dict[str, Any]],
         scripts_records: list[dict[str, Any]],
+        publication_evidence: dict[str, Any] | None = None,
         external_metrics: list[dict[str, Any]],
         usage_players: list[dict[str, Any]],
         weather_records: list[dict[str, Any]],
@@ -1017,22 +1114,31 @@ class NflPipeline:
             movement = movement_index(
                 load_snapshots(snapshot_path(self.nfl_dir, target_date), as_of_utc=as_of_utc)
             )
-            payload = build_best_bets(
-                TraceInputs(
-                    props=props_dict,
-                    run_date=to_eastern_date(now_utc) or target_date,
-                    scripts=scripts_records,
-                    external_metrics=external_metrics,
-                    usage_players=usage_players,
-                    weather=weather_records,
-                    inactive_by_team=tape.injury_report(),
-                    questionable_by_team=tape.team_lists("questionable"),
-                    tapes=tape.teams,
-                    movement=movement,
-                    as_of_utc=as_of_utc.isoformat(),
-                    before_week=before_week,
-                )
+            # Upgrade B live trial: gate thresholds and flat/paper staking come from
+            # config/nfl_upgrade_b_trial.json. A malformed file raises here and fails
+            # the card rather than silently staking quarter-Kelly.
+            trial = load_trial_config()
+            trace_inputs = TraceInputs(
+                props=props_dict,
+                run_date=to_eastern_date(now_utc) or target_date,
+                scripts=scripts_records,
+                external_metrics=external_metrics,
+                usage_players=usage_players,
+                weather=weather_records,
+                inactive_by_team=tape.injury_report(),
+                questionable_by_team=tape.team_lists("questionable"),
+                tapes=tape.teams,
+                movement=movement,
+                as_of_utc=as_of_utc.isoformat(),
+                before_week=before_week,
+                gate_config=trial.gate_config,
+                stake_policy=trial.stake_policy,
+                publication_capture_utc=parse_utc(self.clock()).isoformat(),
+                publication_allowed=publish,
+                publication_evidence=publication_evidence,
             )
+            payload = build_best_bets(trace_inputs)
+            payload["trial"] = trial.to_dict()
         except Exception as exc:  # the slate's data outputs above are already written
             logger.error("Best-bets trace failed: %s", exc)
             # Never leave an older card behind for a reader to mistake for this run's.
@@ -1048,6 +1154,17 @@ class NflPipeline:
                 (self.normalized_dir / stale).unlink(missing_ok=True)
             return {"error": f"best-bets trace failed: {exc}"}
         payload.update({"date": target_date, "window": window, "updated_at": now_utc})
+        try:  # replay input for gate backtests; never blocks the card
+            save_trace_inputs(
+                writer.staged_path(CAPTURE_NAME),
+                trace_inputs,
+                # No run_id: the bundle folder names the run, and an embedded id
+                # would make two rebuilds of one slate differ byte for byte.
+                meta={"date": target_date, "window": window, "suffix": suffix,
+                      "updated_at": now_utc},
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            logger.warning("Could not capture best-bets trace inputs: %s", exc)
         card_dests = [self.normalized_dir / f"nfl_best_bets_{suffix}.json"] if publish else []
         if publish_latest:
             card_dests.append(self.normalized_dir / "nfl_best_bets_latest.json")
@@ -1265,6 +1382,8 @@ def main() -> int:
         action="store_true",
         help="Enable detailed logging.",
     )
+    parser.add_argument("--publication-evidence", type=Path,
+                        help="Dated official availability and exact sportsbook quotes JSON.")
     args = parser.parse_args()
 
     log_level = logging.DEBUG if args.verbose else logging.INFO
@@ -1282,6 +1401,8 @@ def main() -> int:
                 as_of_utc=args.as_of,
                 refresh_tape=args.refresh_tape,
                 tape_last_n=args.tape_last_n,
+                publication_evidence=(safe_read_json(args.publication_evidence)
+                                      if args.publication_evidence else None),
             )
         except ValueError as exc:
             print(f"Error: {exc}", file=sys.stderr)
