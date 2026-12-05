@@ -283,7 +283,7 @@ def _freeze_t30_originals(
     injuries_by_league: dict[str, dict[str, str]] = {}
     lineups_by_league: dict[str, dict[str, Any]] = {}
     event_starts: dict[str, str] = {}
-    probable_pitchers_by_league: dict[str, dict[str, dict[str, Any]]] = {}
+    probable_pitchers_by_league: dict[str, Any] = {}
     league_tokens = set((games_norm_by_league or {}).keys()) | set(
         (props_norm_by_league or {}).keys()
     )
@@ -711,7 +711,7 @@ def _apply_projection_fields(
     card: dict[str, Any],
     identity: dict[str, Any],
     projections_by_outcome: dict[str, dict[str, Any]] | None,
-    probable_pitchers: dict[str, dict[str, Any]] | None,
+    probable_pitchers: list[dict[str, Any]] | None,
 ) -> None:
     """Populate independent-projection fields, generating a fallback if needed."""
 
@@ -781,7 +781,7 @@ def _apply_quality_and_signal_flags(
     health_payload: dict[str, Any] | None,
     stream: str,
     blend_artifact: dict[str, Any] | None,
-    probable_pitchers: dict[str, dict[str, Any]] | None = None,
+    probable_pitchers: list[dict[str, Any]] | None = None,
 ) -> tuple[bool, list[str]]:
     """Build data-quality/signal flags and gates. Returns ``(disqualifying, dq_flags)``."""
 
@@ -921,16 +921,8 @@ def _apply_quality_and_signal_flags(
     if slate_quality.severe_line_discount_trap(row):
         dq_flags.append("severe_line_discount_trap")
 
-    learned_cons_p = _to_float(row.get("learned_conservative_probability"))
-    implied_p = _to_float(row.get("implied_prob"))
-    if (
-        learned_cons_p is not None
-        and implied_p is not None
-        and learned_cons_p < implied_p
-    ):
-        dq_flags.append("negative_learned_edge")
-        row["recommended_units_pre_news"] = ""
-
+    # negative_learned_edge is applied in pack_sizing._apply_learned_stake_before_caps:
+    # the conservative learned probability does not exist until write_pack sizes the row.
     if (
         row.get("data_quality_tier") == "LOW"
         and str(card.get("board") or row.get("board") or "").upper() == "A"
@@ -1122,7 +1114,7 @@ def build_row(
     blend_artifact: dict[str, Any] | None = None,
     stream: str = "props",
     health_payload: dict[str, Any] | None = None,
-    probable_pitchers: dict[str, dict[str, Any]] | None = None,
+    probable_pitchers: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     identity = _resolve_candidate_identity(card, ev_records, by_outcome, sport)
     if identity is None:
