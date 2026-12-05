@@ -49,7 +49,7 @@ def update_file_invariants(file_path: Path) -> bool:
     if INVARIANT_HEADER in content:
         # Replace existing invariants block
         new_content = re.sub(
-            r"HOUSE RULE — MLB PROP EXTRACTION & DRIVE SYNC INVARIANTS:.*?(?=\Z|\n\n#|\n\n##|\Z)",
+            r"HOUSE RULE — MLB PROP EXTRACTION & DRIVE SYNC INVARIANTS:.*?(?=\n\n|\Z)",
             COMMON_INVARIANTS_BLOCK,
             content,
             flags=re.DOTALL
@@ -59,7 +59,10 @@ def update_file_invariants(file_path: Path) -> bool:
         new_content = content.rstrip() + "\n\n" + COMMON_INVARIANTS_BLOCK + "\n"
         
     if new_content != content:
-        file_path.write_text(new_content, encoding="utf-8")
+        # newline="\n": write_text() on Windows emits CRLF, which showed up as
+        # whole-file diffs in CLAUDE.md / GEMINI.md / GROK.md and dirtied canonical.
+        with file_path.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(new_content)
         print(f"[sync] Updated invariants in: {file_path}")
         return True
     else:

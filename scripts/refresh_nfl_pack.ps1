@@ -41,8 +41,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "publication_guards.ps1")
 
 $repoRoot = "C:\Users\dasil\Dev\GitHub\outlier"
+# Scheduled runs publish NFL reports to an untracked folder so they never dirty the canonical checkout.
+if (-not $env:OUTLIER_NFL_REPORTS_DIR) { $env:OUTLIER_NFL_REPORTS_DIR = Join-Path $repoRoot "reports\NFL_generated" }
+$nflReportsDir = $env:OUTLIER_NFL_REPORTS_DIR
 $driveToday = "G:\My Drive\today"
 $python = "python"
 
@@ -170,7 +174,7 @@ if (-not $SkipInjuryFilter) {
         $filterArgs += @("--matchup-json", $matchupSrc)
     }
 
-    Get-ChildItem -Path (Join-Path $repoRoot "reports\NFL") -Filter "${Date}_*_Game_Script.md" -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $nflReportsDir -Filter "${Date}_*_Game_Script.md" -ErrorAction SilentlyContinue |
         ForEach-Object { $filterArgs += @("--game-script-md", $_.FullName) }
 
     Invoke-CheckedPython $filterArgs
@@ -213,7 +217,7 @@ $emptyAfterEvents = ($afterRows -eq 0) -and (
 )
 
 if ($emptyAfterEvents) {
-    Write-Error "Filtered nfl_only.csv is empty but events exist for $Date (events_count=$eventsCount). Refusing Drive publish."
+    [Console]::Error.WriteLine("Filtered nfl_only.csv is empty but events exist for $Date (events_count=$eventsCount). Refusing Drive publish.")
     exit 2
 }
 
@@ -223,7 +227,15 @@ if ($ScratchOut -and -not $ForceDrive) {
     Write-Output "ScratchOut set without -ForceDrive; skipping Drive publish."
 }
 
+# Local Desktop staging runs before the Drive publish so an active publication
+# hold (which throws below) never blocks local staging.
+$organizerScript = Join-Path $repoRoot "scripts\organize_desktop_today.py"
+if (-not (Test-Path -LiteralPath $organizerScript -PathType Leaf)) { throw "Required file missing: $organizerScript" }
+Write-Output "Organizing Desktop Today folders for NFL (local only)..."
+Invoke-CheckedPython -Arguments @($organizerScript, "--sport", "NFL", "--date", $Date, "--skip-drive")
+
 if ($shouldPublish) {
+    Assert-PublicationHold $repoRoot
     $datedDir = Join-Path $driveToday "extra_packs_${Date}_latest"
     $rollingDir = Join-Path $driveToday "extra_packs"
 
@@ -256,8 +268,8 @@ if ($shouldPublish) {
     Write-Output "Published nfl_only.csv -> $dstRolling"
 
     # Optional same-date companions (copy if present; never wipe other sports).
-    $gameScript = Join-Path $repoRoot "reports\NFL\${Date}_*_Game_Script.md"
-    Get-ChildItem -Path (Join-Path $repoRoot "reports\NFL") -Filter "${Date}_*_Game_Script.md" -ErrorAction SilentlyContinue |
+    $gameScript = Join-Path $nflReportsDir "${Date}_*_Game_Script.md"
+    Get-ChildItem -Path $nflReportsDir -Filter "${Date}_*_Game_Script.md" -ErrorAction SilentlyContinue |
         ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $datedDir $_.Name) -Force
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $rollingDir $_.Name) -Force
@@ -289,13 +301,13 @@ if ($shouldPublish) {
     }
 
     # Matchup Advantage Rankings markdown reports (dated + rolling)
-    Get-ChildItem -Path (Join-Path $repoRoot "reports\NFL") -Filter "${Date}_*Matchups.md" -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $nflReportsDir -Filter "${Date}_*Matchups.md" -ErrorAction SilentlyContinue |
         ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $datedDir $_.Name) -Force
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $rollingDir $_.Name) -Force
             Write-Output "Published matchup report $($_.Name)"
         }
-    Get-ChildItem -Path (Join-Path $repoRoot "reports\NFL") -Filter "Top_*_Matchups.md" -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $nflReportsDir -Filter "Top_*_Matchups.md" -ErrorAction SilentlyContinue |
         ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $datedDir $_.Name) -Force
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $rollingDir $_.Name) -Force
@@ -303,8 +315,8 @@ if ($shouldPublish) {
         }
 
     # Matchup Advantage Rankings CSV
-    $rankCsvDated = Join-Path $repoRoot "reports\NFL\${Date}_Matchup_Boost_Rankings.csv"
-    $rankCsvRolling = Join-Path $repoRoot "reports\NFL\Matchup_Boost_Rankings.csv"
+    $rankCsvDated = Join-Path $nflReportsDir "${Date}_Matchup_Boost_Rankings.csv"
+    $rankCsvRolling = Join-Path $nflReportsDir "Matchup_Boost_Rankings.csv"
     if (Test-Path -LiteralPath $rankCsvDated) {
         Copy-Item -LiteralPath $rankCsvDated -Destination (Join-Path $datedDir "${Date}_Matchup_Boost_Rankings.csv") -Force
         Copy-Item -LiteralPath $rankCsvDated -Destination (Join-Path $rollingDir "Matchup_Boost_Rankings.csv") -Force

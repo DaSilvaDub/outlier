@@ -33,10 +33,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # Fixed locations: no file path in this script comes from the command line.
 NORMALIZED_DIR = REPO_ROOT / "data" / "NFL" / "normalized"
 LEDGER_PATH = REPO_ROOT / "data" / "NFL" / "scorecard" / "ledger.jsonl"
-REPORTS_DIR = REPO_ROOT / "reports" / "NFL"
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from outlier_nfl.constants import resolve_reports_dir  # noqa: E402
 from outlier_nfl.scorecard import (  # noqa: E402
     direction_baselines,
     grade_signals,
@@ -49,6 +49,8 @@ from outlier_nfl.scorecard import (  # noqa: E402
 from outlier_nfl.tape_nflverse import SCHEDULES_URL, fetch_csv  # noqa: E402
 from outlier_nfl.usage import fetch_player_weeks, fetch_snap_counts  # noqa: E402
 
+
+REPORTS_DIR = resolve_reports_dir(REPO_ROOT / "reports" / "NFL")
 
 def _slate_week(season: int, slate: str) -> int:
     weeks = {

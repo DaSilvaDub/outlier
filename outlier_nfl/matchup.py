@@ -180,8 +180,13 @@ def _tape_written_at(raw: Mapping[str, Any], path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
-def tape_inadmissible_reason(raw: Mapping[str, Any], path: Path, ctx: RunContext) -> str | None:
-    """Why a local tape cannot be used at ``ctx`` (None when it is admissible)."""
+def tape_inadmissible_reason(raw: Mapping[str, Any], path: Path, ctx: RunContext,
+                             written_at: datetime | None = None) -> str | None:
+    """Why a local tape cannot be used at ``ctx`` (None when it is admissible).
+
+    ``written_at`` replaces the stamp/mtime lookup; only ``load_tape_envelope``
+    passes it, and only for bytes whose sha256 a caller vouched for.
+    """
     season = raw.get("season")
     if season is None:
         return "envelope has no season"
@@ -201,13 +206,14 @@ def tape_inadmissible_reason(raw: Mapping[str, Any], path: Path, ctx: RunContext
         return (f"stale: built from games before {before_day}, {age} days before slate "
                 f"{ctx.slate_date} (max {TAPE_MAX_AGE_DAYS}; run with --refresh-tape)")
     if ctx.historical:  # retrospective or replay: the tape must predate as_of
-        written = _tape_written_at(raw, path)
+        written = written_at or _tape_written_at(raw, path)
         if written > ctx.as_of_utc:
             return f"tape written {written.isoformat()} after as_of {ctx.as_of_iso}"
     return None
 
 
-def load_tape_envelope(nfl_dir: Path | str, ctx: RunContext) -> TapeEnvelope:
+def load_tape_envelope(nfl_dir: Path | str, ctx: RunContext,
+                       known_at: Mapping[str, datetime] | None = None) -> TapeEnvelope:
     """Read and admit the run's tape (F02: point-in-time tape only).
 
     Local ``tape/prior_week.json`` then ``tape/latest.json`` must match the slate
@@ -237,7 +243,9 @@ def load_tape_envelope(nfl_dir: Path | str, ctx: RunContext) -> TapeEnvelope:
         if not teams:
             refusals.append(f"{path.name}: no teams")
             continue
-        reason = None if packaged else tape_inadmissible_reason(raw, path, ctx)
+        sha = hashlib.sha256(data).hexdigest()
+        reason = None if packaged else tape_inadmissible_reason(
+            raw, path, ctx, (known_at or {}).get(sha))
         if reason:
             refusals.append(f"{path.name}: {reason}")
             continue
@@ -246,7 +254,7 @@ def load_tape_envelope(nfl_dir: Path | str, ctx: RunContext) -> TapeEnvelope:
             payload=raw if isinstance(raw, dict) else {},
             source=SourceRecord(
                 "tape", "AVAILABLE", "packaged fixture tape" if packaged else None,
-                rows_admitted=len(teams), sha256=hashlib.sha256(data).hexdigest(),
+                rows_admitted=len(teams), sha256=sha,
             ),
         )
     if refusals:
@@ -1130,7 +1138,38 @@ def apply_matchup_signals(
 
 
 def scripts_to_records(scripts: list[MatchupScript]) -> list[dict[str, Any]]:
-    return [script.to_dict() for script in scripts]
+    records = []
+    for script in scripts:
+        spread, total = _checked_script_leans(script)
+        records.append({
+            **script.to_dict(),
+            "published_spread_lean": spread,
+            "published_total_lean": total,
+        })
+    return records
+
+
+def score_consistency(
+    home_score: int, away_score: int, home_line: float, total: float,
+    spread_side: str, total_side: str,
+) -> tuple[str, str]:
+    """Check the displayed score against the quoted home spread and total."""
+    cover = home_score - away_score + home_line
+    points = home_score + away_score - total
+    spread_ok = (spread_side == "HOME" and cover > 0) or (spread_side == "AWAY" and cover < 0)
+    total_ok = (total_side == "OVER" and points > 0) or (total_side == "UNDER" and points < 0)
+    return (
+        spread_side if spread_ok or spread_side == "NEUTRAL" else "HOLD",
+        total_side if total_ok else "HOLD",
+    )
+
+
+def _checked_script_leans(script: MatchupScript) -> tuple[str, str]:
+    spread, total = score_consistency(
+        round(script.home_score), round(script.away_score),
+        script.home_spread, script.total, script.spread_lean, script.total_lean,
+    )
+    return spread, total if script.total_source != "default" else "HOLD"
 
 
 def render_matchup_markdown(
@@ -1163,16 +1202,17 @@ def render_matchup_markdown(
             f"**Projected:** {home} {script.home_score:.0f}, {away} {script.away_score:.0f}"
             f"{src_note}"
         )
-        # Name the backed side with its own line: "AWAY (ATL -1.5)", not "AWAY (+1.5 NO)".
-        if script.spread_lean == "AWAY":
-            backed = f"{away} {-script.home_spread:+.1f}"
+        spread_side, total_side = _checked_script_leans(script)
+        if spread_side == "HOLD":
+            lines.append(
+                f"- **Spread lean:** HOLD ({home} {script.home_spread:+.1f}; "
+                "requires a verified cover and push distribution at this line)."
+            )
         else:
-            backed = f"{home} {script.home_spread:+.1f}"
-        lines.append(f"- **Spread lean:** {script.spread_lean} ({backed})")
-        total_tag = " (placeholder)" if script.total_source == "default" else ""
-        lines.append(
-            f"- **Total lean:** {script.total_lean} {script.total:.1f}{total_tag}"
-        )
+            backed = (f"{away} {-script.home_spread:+.1f}" if spread_side == "AWAY"
+                      else f"{home} {script.home_spread:+.1f}")
+            lines.append(f"- **Spread lean:** {spread_side} ({backed})")
+        lines.append(f"- **Total lean:** {total_side} {script.total:.1f}")
         if script.mismatches:
             lines.append("- **Mismatches:**")
             for item in script.mismatches:
@@ -1185,7 +1225,9 @@ def render_matchup_markdown(
             lines.append(f"- **Spread:** {home} {script.home_spread:+.1f}")
         elif spread is not None:
             lines.append(f"- **Spread:** {home} {float(spread):+.1f}")
-        if total is not None:
+        if script is not None and script.total_source != "default":
+            lines.append(f"- **Total:** {script.total:.1f}")
+        elif script is None and total is not None:
             lines.append(f"- **Total:** {total}")
 
     lines.extend(["", "## 3. Matchup prop signals", ""])
@@ -1218,7 +1260,7 @@ def render_matchup_markdown(
             )
 
     if script:
-        if script.spread_lean == "AWAY":
+        if script.away_score > script.home_score:
             fav = away
             dog = home
             fav_score = script.away_score
@@ -1236,14 +1278,14 @@ def render_matchup_markdown(
             f"- {fav} controls with the run game. Projected {fav} {fav_score:.0f}, {dog} {dog_score:.0f}."
         )
         lines.append(
-            f"- Correlated: {fav} spread, UNDER {script.total:.1f}, favorite RB rush OVER / TD."
+            f"- Watch {fav}'s lead-back carry volume if it establishes an early lead."
         )
         lines.append("")
         lines.append(
             f"### Scenario 2: Competitive ({'BASE' if script.script_type == 'COMPETITIVE' else 'ALT'})"
         )
         lines.append(
-            f"- One-score game. {dog} stays on schedule; total still leans {script.total_lean}."
+            f"- One-score game. {dog} stays on schedule and both teams retain their neutral play mix."
         )
         lines.append("")
         lines.append(

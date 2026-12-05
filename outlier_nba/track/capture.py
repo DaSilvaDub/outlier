@@ -26,11 +26,13 @@ from outlier_nba.market.consensus import (
     DFS_BOOKS,
     BookQuote,
     Consensus,
+    best_american,
     book_key,
     consensus_two_way,
 )
-from outlier_nba.market.devig import DEFAULT_METHOD, METHODS, american_to_prob
+from outlier_nba.market.devig import DEFAULT_METHOD, METHODS, american_to_decimal
 from outlier_nba.market.ladders import push_win_loss
+from outlier_nba.pricing.team_markets import Priced
 
 logger = structlog.get_logger("outlier_nba.capture")
 
@@ -147,16 +149,16 @@ def _rung_consensus(
     return consensus_two_way(quotes, method=method) if quotes else None
 
 
-def _best_price(rec: OutcomeRecord) -> tuple[str, int] | None:
-    best: tuple[str, int] | None = None
-    best_dec = 0.0
-    for book, odds in rec.quotes:
-        if book_key(book) in DFS_BOOKS:  # flat pick'em payouts are not comparable prices
-            continue
-        prob = american_to_prob(odds)
-        if prob is not None and 1.0 / prob > best_dec:
-            best_dec, best = 1.0 / prob, (book, odds)
-    return best
+def _best_price(rec: OutcomeRecord, cons: Consensus | None) -> tuple[str, int] | None:
+    if cons is None:
+        eligible = [book for book, _odds in rec.quotes if book_key(book) not in DFS_BOOKS]
+    else:
+        eligible = cons.books_used
+    picked = best_american(rec.quotes, eligible)
+    if picked is None:
+        return None
+    odds, book = picked
+    return book, odds
 
 
 def build_shadow_capture(
@@ -182,7 +184,7 @@ def build_shadow_capture(
         for x, pair in rungs.items():
             cons = per_rung[x]
             for side, rec in pair.items():
-                if _best_price(rec) is None:
+                if _best_price(rec, cons) is None:
                     # priced only by DFS pick'em books (or not at all): nothing to record
                     stats["no_price_skipped"] += 1
                     continue
@@ -240,11 +242,22 @@ def _row(
             push = wlp[1]
     elif x is not None:
         push = 0.0
-    best = _best_price(rec)
+    best = _best_price(rec, cons)
     edge = None
-    if p_side is not None and best is not None:
-        implied = american_to_prob(best[1])
-        edge = None if implied is None else round(p_side - implied, 6)
+    decimal = american_to_decimal(best[1]) if best is not None else None
+    if p_side is not None and decimal is not None:
+        p_push = 0.0 if push is None else push
+        no_push = 1.0 - p_push
+        edge = round(
+            Priced(
+                p_win=p_side * no_push,
+                p_push=p_push,
+                p_loss=(1.0 - p_side) * no_push,
+                se=0.0,
+                n_draws=0,
+            ).ev(decimal),
+            6,
+        )
     return {
         "sport": "NBA",
         "event_id": rec.event_id,
@@ -334,7 +347,7 @@ def link_methods(
             if not probs:
                 continue
             snap = conn.execute(
-                "SELECT snapshot_id FROM market_snapshots WHERE sport='NBA' AND event_id=? "
+                "SELECT snapshot_id FROM market_snapshots WHERE UPPER(sport) = 'NBA' AND event_id=? "
                 "AND outcome_id=? AND captured_at=? ORDER BY created_at DESC LIMIT 1",
                 (row["event_id"], row["outcome_id"], row["as_of"]),
             ).fetchone()

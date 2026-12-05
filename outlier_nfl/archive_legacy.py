@@ -48,6 +48,7 @@ import re
 from typing import Any
 
 from outlier_nfl import archive as ar
+from outlier_nfl.constants import resolve_reports_dir
 from outlier_nfl.snapshots import prop_key, snapshot_path
 
 LEGACY_SLATES = ("2026-09-27", "2026-10-04", "2026-10-05")
@@ -84,7 +85,7 @@ def _mtime(path: Path) -> str:
 
 def default_reports_dir(nfl_dir: Path | str) -> Path:
     """``<repo>/reports/NFL`` for the usual ``<repo>/data/NFL``."""
-    return Path(nfl_dir).resolve().parent.parent / "reports" / "NFL"
+    return resolve_reports_dir(Path(nfl_dir).resolve().parent.parent / "reports" / "NFL")
 
 
 def legacy_files(nfl_dir: Path | str, slate: str,

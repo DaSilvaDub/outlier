@@ -40,13 +40,23 @@ Pure functions over plain dicts; no network access and no reasoning models.
 
 from __future__ import annotations
 
-from collections import defaultdict
-from dataclasses import dataclass, field
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta
 from statistics import mean, median, pstdev
 from typing import Any, Iterable, Mapping
 
-from outlier_nfl.calibration import compute_shrunk_empirical_model_p, select_empirical_hit_rate
+from outlier_nfl.availability import official_game_day_status, outlier_injury_status
+from outlier_nfl.run_context import parse_utc
+from outlier_nfl.calibration import (
+    compute_shrunk_empirical_model_p,
+    effective_trials,
+    select_empirical_hit_rate,
+    shrink_hit_rate,
+)
+from outlier_nfl.games import is_excluded_from_sportsbook_best, sportsbook_best_american
 from outlier_nfl.matchup import PropSignal, _names_match, resolve_signal_conflicts
+from outlier_nfl.outlier_feeds import shadow_for
 from outlier_nfl.snapshots import prop_key
 from outlier_nfl.tape_nflverse import _name_key
 from outlier_nfl.utils import to_eastern_date
@@ -67,22 +77,40 @@ PILLARS = ("historical", "opportunity", "matchup", "injury_weather", "market", "
 PILLAR_CAP = 0.03  # max |probability change| one pillar may contribute
 TOTAL_CAP = 0.08  # max |sum of pillar changes| on the base probability
 SIGNAL_P_PER_VOLUME = 0.25  # a +10% volume signal moves P(hit) by 2.5 pts
-EPA_P_PER_Z = 0.01  # one league SD of EPA allowed moves P(hit) by 1 pt
+# Books already price opponent EPA into consensus lines; keep delta conservative
+# so EPA never over-boosts inflated lines or falsely rejects contrarian value.
+EPA_P_PER_Z = 0.003  # one league SD of EPA allowed moves P(hit) by 0.3 pt
 EPA_SHRINK_WEEKS = 2.0  # EPA z shrunk by n / (n + 2) weeks of defense data
 CONTRADICT_DELTA = -0.015  # a pillar pulling at least this hard against the side
 SEPARATION_P_PER_Z = 0.005  # one SD of receiver separation moves P(hit) by 0.5 pt
 SEPARATION_SHRINK_WEEKS = 2.0
-ROLE_COLLAPSE = 0.5  # last week's volume under half the player's average
+ROLE_COLLAPSE = 0.5  # last week's volume under half the player's average (blocks OVER)
+ROLE_SURGE = 1.5  # last week's volume >= 1.5x the player's average (blocks UNDER)
+MIN_OPPORTUNITY_GAMES = 3  # min games of NGS/usage history for VERIFIED opportunity
+
+# Multi-window hit-rate convergence floors and market-prior Beta shrinkage (Upgrade B).
+MARKET_PRIOR_KAPPA_STANDARD = 12.0
+MARKET_PRIOR_KAPPA_EVENT = 16.0
+MULTI_WINDOW_L5_MIN = 0.60
+MULTI_WINDOW_L10_MIN = 0.70
+MULTI_WINDOW_SEASON_MIN = 0.70
+MIN_VALIDATED_ODDS = -155
+MAX_VALIDATED_ODDS = 135
 
 MOVE_LINE_STEP = 0.5
 MOVE_IMPLIED_PTS = 1.5
 MOVE_DELTA = 0.01
 SHARP_BOOKS = frozenset({"pinnacle", "circa", "circasports", "circa sports", "bookmaker", "betcris"})
 SHARP_GAP_PTS = 2.0
+EXCHANGE_BOOKS = frozenset({
+    "novig", "prophetx", "polymarket", "polymarket_us", "polymarket_international", "kalshi", "fliff"
+})
+MAX_EXCHANGE_RETAIL_GAP_PTS = 4.5  # Filter H: max exchange-vs-retail implied gap (pts)
 
 ASSUMED_OVERROUND = 1.0476  # -110 / -110 two-way market, used only when one side is quoted
 QUARTER_KELLY = 0.25
 MAX_STAKE = 0.02  # bankroll fraction
+_DFS_BOOKS = frozenset({"underdog", "prizepicks", "sleeper", "dabble"})
 
 SIDES = ("OVER", "UNDER")
 
@@ -96,6 +124,122 @@ REC_MARKETS = frozenset(
 )
 SCRIMMAGE_MARKETS = frozenset({"RUSH_REC_YDS"})
 TD_MARKETS = frozenset({"ANYTIME_TD", "FIRST_TD", "LAST_TD", "RUSH_TD", "REC_TD"})
+# Continuous yardage markets have right-skewed truncation risk on OVERs (Upgrade B).
+CONTINUOUS_YARDAGE_MARKETS = frozenset({"REC_YDS", "PASS_YDS", "RUSH_YDS", "RUSH_REC_YDS", "PASS_RUSH_YDS"})
+# Negative-EPA pass events: higher opp pass_epa_per_play allowed means FEWER ints/sacks.
+INVERTED_PASS_EPA_MARKETS = frozenset({"INT", "INTERCEPTIONS_THROWN", "PASSING_TIMES_SACKED"})
+
+LEGACY_EPA_P_PER_Z = 0.01  # pre-Upgrade-B EPA scale, used by GateConfig.legacy()
+
+# Every Upgrade B change that can be switched off, one name per mechanism. A gate is
+# a cap (it can only downgrade a pillar) except ``market_prior_shrinkage``, which
+# picks how base_p is shrunk, and ``inverted_pass_epa``, a sign fix for INT/sacks.
+UPGRADE_B_GATES: tuple[str, ...] = (
+    "line_move_chase",
+    "multi_window_floor",
+    "odds_band",
+    "yardage_over_cap",
+    "exchange_gap",
+    "role_surge",
+    "min_opportunity_games",
+    "inverted_pass_epa",
+    "market_prior_shrinkage",
+    "nflverse_games_played",
+)
+
+
+@dataclass(frozen=True)
+class GateConfig:
+    """Which Upgrade B gates are on, and their thresholds. Default = Upgrade B as merged.
+
+    ``GateConfig.legacy()`` reproduces the pre-Upgrade-B ranking, so a backtest can
+    measure each gate alone (``legacy().with_gates({...})``) or drop one from the full set.
+    """
+
+    disabled: frozenset[str] = frozenset()
+    l5_min: float = MULTI_WINDOW_L5_MIN
+    l10_min: float = MULTI_WINDOW_L10_MIN
+    season_min: float = MULTI_WINDOW_SEASON_MIN
+    min_odds: int = MIN_VALIDATED_ODDS
+    max_odds: int = MAX_VALIDATED_ODDS
+    kappa_standard: float = MARKET_PRIOR_KAPPA_STANDARD
+    kappa_event: float = MARKET_PRIOR_KAPPA_EVENT
+    epa_p_per_z: float = EPA_P_PER_Z
+    max_exchange_gap_pts: float = MAX_EXCHANGE_RETAIL_GAP_PTS
+    role_surge: float = ROLE_SURGE
+    min_opportunity_games: int = MIN_OPPORTUNITY_GAMES
+
+    def __post_init__(self) -> None:
+        unknown = set(self.disabled) - set(UPGRADE_B_GATES)
+        if unknown:
+            raise ValueError(f"unknown Upgrade B gate(s): {sorted(unknown)}")
+
+    def on(self, gate: str) -> bool:
+        return gate not in self.disabled
+
+    @classmethod
+    def legacy(cls) -> GateConfig:
+        """Every Upgrade B gate off and the old EPA scale: the pre-Upgrade-B baseline."""
+        return cls(disabled=frozenset(UPGRADE_B_GATES), epa_p_per_z=LEGACY_EPA_P_PER_Z)
+
+    def with_gates(self, enabled: Iterable[str]) -> GateConfig:
+        """Copy with exactly ``enabled`` gates on (others off); thresholds unchanged."""
+        on = set(enabled)
+        unknown = on - set(UPGRADE_B_GATES)
+        if unknown:
+            raise ValueError(f"unknown Upgrade B gate(s): {sorted(unknown)}")
+        return replace(self, disabled=frozenset(set(UPGRADE_B_GATES) - on))
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> GateConfig:
+        """Build from a config mapping; unknown keys are refused so a typo cannot pass silently."""
+        raw = dict(raw or {})
+        known = {f for f in cls.__dataclass_fields__}
+        extra = set(raw) - known
+        if extra:
+            raise ValueError(f"unknown gate config key(s): {sorted(extra)}")
+        if "disabled" in raw:
+            raw["disabled"] = frozenset(str(g) for g in raw["disabled"] or ())
+        return cls(**raw)
+
+    def to_dict(self) -> dict[str, Any]:
+        out = asdict(self)
+        out["disabled"] = sorted(self.disabled)
+        out["enabled"] = [g for g in UPGRADE_B_GATES if self.on(g)]
+        return out
+
+
+STAKE_MODES = ("kelly", "flat", "paper")
+
+
+@dataclass(frozen=True)
+class StakePolicy:
+    """How a VALIDATED pick is staked. ``kelly`` is the default quarter-Kelly sizing.
+
+    ``flat`` stakes every VALIDATED pick ``flat_fraction`` of bankroll; ``paper`` stakes
+    nothing. Both keep the Kelly size on the pick as ``kelly_stake_fraction`` so a trial
+    can be compared with what Kelly would have done.
+    """
+
+    mode: str = "kelly"
+    flat_fraction: float = 0.0
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.mode not in STAKE_MODES:
+            raise ValueError(f"stake mode must be one of {STAKE_MODES}, got {self.mode!r}")
+        if self.mode == "flat" and not 0.0 < self.flat_fraction <= MAX_STAKE:
+            raise ValueError(f"flat_fraction must be in (0, {MAX_STAKE}], got {self.flat_fraction}")
+
+    def stake(self, kelly_stake: float) -> float:
+        if self.mode == "paper":
+            return 0.0
+        if self.mode == "flat":
+            return self.flat_fraction
+        return kelly_stake
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 # NGS volume stat that measures a player's opportunity for each market family.
 NGS_VOLUME: dict[str, str] = dict(
@@ -213,6 +357,16 @@ class TraceInputs:
     # missing ``before_week`` drops them all rather than admitting every week.
     as_of_utc: str | None = None
     before_week: int | None = None
+    gate_config: GateConfig = field(default_factory=GateConfig)
+    stake_policy: StakePolicy = field(default_factory=StakePolicy)
+    publication_capture_utc: str | None = None
+    publication_allowed: bool = True
+    publication_evidence: dict[str, Any] | None = None
+    # Shadow only (outlier_feeds.py): recorded on each pick, never read by any pillar.
+    outlier_feeds: dict[str, Any] | None = None
+    # Shadow only: nflverse games per player (name key -> count). Recorded beside each pick,
+    # never passed to the historical pillar (the live trial is pre-registered on current scoring).
+    games_index: dict[str, int] | None = None
 
 
 WEEK_BOUND_SOURCES = ("ngs", "pbp")
@@ -398,57 +552,147 @@ def _fair_prior(
     return implied / ASSUMED_OVERROUND
 
 
-def _historical(
-    prop: Mapping[str, Any],
-    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]] | None = None,
-) -> tuple[Pillar, float | None]:
-    pillar = Pillar()
-    rates = {k: prop.get(f"{k}_hit_rate") for k in ("l5", "l10", "l20", "season")}
-    pillar.evidence = {f"{k}_hit_rate": v for k, v in rates.items()}
-    market = str(prop.get("market") or "").upper()
-    fair_p = _fair_prior(prop, by_line)
-    use_market_prior = (
-        fair_p is not None
-        and (market in TD_MARKETS or market_family(market) is None or abs(fair_p - 0.50) > 0.12)
-    )
+def _norm_rate(value: Any) -> float | None:
+    v = _f(value)
+    if v is None or v < 0:
+        return None
+    if v <= 1.0:
+        return v
+    if v <= 100.0:
+        return v / 100.0
+    return None
+
+
+def _fire_gate(pillar: Pillar, gate: str) -> None:
+    """Record that an Upgrade B gate changed this pillar, with the status it overrode."""
+    pillar.evidence.setdefault("gates_fired", []).append({"gate": gate, "status_before": pillar.status})
+
+
+def _legacy_shrunk_base(
+    rates: Mapping[str, Any], market: str, fair_p: float | None
+) -> tuple[float, str] | None:
+    """Pre-Upgrade-B base_p: market prior only for event / off-even lines, else Laplace(a=2)."""
+    is_event_market = market in TD_MARKETS or market_family(market) is None
+    use_market_prior = fair_p is not None and (is_event_market or abs(fair_p - 0.50) > 0.12)
     if use_market_prior and fair_p is not None:
         shrunk = compute_shrunk_empirical_model_p(
             l5_hit_rate=rates["l5"], l10_hit_rate=rates["l10"],
             l20_hit_rate=rates["l20"], season_hit_rate=rates["season"],
             method="market_prior", market_prior=fair_p,
-            kappa=16.0 if (market in TD_MARKETS or market_family(market) is None) else 8.0,
+            kappa=16.0 if is_event_market else 8.0,
         )
+        method = "legacy_market_prior"
     else:
         shrunk = compute_shrunk_empirical_model_p(
             l5_hit_rate=rates["l5"], l10_hit_rate=rates["l10"],
             l20_hit_rate=rates["l20"], season_hit_rate=rates["season"],
         )
-    if shrunk is None:
-        pillar.notes.append("no usable hit rate")
-        return pillar, None
+        method = "legacy_laplace"
+    return None if shrunk is None else (shrunk[0], method)
+
+
+def _historical(
+    prop: Mapping[str, Any],
+    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]] | None = None,
+    *,
+    games_played: int | None = None,
+    cfg: GateConfig | None = None,
+) -> tuple[Pillar, float | None]:
+    cfg = cfg or GateConfig()
+    pillar = Pillar()
+    rates = {k: prop.get(f"{k}_hit_rate") for k in ("l5", "l10", "l20", "season")}
+    pillar.evidence = {f"{k}_hit_rate": v for k, v in rates.items()}
+    market = str(prop.get("market") or "").upper()
+    fair_p = _fair_prior(prop, by_line)
+
+    norm_rates: dict[str, float] = {}
+    for k, raw in rates.items():
+        val = _norm_rate(raw)
+        if val is not None:
+            norm_rates[k] = val
+
     selected = select_empirical_hit_rate(
         l5_hit_rate=rates["l5"], l10_hit_rate=rates["l10"],
         l20_hit_rate=rates["l20"], season_hit_rate=rates["season"],
     )
-    base = shrunk[0]
-    pillar.evidence["base_window"] = selected[2] if selected else None
+    if selected is None:
+        pillar.notes.append("no usable hit rate")
+        return pillar, None
+
+    # Blend L5 / L10 / Season windows so recent form and full-season baseline both
+    # inform base_p (falls back to selected window if only L20 is present).
+    blend_pairs = [
+        (w, norm_rates[k])
+        for k, w in (("l5", 0.35), ("l10", 0.35), ("season", 0.30))
+        if k in norm_rates
+    ]
+    if blend_pairs:
+        total_w = sum(w for w, _ in blend_pairs)
+        emp_p = sum(w * v for w, v in blend_pairs) / total_w
+    else:
+        emp_p = selected[0]
+    pillar.evidence["empirical_blend_p"] = round(emp_p, 6)
+
+    n_eff = effective_trials(selected[1], games_played)
+    is_event_market = market in TD_MARKETS or market_family(market) is None
+    kappa = cfg.kappa_event if is_event_market else cfg.kappa_standard
+
+    if not cfg.on("market_prior_shrinkage"):
+        legacy = _legacy_shrunk_base(rates, market, fair_p)
+        if legacy is None:
+            pillar.notes.append("no usable hit rate")
+            return pillar, None
+        base, method = legacy
+        pillar.evidence["shrink_method"] = method
+    elif fair_p is not None:
+        a = fair_p * kappa
+        b = (1.0 - fair_p) * kappa
+        base = round(shrink_hit_rate(emp_p, n_eff, alpha=a, beta=b), 6)
+        pillar.evidence["shrink_method"] = "market_prior"
+        pillar.evidence["shrink_kappa"] = kappa
+    else:
+        shrunk = compute_shrunk_empirical_model_p(
+            l5_hit_rate=rates["l5"], l10_hit_rate=rates["l10"],
+            l20_hit_rate=rates["l20"], season_hit_rate=rates["season"],
+            games_played=games_played,
+        )
+        if shrunk is None:
+            pillar.notes.append("no usable hit rate")
+            return pillar, None
+        base = shrunk[0]
+        pillar.evidence["shrink_method"] = "laplace"
+
+    pillar.evidence["base_window"] = selected[2]
     pillar.evidence["base_p"] = base
-    present = [k for k, v in rates.items() if _f(v) is not None]
+    pillar.evidence["games_played_effective"] = n_eff
+
+    present = list(norm_rates.keys())
     pillar.status = VERIFIED if len(present) >= 2 else ESTIMATED
     if len(present) < 2:
         pillar.notes.append("single hit-rate window; cannot cross-check")
-    norm_rates: dict[str, float] = {}
-    for k in present:
-        val = _f(rates[k])
-        if val is not None:
-            norm_rates[k] = val / 100.0 if val > 1.0 else val
-    l5, l10 = norm_rates.get("l5"), norm_rates.get("l10")
+
+    l5 = norm_rates.get("l5")
+    l10 = norm_rates.get("l10")
+    season = norm_rates.get("season")
     if l5 is not None and l10 is not None and l5 < 0.5 and l10 < 0.5:
         pillar.status = CONTRADICTS
         pillar.notes.append("L5 and L10 both below 50% for this side")
     elif norm_rates and all(v < 0.5 for v in norm_rates.values()):
         pillar.status = CONTRADICTS
         pillar.notes.append("all available hit-rate windows below 50% for this side")
+    elif pillar.status == VERIFIED and cfg.on("multi_window_floor"):
+        # Upgrade B multi-window convergence gate: block cooling-off and weak-season traps.
+        convergence_gaps: list[str] = []
+        if l5 is not None and l5 < cfg.l5_min:
+            convergence_gaps.append(f"L5 {l5:.0%} < {cfg.l5_min:.0%} floor")
+        if l10 is not None and l10 < cfg.l10_min:
+            convergence_gaps.append(f"L10 {l10:.0%} < {cfg.l10_min:.0%} floor")
+        if season is not None and season < cfg.season_min:
+            convergence_gaps.append(f"season {season:.0%} < {cfg.season_min:.0%} floor")
+        if convergence_gaps:
+            _fire_gate(pillar, "multi_window_floor")
+            pillar.status = ESTIMATED
+            pillar.notes.append("multi-window convergence failed: " + "; ".join(convergence_gaps))
     return pillar, base
 
 
@@ -466,6 +710,7 @@ def _ngs_kinds(market: str) -> tuple[str, ...]:
 
 
 def _opportunity(prop: Mapping[str, Any], src: _Sources, team: str | None) -> Pillar:
+    cfg = src.inputs.gate_config
     pillar = Pillar()
     player = str(prop.get("player_name") or "")
     market = str(prop.get("market") or "").upper()
@@ -486,8 +731,11 @@ def _opportunity(prop: Mapping[str, Any], src: _Sources, team: str | None) -> Pi
         pillar.evidence["ngs_volume_weeks"] = len(weeks)
         pillar.evidence["ngs_volume_avg"] = round(avg, 2)
         pillar.evidence["ngs_volume_last"] = round(weekly[weeks[-1]], 2)
-        if len(weeks) >= 2 and avg > 0 and weekly[weeks[-1]] < ROLE_COLLAPSE * avg:
-            pillar.evidence["role_collapse"] = True
+        if len(weeks) >= 2 and avg > 0:
+            if weekly[weeks[-1]] < ROLE_COLLAPSE * avg:
+                pillar.evidence["role_collapse"] = True
+            elif weekly[weeks[-1]] >= cfg.role_surge * avg:
+                pillar.evidence["role_surge"] = True
 
     profile = src.usage_profile(player, team)
     if profile:
@@ -507,10 +755,21 @@ def _opportunity(prop: Mapping[str, Any], src: _Sources, team: str | None) -> Pi
             f"market {market} requires red-zone/event opportunity metrics; generic usage is estimated"
         )
     else:
+        sample_games = max(len(weekly), int(_f(profile.get("games")) or 0) if profile else 0)
         pillar.status = VERIFIED
+        if cfg.on("min_opportunity_games") and sample_games < cfg.min_opportunity_games:
+            _fire_gate(pillar, "min_opportunity_games")
+            pillar.status = ESTIMATED
+            pillar.notes.append(
+                f"opportunity history thin ({sample_games} < {cfg.min_opportunity_games} games)"
+            )
     if pillar.evidence.get("role_collapse") and position == "OVER":
         pillar.status = CONTRADICTS
         pillar.notes.append("last week's volume under half of the player's average")
+    elif pillar.evidence.get("role_surge") and position == "UNDER" and cfg.on("role_surge"):
+        _fire_gate(pillar, "role_surge")
+        pillar.status = CONTRADICTS
+        pillar.notes.append("last week's volume surged >=1.5x player average (contradicts UNDER)")
     return pillar
 
 
@@ -527,12 +786,17 @@ def _matchup(
         z = defense[f"{key}_z"]
         weeks = int(defense.get("weeks") or 0)
         shrunk = z * weeks / (weeks + EPA_SHRINK_WEEKS)
-        delta = shrunk * EPA_P_PER_Z * _side_sign(position)
+        cfg = src.inputs.gate_config
+        inverted = market in INVERTED_PASS_EPA_MARKETS and cfg.on("inverted_pass_epa")
+        epa_sign = -_side_sign(position) if inverted else _side_sign(position)
+        delta = shrunk * cfg.epa_p_per_z * epa_sign
         pillar.delta += delta
         pillar.evidence.update(
             {"opponent": opponent, f"opp_{key}_allowed": defense.get(key), "opp_epa_z": z,
              "opp_defense_weeks": weeks, "epa_delta": round(delta, 4)}
         )
+        if inverted:
+            pillar.evidence["epa_sign_inverted"] = True
         src.used["pbp"].add(opponent)
         pillar.status = VERIFIED
     elif key:
@@ -603,6 +867,33 @@ def _injury_weather(
         src.used["injury"].add(team)
     else:
         pillar.notes.append("injury report not loaded")
+
+    supplied = src.inputs.publication_evidence
+    captured = src.inputs.publication_capture_utc
+    if supplied is not None and captured:
+        decision = parse_utc(captured)
+        official, rows = official_game_day_status(supplied, {**prop, "team": team}, decision)
+        if official:
+            pillar.evidence["official_game_day"] = rows
+            if official == "active":
+                injury_ok = True
+                disqualified = False
+                is_questionable = False
+                pillar.notes.append("Official game-day active status supersedes weekly designations")
+            elif official == "inactive":
+                injury_ok = True
+                disqualified = True
+            else:
+                is_questionable = True
+                pillar.notes.append("Official game-day sources disagree")
+        else:
+            outlier_status = outlier_injury_status(supplied, prop, decision)
+            if outlier_status:
+                pillar.evidence["outlier_injury"] = outlier_status
+                if outlier_status["status"] in {"out", "doubtful", "questionable",
+                                                "injured reserve", "suspended"}:
+                    is_questionable = True
+                    pillar.notes.append("Outlier injury designation requires game-day confirmation")
 
     weather = src.weather.get(str(prop.get("event_id")))
     weather_ok = weather_verifies(weather)
@@ -697,19 +988,30 @@ def _market(prop: Mapping[str, Any], src: _Sources) -> Pillar:
         {k: move.get(k) for k in ("snapshots", "open_taken_at", "open_line", "open_odds",
                                   "last_taken_at", "last_line", "last_odds")}
     )
+    line_moved = False
     direction = 0
     if open_line is not None and last_line is not None and abs(last_line - open_line) >= MOVE_LINE_STEP:
+        line_moved = True
         direction = (1 if last_line > open_line else -1) * _side_sign(position)
         pillar.evidence["line_move"] = round(last_line - open_line, 2)
     elif open_imp is not None and last_imp is not None:
-        pts = (last_imp - open_imp) * (100.0 if abs(last_imp) <= 1 and abs(open_imp) <= 1 else 1.0)
+        pts = last_imp - open_imp
         pillar.evidence["implied_move_pts"] = round(pts, 2)
         if abs(pts) >= MOVE_IMPLIED_PTS:
             direction = 1 if pts > 0 else -1
-    if direction > 0:
+    if line_moved and direction > 0 and src.inputs.gate_config.on("line_move_chase"):
+        # Upgrade B (Line-Move Chase Guard): when the line itself already moved >=0.5
+        # toward this side, the better number is gone; do not boost or validate.
+        pillar.status = VERIFIED  # what this move earned before Upgrade B
+        _fire_gate(pillar, "line_move_chase")
+        pillar.delta = 0.0
+        pillar.status = ESTIMATED
+        pillar.evidence["line_move_chase"] = True
+        pillar.notes.append("line already moved toward this side (>=0.5); capped at PROVISIONAL")
+    elif direction > 0:
         pillar.delta = MOVE_DELTA
         pillar.status = VERIFIED
-        pillar.notes.append("market moved toward this side")
+        pillar.notes.append("price moved toward this side on stable line")
     elif direction < 0:
         pillar.delta = -MOVE_DELTA
         pillar.status = CONTRADICTS
@@ -754,15 +1056,48 @@ def price_gate(final_p: float, decimal: float, line: Any, edge: float) -> tuple[
     return ev, None, []
 
 
-def _price(prop: Mapping[str, Any], final_p: float, by_line: Mapping[tuple[Any, ...], Mapping[str, Any]]) -> Pillar:
+def _quoted_books(prop: Mapping[str, Any]) -> set[str]:
+    return {
+        str(b.get("book") or "").strip().lower()
+        for b in (prop.get("books") or [])
+        if isinstance(b, Mapping) and str(b.get("book") or "").strip()
+    }
+
+
+def _priced_american(prop: Mapping[str, Any]) -> int | None:
+    """American price for edge, EV and stake. All-pick'em boards keep ``best_odds``."""
+    raw = prop.get("best_odds")
+    quoted = _quoted_books(prop)
+    if quoted and not quoted.issubset(_DFS_BOOKS):
+        sportsbook = sportsbook_best_american(prop.get("books"))
+        if sportsbook is not None:
+            return int(sportsbook)
+    if raw is None:
+        return None
+    return int(raw)
+
+
+def _price(
+    prop: Mapping[str, Any],
+    final_p: float,
+    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]],
+    *,
+    cfg: GateConfig | None = None,
+) -> Pillar:
+    cfg = cfg or GateConfig()
     pillar = Pillar()
-    odds = prop.get("best_odds")
+    odds = _priced_american(prop)
     implied = _pct(prop.get("implied_probability"))
     if odds is None:
         pillar.notes.append("no price quoted")
         return pillar
-    dec = american_to_decimal(int(odds))
-    if implied is None:
+    dec = american_to_decimal(odds)
+    raw = prop.get("best_odds")
+    try:
+        same_quote = raw is not None and int(raw) == odds
+    except (TypeError, ValueError):
+        same_quote = False
+    if implied is None or not same_quote:
         implied = 1.0 / dec
     opp = _opposite_implied(prop, by_line)
     if opp is not None and implied + opp > 0:
@@ -778,12 +1113,9 @@ def _price(prop: Mapping[str, Any], final_p: float, by_line: Mapping[tuple[Any, 
     edge = final_p - fair
     ev, cap, gate_notes = price_gate(final_p, dec, prop.get("line"), edge)
     market = str(prop.get("market") or "").upper()
-    books_quoted = {
-        str(b.get("book") or "").strip().lower()
-        for b in (prop.get("books") or [])
-        if isinstance(b, Mapping) and str(b.get("book") or "").strip()
-    }
-    if books_quoted and books_quoted.issubset({"underdog", "prizepicks", "sleeper", "dabble"}):
+    position = str(prop.get("position") or "").upper()
+    books_quoted = _quoted_books(prop)
+    if books_quoted and books_quoted.issubset(_DFS_BOOKS):
         if cap != CONTRADICTS:
             cap = ESTIMATED
         gate_notes.append(
@@ -794,6 +1126,58 @@ def _price(prop: Mapping[str, Any], final_p: float, by_line: Mapping[tuple[Any, 
         gate_notes.append(
             "longshot event/TD prop (> +250) requires dedicated Poisson red-zone pricing model"
         )
+    def _fire(gate: str) -> None:
+        before = status if cap is None or cap == VERIFIED else cap
+        pillar.evidence.setdefault("gates_fired", []).append({"gate": gate, "status_before": before})
+
+    # Upgrade B: cap odds outside the validated band (default [-155, +135]) at PROVISIONAL.
+    if (
+        cfg.on("odds_band")
+        and cap != CONTRADICTS
+        and (int(odds) > cfg.max_odds or int(odds) < cfg.min_odds)
+    ):
+        _fire("odds_band")
+        cap = ESTIMATED
+        gate_notes.append(
+            f"quoted odds ({int(odds):+d}) outside validated band [{cfg.min_odds}, +{cfg.max_odds}]"
+        )
+    # Upgrade B: cap continuous yardage OVER props at PROVISIONAL (right-skew / blowout truncation).
+    if (
+        cfg.on("yardage_over_cap")
+        and cap != CONTRADICTS
+        and position == "OVER"
+        and market in CONTINUOUS_YARDAGE_MARKETS
+    ):
+        _fire("yardage_over_cap")
+        cap = ESTIMATED
+        gate_notes.append(
+            f"continuous yardage OVER ({market}) capped at PROVISIONAL (Upgrade B)"
+        )
+    # Filter H: when best quote is an exchange, check divergence against retail median.
+    best_bk = (_best_book(prop) or "").strip().lower()
+    if best_bk in EXCHANGE_BOOKS:
+        retail_implieds = [
+            1.0 / american_to_decimal(int(b["odds"]))
+            for b in (prop.get("books") or [])
+            if isinstance(b, Mapping)
+            and isinstance(b.get("odds"), (int, float))
+            and str(b.get("book") or "").strip().lower() not in (EXCHANGE_BOOKS | _DFS_BOOKS)
+        ]
+        if retail_implieds:
+            retail_med_p = median(retail_implieds)
+            gap_pts = round((retail_med_p - implied) * 100.0, 2)
+            pillar.evidence["exchange_retail_gap_pts"] = gap_pts
+            if (
+                cfg.on("exchange_gap")
+                and cap != CONTRADICTS
+                and gap_pts > cfg.max_exchange_gap_pts
+            ):
+                _fire("exchange_gap")
+                cap = ESTIMATED
+                gate_notes.append(
+                    f"exchange price diverges +{gap_pts:.1f} pts vs retail median "
+                    f"(> {cfg.max_exchange_gap_pts:.1f} pts Filter H)"
+                )
     b = dec - 1.0
     kelly = (b * final_p - (1.0 - final_p)) / b if b > 0 else 0.0
     stake = max(0.0, min(MAX_STAKE, kelly * QUARTER_KELLY))
@@ -849,7 +1233,31 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         src.matched_signals[signal_pillar(sig.tag)].append(sig)
         src.used["signals"].add((sig.event_id, sig.player_name, sig.market, sig.tag))
 
-    historical, base = _historical(prop, by_line)
+    opportunity = _opportunity(prop, src, team)
+    for sig in src.matched_signals.get("opportunity", []):
+        _apply_signal(opportunity, sig, position)
+    _finish_signal_pillar(opportunity, "vacated-volume signal leans against this side")
+
+    games_played: int | None = None
+    opp_games = opportunity.evidence.get("usage_games")
+    ngs_wks = opportunity.evidence.get("ngs_volume_weeks")
+    if isinstance(opp_games, (int, float)) and opp_games > 0:
+        games_played = int(opp_games)
+    elif isinstance(ngs_wks, (int, float)) and ngs_wks > 0:
+        games_played = int(ngs_wks)
+
+    cfg = src.inputs.gate_config
+    games_from_profile = games_played
+    games_source = "usage_or_ngs" if games_played is not None else "assumed_window"
+    if games_played is None and cfg.on("nflverse_games_played"):
+        # Gate (decision 2026-11-29): without a usage/NGS count the pillar assumed a full 17-game
+        # window however few games stood behind the hit rate. Use the real nflverse count; a player
+        # with no games on record keeps the old behaviour (nothing to count).
+        real = (src.inputs.games_index or {}).get(_name_key(prop.get("player_name")), 0)
+        if real > 0:
+            games_played, games_source = int(real), "nflverse"
+    historical, base = _historical(prop, by_line, games_played=games_played, cfg=cfg)
+    historical.evidence["games_played_source"] = games_source
     if base is None:
         return None
     for sig in src.matched_signals.get("historical", []):
@@ -857,11 +1265,6 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
     _finish_signal_pillar(historical, "regression signal leans against this side")
     if overridden:
         historical.evidence["overridden_signals"] = overridden
-
-    opportunity = _opportunity(prop, src, team)
-    for sig in src.matched_signals.get("opportunity", []):
-        _apply_signal(opportunity, sig, position)
-    _finish_signal_pillar(opportunity, "vacated-volume signal leans against this side")
 
     matchup = _matchup(prop, src, team, opponent)
     injury, disqualified = _injury_weather(prop, src, team, opponent, event_date)
@@ -871,7 +1274,7 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
                "injury_weather": injury, "market": market}
     total = _clamp(sum(p.delta for p in pillars.values()), TOTAL_CAP)
     final_p = max(0.01, min(0.99, base + total))
-    pillars["price"] = _price(prop, final_p, by_line)
+    pillars["price"] = _price(prop, final_p, by_line, cfg=cfg)
 
     statuses = {name: p.status for name, p in pillars.items()}
     gaps = [f"{name}:{status}" for name, status in statuses.items() if status != VERIFIED]
@@ -883,7 +1286,8 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         verdict = PROVISIONAL
 
     trace = [
-        {"step": "base", "pillar": "historical", "source": "outlier hit rates (Laplace a=2)",
+        {"step": "base", "pillar": "historical",
+         "source": f"multi-window empirical ({historical.evidence.get('shrink_method', 'market_prior')})",
          "value": base, "delta": 0.0}
     ]
     for name, p in pillars.items():
@@ -894,6 +1298,7 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
     trace.append({"step": "final_p", "value": round(final_p, 4)})
 
     price = pillars["price"].evidence
+    kelly_stake = float(price.get("stake_if_validated") or 0.0)
     return {
         "verdict": verdict,
         "gaps": gaps,
@@ -904,10 +1309,12 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "team": team,
         "opponent": opponent,
         "player_name": prop.get("player_name"),
+        "player_id": prop.get("player_id"),
         "market": prop.get("market"),
         "position": position,
+        "scope": prop.get("scope"),
         "line": prop.get("line"),
-        "best_odds": prop.get("best_odds"),
+        "best_odds": price.get("best_odds", prop.get("best_odds")),
         "best_book": _best_book(prop),
         "confidence_tier": prop.get("confidence_tier"),
         "base_p": round(base, 4),
@@ -915,10 +1322,46 @@ def trace_prop(prop: Mapping[str, Any], src: _Sources, by_line: Mapping[tuple[An
         "fair_p": price.get("fair_p"),
         "edge": price.get("edge"),
         "ev_per_unit": price.get("ev_per_unit"),
-        "stake_fraction": price.get("stake_if_validated") if verdict == VALIDATED else 0.0,
+        "stake_fraction": src.inputs.stake_policy.stake(kelly_stake) if verdict == VALIDATED else 0.0,
+        "kelly_stake_fraction": kelly_stake if verdict == VALIDATED else 0.0,
+        "upgrade_b": _upgrade_b_summary(pillars, verdict, disqualified),
         "pillars": {name: p.to_dict() for name, p in pillars.items()},
         "trace": trace,
+        "shadow": {
+            "outlier_feeds": shadow_for(prop, src.inputs.outlier_feeds),
+            "games_played": _games_played_shadow(
+                prop, src.inputs.games_index, by_line, base, games_from_profile,
+                games_source == "nflverse", cfg,
+            ),
+        },
     }
+
+
+def _upgrade_b_summary(pillars: Mapping[str, Pillar], verdict: str, disqualified: bool) -> dict[str, Any]:
+    """Which Upgrade B gates fired on this pick, and whether one gate alone held it back.
+
+    ``blocked_only_by`` names a gate when the pick is PROVISIONAL, exactly one gate
+    fired, and every pillar would be VERIFIED without it. It is the live "all gates but
+    this one" arm. It is approximate for ``line_move_chase``: without that gate the
+    market pillar also adds +0.01 to final_p, which can move the price pillar. The
+    exact counterfactual comes from replaying saved inputs (``outlier_nfl.gate_backtest``).
+    """
+    fired: list[str] = []
+    before_by_pillar: dict[str, str] = {}
+    for name, p in pillars.items():
+        for entry in p.evidence.get("gates_fired") or []:
+            fired.append(str(entry.get("gate")))
+            before_by_pillar.setdefault(name, str(entry.get("status_before")))
+    gates = sorted(set(fired))
+    blocked_only_by: str | None = None
+    if (
+        verdict == PROVISIONAL
+        and not disqualified
+        and len(gates) == 1
+        and all(before_by_pillar.get(name, p.status) == VERIFIED for name, p in pillars.items())
+    ):
+        blocked_only_by = gates[0]
+    return {"gates_fired": gates, "blocked_only_by": blocked_only_by}
 
 
 def _finish_signal_pillar(pillar: Pillar, note: str) -> None:
@@ -934,24 +1377,152 @@ def _rank_key(pick: Mapping[str, Any]) -> tuple[int, float]:
 
 
 def _best_book(prop: Mapping[str, Any]) -> str | None:
-    best = prop.get("best_odds")
+    target = _priced_american(prop)
+    if target is None:
+        return None
+    regulated = bool(_quoted_books(prop) - _DFS_BOOKS)
     for entry in prop.get("books") or []:
-        if isinstance(entry, Mapping) and entry.get("odds") == best:
-            return str(entry.get("book"))
+        if not isinstance(entry, Mapping) or entry.get("odds") != target:
+            continue
+        book = entry.get("book")
+        if book is None:
+            continue
+        if regulated and is_excluded_from_sportsbook_best(str(book)):
+            continue
+        return str(book)
     return None
 
 
 VERDICT_ORDER = {VALIDATED: 0, PROVISIONAL: 1, REJECTED: 2}
 
 
-def trace_settings() -> dict[str, Any]:
+def trace_settings(
+    cfg: GateConfig | None = None, stake_policy: StakePolicy | None = None
+) -> dict[str, Any]:
+    """The constants and the gate / stake configuration a card was built with."""
+    cfg = cfg or GateConfig()
+    stake_policy = stake_policy or StakePolicy()
     return {
         "pillar_cap": PILLAR_CAP, "total_cap": TOTAL_CAP,
-        "signal_p_per_volume": SIGNAL_P_PER_VOLUME, "epa_p_per_z": EPA_P_PER_Z,
+        "signal_p_per_volume": SIGNAL_P_PER_VOLUME, "epa_p_per_z": cfg.epa_p_per_z,
         "separation_p_per_z": SEPARATION_P_PER_Z,
+        "market_prior_kappa_standard": cfg.kappa_standard,
+        "market_prior_kappa_event": cfg.kappa_event,
+        "multi_window_l5_min": cfg.l5_min,
+        "multi_window_l10_min": cfg.l10_min,
+        "multi_window_season_min": cfg.season_min,
+        "min_validated_odds": cfg.min_odds,
+        "max_validated_odds": cfg.max_odds,
+        "role_surge": cfg.role_surge,
+        "min_opportunity_games": cfg.min_opportunity_games,
+        "max_exchange_retail_gap_pts": cfg.max_exchange_gap_pts,
+        "continuous_yardage_over_capped": cfg.on("yardage_over_cap"),
+        "gates": cfg.to_dict(),
+        "stake_policy": stake_policy.to_dict(),
         "quarter_kelly": QUARTER_KELLY, "max_stake": MAX_STAKE,
-        "note": "deltas are uncalibrated; tune against nfl_signal_scorecard results",
+        "note": (
+            "Upgrade B gates are individually switchable (settings.gates); stake_fraction "
+            "follows settings.stake_policy, kelly_stake_fraction is always quarter-Kelly"
+        ),
     }
+
+
+def _publication_evidence_holds(
+    pick: Mapping[str, Any], evidence: Mapping[str, Any], decision_utc: datetime,
+) -> str | None:
+    from outlier_nfl.run_context import try_parse_utc
+
+    def current(row: Mapping[str, Any], max_age: timedelta) -> bool:
+        captured = try_parse_utc(row.get("observed_at"))
+        expires = try_parse_utc(row.get("expires_at"))
+        source = row.get("source")
+        return bool(
+            isinstance(source, str) and source.strip() and captured and expires
+            and decision_utc - max_age <= captured <= decision_utc < expires
+        )
+
+    official, _ = official_game_day_status(evidence, pick, decision_utc)
+    availability = [
+        row for row in evidence.get("availability", [])
+        if isinstance(row, Mapping) and not row.get("kind")
+        and current(row, timedelta(hours=24))
+        and all(row.get(k) == pick.get(k) for k in ("event_id", "team", "player_id"))
+    ]
+    if official in ("inactive", "conflict") or not pick.get("player_id"):
+        return "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"
+    if official is None and (not availability or any(
+        row.get("status") != "active" for row in availability
+    )):
+        return "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"
+
+    fields = ("event_id", "player_id", "market", "position", "scope", "line", "best_book")
+    quotes = [
+        row for row in evidence.get("quotes", [])
+        if isinstance(row, Mapping) and current(row, timedelta(minutes=15))
+        and all(row.get(k) == pick.get(k) for k in fields)
+    ]
+    if not quotes or any(row.get("best_odds") != pick.get("best_odds") for row in quotes):
+        return "publication:EXACT_PRICE_UNVERIFIED"
+    return None
+
+
+def apply_publication_checks(
+    picks: list[dict[str, Any]], inputs: TraceInputs,
+) -> None:
+    """Apply official-card constraints after ranking the evidence-qualified props."""
+    if inputs.publication_capture_utc is None:
+        return  # Historical model evaluation retains its original policy.
+    from outlier_nfl.run_context import try_parse_utc
+
+    captured = parse_utc(inputs.publication_capture_utc)
+    by_game: dict[str, float] = {}
+    slate = 0.0
+    approved_players: set[tuple[str, str]] = set()
+    for pick in picks:
+        if pick["verdict"] != VALIDATED:
+            continue
+        event = str(pick.get("event_id") or "")
+        kickoff = try_parse_utc(pick.get("event_starts_at"))
+        identity = (event, _name_key(pick.get("player_name")))
+        reason = None
+        if not inputs.publication_allowed or not kickoff or captured >= kickoff:
+            reason = "publication:PRE_GAME_CAPTURE_REQUIRED"
+        elif not event or not pick.get("best_book") or not pick.get("best_odds"):
+            reason = "publication:EXACT_QUOTE_REQUIRED"
+        elif pick.get("scope") != "full_game":
+            reason = "publication:UNSUPPORTED_SETTLEMENT_SCOPE"
+        elif pick["market"] in TD_MARKETS and pick["position"] == "UNDER":
+            reason = "publication:TOUCHDOWN_UNDER_EXCLUDED"
+        elif (pick.get("ev_per_unit") or 0) < 0.05:
+            reason = "publication:PROP_EV_BELOW_FLOOR"
+        elif pick["final_p"] - 1 / american_to_decimal(pick["best_odds"]) < 0.02:
+            reason = "publication:BREAK_EVEN_ADVANTAGE_BELOW_FLOOR"
+
+        if reason is None and inputs.publication_evidence is not None:
+            reason = _publication_evidence_holds(pick, inputs.publication_evidence, captured)
+
+        if reason is None and identity in approved_players:
+            reason = "correlation:CORRELATED_SAME_PLAYER"
+
+        if reason is None:
+            game_used = by_game.get(event, 0.0)
+            requested = float(pick["stake_fraction"])
+            stake = round(max(0.0, min(
+                requested, pick["kelly_stake_fraction"], 0.01,
+                0.015 - game_used, 0.03 - slate,
+            )), 8)
+            if stake > 0:
+                pick["stake_fraction"] = stake
+                by_game[event] = round(game_used + stake, 8)
+                slate = round(slate + stake, 8)
+                approved_players.add(identity)
+                continue
+            reason = "publication:EXPOSURE_CAP_OR_ZERO_STAKE"
+
+        pick["verdict"] = PROVISIONAL
+        pick["stake_fraction"] = 0.0
+        pick["kelly_stake_fraction"] = 0.0
+        pick["gaps"].append(reason)
 
 
 def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
@@ -973,7 +1544,7 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
     # CORRELATION_CHECKED gate: allow at most 1 VALIDATED pick per (event_id, player_name)
     seen_validated_players: set[tuple[str, str]] = set()
     for pick in picks:
-        if pick["verdict"] != VALIDATED:
+        if inputs.publication_capture_utc is not None or pick["verdict"] != VALIDATED:
             continue
         pkey = (str(pick.get("event_id") or ""), _name_key(pick.get("player_name")))
         if pkey in seen_validated_players:
@@ -983,6 +1554,7 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
         else:
             seen_validated_players.add(pkey)
 
+    apply_publication_checks(picks, inputs)
     picks.sort(key=_rank_key)
     for rank, pick in enumerate(picks, 1):
         pick["rank"] = rank
@@ -992,7 +1564,7 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
         "run_date": inputs.run_date,
         "candidates": len(picks),
         "counts": counts,
-        "settings": trace_settings(),
+        "settings": trace_settings(inputs.gate_config, inputs.stake_policy),
         "picks": picks,
         "audit": _audit(inputs, src, picks),
     }
@@ -1025,6 +1597,14 @@ def _audit(inputs: TraceInputs, src: _Sources, picks: list[dict[str, Any]]) -> d
     no_ngs = sorted(src.ngs_misses)
     events = {str(p.get("event_id")) for p in picks}
     opponents = {opp for p in picks if (opp := p.get("opponent"))}
+    gates_fired: dict[str, int] = defaultdict(int)
+    blocked_only_by: dict[str, int] = defaultdict(int)
+    for p in picks:
+        summary = p.get("upgrade_b") or {}
+        for gate in summary.get("gates_fired") or ():
+            gates_fired[gate] += 1
+        if summary.get("blocked_only_by"):
+            blocked_only_by[summary["blocked_only_by"]] += 1
     return {
         "external_sources": {
             source: {"loaded": src.loaded.get(source, 0), "consumed_keys": len(src.used.get(source, ()))}
@@ -1043,12 +1623,91 @@ def _audit(inputs: TraceInputs, src: _Sources, picks: list[dict[str, Any]]) -> d
             "before_week": inputs.before_week,
             "external_dropped_after_cutoff": src.dropped_after_cutoff,
         },
+        "upgrade_b": {
+            "enabled_gates": [g for g in UPGRADE_B_GATES if inputs.gate_config.on(g)],
+            "stake_mode": inputs.stake_policy.mode,
+            "stake_label": inputs.stake_policy.label,
+            "gates_fired": dict(sorted(gates_fired.items())),
+            "blocked_only_by": dict(sorted(blocked_only_by.items())),
+        },
+        "outlier_feeds": _outlier_feeds_audit(inputs, picks),
+        "games_played_shadow": _games_played_audit(inputs, picks),
         "injury_report_loaded": inputs.inactive_by_team is not None,
         "candidates_without_ngs": no_ngs,
         "candidate_players": len(candidate_players),
         "events_without_weather": sorted(e for e in events if e not in src.weather),
         "opponents_without_pbp_defense": sorted(o for o in opponents if o not in src.defense),
     }
+
+
+def _games_played_shadow(
+    prop: Mapping[str, Any],
+    index: Mapping[str, int] | None,
+    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]],
+    base: float,
+    games_from_profile: int | None,
+    applied: bool,
+    cfg: GateConfig,
+) -> dict[str, Any]:
+    """The player's real nflverse game count and what it did, or would do, to ``base_p``.
+
+    ``APPLIED``: gate ``nflverse_games_played`` used the count (``prior_base_p`` is the value the
+    assumed 17-game window gave). ``KNOWN``: usage/NGS already supplied a count. ``OK``: the gate
+    is off, so the count is recorded only. ``MISSING``: no index. A player with no games on
+    record gets no invented probability.
+    """
+    out: dict[str, Any] = {
+        "version": 1, "source": "nflverse", "applied": applied, "status": "MISSING",
+        "games_played": None, "base_p": round(base, 4), "would_base_p": None,
+    }
+    if index is None:
+        return out
+    games = int(index.get(_name_key(prop.get("player_name")), 0))
+    out["games_played"] = games
+    if games_from_profile is not None:
+        out["status"], out["would_base_p"] = "KNOWN", out["base_p"]
+        return out
+    if applied:
+        out["status"], out["would_base_p"] = "APPLIED", out["base_p"]
+        _pillar, prior = _historical(prop, by_line, games_played=None, cfg=cfg)
+        out["prior_base_p"] = None if prior is None else round(prior, 4)
+        return out
+    out["status"] = "OK"
+    if games > 0:
+        _pillar, would = _historical(prop, by_line, games_played=games, cfg=cfg)
+        out["would_base_p"] = None if would is None else round(would, 4)
+    return out
+
+
+def _games_played_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """How many picks the nflverse game count moved (applied) or would move (gate off), by how much."""
+    shadows = [(p.get("shadow") or {}).get("games_played") or {} for p in picks]
+    moves = []
+    for s in shadows:
+        other = s.get("prior_base_p") if s.get("applied") else s.get("would_base_p")
+        if other is not None and s.get("base_p") is not None:
+            moves.append(abs(other - s["base_p"]))
+    return {
+        "loaded": inputs.games_index is not None,
+        "players_indexed": len(inputs.games_index or {}),
+        "status_counts": dict(sorted(Counter(s.get("status") for s in shadows).items())),
+        "applied": sum(1 for s in shadows if s.get("applied")),
+        "moved_gt_5pts": sum(1 for m in moves if m > 0.05),
+        "max_move": round(max(moves), 4) if moves else 0.0,
+    }
+
+
+def _outlier_feeds_audit(inputs: TraceInputs, picks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Shadow feeds: rows loaded and picks joined per feed, so a silent join failure shows."""
+    feeds = inputs.outlier_feeds
+    names = ("popular", "ev", "arbitrage", "insight", "matchup")
+    rows = {n: len((feeds or {}).get(n) or {}) for n in names}
+    joined = {
+        n: sum(1 for p in picks if ((p.get("shadow") or {}).get("outlier_feeds") or {}).get(n))
+        for n in names
+    }
+    return {"loaded": feeds is not None, "rows": rows, "joined_picks": joined,
+            "candidates": len(picks)}
 
 
 # ---------------------------------------------------------------------------
@@ -1061,31 +1720,59 @@ def _fmt_p(value: Any) -> str:
     return "-" if v is None else f"{v * 100:.1f}%"
 
 
+def _fmt_stake(value: float | None) -> str:
+    if value is None:
+        return "-"
+    display = f"{value:.2%}"
+    return "<0.01%" if value > 0 and display == "0.00%" else display
+
+
 def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: int = 25) -> str:
-    picks = [p for p in payload.get("picks", []) if p["verdict"] != REJECTED][:limit]
+    all_picks = payload.get("picks", [])
+    validated = [p for p in all_picks if p["verdict"] == VALIDATED]
+    provisional = [p for p in all_picks if p["verdict"] == PROVISIONAL]
+    total_stake = sum(_f(p.get("stake_fraction")) or 0.0 for p in validated)
+    picks = (validated + provisional)[:limit]
     counts = payload.get("counts", {})
     lines = [
         f"# {title}",
+        "",
+        f"Card decision **{'BET' if total_stake > 0 else 'NO BET'}** | "
+        f"Total stake {_fmt_stake(total_stake)} of bankroll",
         "",
         f"Run date: {payload.get('run_date')} | candidates {payload.get('candidates', 0)} | "
         f"validated {counts.get(VALIDATED, 0)} | provisional {counts.get(PROVISIONAL, 0)} | "
         f"rejected {counts.get(REJECTED, 0)}",
         "",
-        "VALIDATED = all six pillars verified on the game-day refresh with a positive edge. "
-        "PROVISIONAL picks list their gaps and carry no stake.",
+        "VALIDATED rows cleared the applicable checks. "
+        "PROVISIONAL rows are research only and carry no stake.",
         "",
-        "| # | Verdict | Pick | Odds | Base P | Final P | Fair P | Edge | EV/u | Stake | Gaps |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for p in picks:
-        pick = f"{p['player_name']} {p['market']} {p['position']} {p['line']} ({p.get('matchup') or ''})"
-        lines.append(
-            f"| {p['rank']} | {p['verdict']} | {pick} | {p['best_odds']} {p.get('best_book') or ''} | "
-            f"{_fmt_p(p['base_p'])} | {_fmt_p(p['final_p'])} | {_fmt_p(p.get('fair_p'))} | "
-            f"{_fmt_p(p.get('edge'))} | {p.get('ev_per_unit')} | {_fmt_p(p.get('stake_fraction'))} | "
-            f"{', '.join(p['gaps']) or '-'} |"
+    stake_policy = (payload.get("settings") or {}).get("stake_policy") or {}
+    mode = stake_policy.get("mode") or "kelly"
+    if mode != "kelly":
+        detail = (
+            f"flat {float(stake_policy.get('flat_fraction') or 0) * 100:.2f}% of bankroll per VALIDATED pick"
+            if mode == "flat" else "paper trade, no money staked"
         )
-    lines += ["", "## Pick traces", ""]
+        label = f" ({stake_policy['label']})" if stake_policy.get("label") else ""
+        lines += [
+            (
+                f"**Stake mode: {mode.upper()}{label}** - {detail}. "
+                "Quarter-Kelly sizes are kept in the JSON as kelly_stake_fraction."
+            ),
+            "",
+        ]
+    validated_shown = min(len(validated), len(picks))
+    lines += ["## Validated card", ""]
+    if not validated:
+        lines += ["No validated picks.", ""]
+    _append_pick_table(lines, picks[:validated_shown])
+    if len(picks) > validated_shown:
+        lines += ["## Provisional research (zero stake)", ""]
+        _append_pick_table(lines, picks[validated_shown:])
+    if picks:
+        lines += ["## Candidate traces", ""]
     for p in picks[: min(limit, 15)]:
         lines += [
             f"### {p['rank']}. {p['player_name']} {p['market']} {p['position']} {p['line']} - {p['verdict']}",
@@ -1132,6 +1819,25 @@ def render_best_bets_markdown(payload: Mapping[str, Any], *, title: str, limit: 
         values = audit.get(key) or []
         lines.append(f"- {key}: {len(values)}" + (f" ({', '.join(map(str, values[:12]))})" if values else ""))
     return "\n".join(lines) + "\n"
+
+
+def _append_pick_table(lines: list[str], picks: list[dict[str, Any]]) -> None:
+    if not picks:
+        return
+    lines += [
+        "| # | Pick | Odds | Base P | Final P | Fair P | Edge | EV/u | Stake | Gaps |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for p in picks:
+        pick = f"{p['player_name']} {p['market']} {p['position']} {p['line']} ({p.get('matchup') or ''})"
+        stake = _f(p.get("stake_fraction")) if p["verdict"] == VALIDATED else 0.0
+        lines.append(
+            f"| {p['rank']} | {pick} | {p['best_odds']} {p.get('best_book') or ''} | "
+            f"{_fmt_p(p['base_p'])} | {_fmt_p(p['final_p'])} | {_fmt_p(p.get('fair_p'))} | "
+            f"{_fmt_p(p.get('edge'))} | {p.get('ev_per_unit')} | "
+            f"{_fmt_stake(stake)} | {', '.join(p['gaps']) or '-'} |"
+        )
+    lines.append("")
 
 
 def merge_payloads(payloads: Iterable[Mapping[str, Any]], run_date: str) -> dict[str, Any]:

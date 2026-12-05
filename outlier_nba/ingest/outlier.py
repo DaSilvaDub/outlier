@@ -17,6 +17,8 @@ from typing import Any, Protocol
 from outlier_nba.identity import resolve_team
 from outlier_nba.receipts import StageReceipt, receipt
 from outlier_nba.run_context import event_tip_utc, try_parse_utc
+from outlier_scrapers import paths
+from outlier_scrapers.api import OutlierApiClient
 from outlier_scrapers.normalizer import normalize_games, normalize_player_props
 from outlier_scrapers.registry import get_sport_config
 
@@ -82,6 +84,15 @@ class Slate:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
 
 
+def session_client(**kwargs: Any) -> OutlierApiClient:
+    """Use and renew the selected local Outlier session."""
+    canonical = paths.main_checkout_root() / "config" / ".outlier_session" / "storage_state.json"
+    for path in (*paths.storage_state_candidates(), canonical):
+        if path.is_file() and path.stat().st_size > 0:
+            return OutlierApiClient(session_path=path, **kwargs)
+    raise FileNotFoundError("No saved Outlier session. Sign in before requesting NBA markets.")
+
+
 def open_events(schedule: Mapping[str, Any], as_of: datetime) -> list[dict[str, Any]]:
     """Scheduled games that have not started as of ``as_of`` (pre-tip only)."""
     out = []
@@ -97,11 +108,17 @@ def open_events(schedule: Mapping[str, Any], as_of: datetime) -> list[dict[str, 
     return out
 
 
-def fetch_raw(client: NbaClient, *, clock: Any, as_of: datetime | None = None) -> RawBundle:
-    """Read-only fetch of schedule, player props (with alt ladders) and event markets."""
+def fetch_raw(
+    client: NbaClient, *, clock: Any, as_of: datetime | None = None, include_props: bool = True
+) -> RawBundle:
+    """Read-only fetch of schedule, player props (with alt ladders) and event markets.
+
+    ``include_props=False`` skips the (large) player-prop pull for callers that price only
+    team markets; ``props`` is then an empty payload rather than missing.
+    """
     started = clock()
     schedule = client.fetch_schedule("NBA")
-    props = client.fetch_player_props("NBA")
+    props = client.fetch_player_props("NBA") if include_props else {"props": []}
     event_markets: dict[str, list[dict[str, Any]]] = {}
     errors: dict[str, str] = {}
     for event in open_events(schedule, as_of or started):

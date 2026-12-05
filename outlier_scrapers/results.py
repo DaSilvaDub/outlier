@@ -43,6 +43,9 @@ DEFAULT_OUTPUT_DIR = (
 )
 USER_AGENT = "outlier-results-collector/1.0"
 EASTERN = ZoneInfo("America/New_York")
+# Same-day twins are a couple of hours apart. A ledger start and the MLB
+# gameDate for one game are not, so anything farther away is a different game.
+START_MATCH_WINDOW = timedelta(minutes=90)
 TEAM_ALIASES = {
     "ARI": "AZ",
     "CHW": "CWS",
@@ -84,6 +87,7 @@ class FinalEvent:
     away_score: float
     home_score: float
     players: dict[str, dict[str, float]]
+    starts_at: datetime | None = None
 
 
 def _fetch_json(url: str, *, timeout: int = 30) -> dict[str, Any]:
@@ -110,6 +114,25 @@ def _team_token(value: Any) -> str:
 
 def _mapping(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _parse_aware(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _starts_within(game_start: datetime | None, row_start: datetime) -> bool:
+    if game_start is None:
+        return False
+    return abs(game_start - row_start) <= START_MATCH_WINDOW
 
 
 def _number(value: Any) -> float | None:
@@ -335,6 +358,7 @@ def _mlb_events(
                     away_score=away_score,
                     home_score=home_score,
                     players=_mlb_boxscore_players(boxscore),
+                    starts_at=_parse_aware(game.get("gameDate")),
                 )
             )
     return events
@@ -437,6 +461,39 @@ def _side_result(actual: float, line: float, side: str) -> str:
         return "PUSH"
     won = actual > line if side == "OVER" else actual < line
     return "W" if won else "L"
+
+
+def _cover_result(selected_score: float, other_score: float, line: float) -> tuple[float, str]:
+    """Grade a spread from the selected side's margin. An exact cover pushes."""
+    margin = selected_score - other_score
+    adjusted = margin + line
+    if adjusted == 0:
+        return margin, "PUSH"
+    return margin, "W" if adjusted > 0 else "L"
+
+
+# Alt-spread boards store "{team} {signed_line}" (see alt_spreads.build_alt_spread_rows).
+# That string has no matchup and no HOME/AWAY token, so the gameline parser skips it.
+_COMPACT_ALT_SPREAD = re.compile(r"([A-Za-z0-9]+)\s+([+-]?\d+(?:\.\d+)?)")
+
+
+def _compact_alt_spread(selection: str) -> tuple[str, float] | None:
+    """Team token and signed line from "WAS +4", or None when it is not that form."""
+    match = _COMPACT_ALT_SPREAD.fullmatch(selection.strip())
+    if not match:
+        return None
+    number = _number(match.group(2))
+    if number is None:
+        return None
+    return _team_token(match.group(1)), number
+
+
+def _compact_alt_spread_event_match(event: FinalEvent, selection: str) -> bool:
+    parsed = _compact_alt_spread(selection)
+    if parsed is None:
+        return False
+    team, _selection_line = parsed
+    return team in {_team_token(event.away), _team_token(event.home)}
 
 
 def _player_actual(market: str, stats: dict[str, float], sport: str) -> float | None:
@@ -545,11 +602,38 @@ def _matchup_team_score(event: FinalEvent, raw_team: str) -> float | None:
     return None
 
 
+# Three-way gameline labels (``ML_3WAY``, ``Moneyline Three Way``,
+# ``Total 3-Way``). These markets carry a third outcome -- DRAW for a
+# moneyline (see ``normalizer.game_sides``) and EXACTLY for a total -- so a
+# tie or an exact landing loses the HOME/AWAY/OVER/UNDER side instead of
+# pushing it. ``pack_market.NO_PUSH_MARKETS`` states the same rule.
+_THREE_WAY_LABEL = re.compile(r"(?:THREE|3)[-\s_]?WAY", re.IGNORECASE)
+
+# Period / partial-game scopes (halves, quarters, periods, first-five innings).
+# Generation is full-game only, so such a row should never reach the ledger --
+# but the box score this collector fetches holds only the final line, so a
+# half or quarter line cannot be graded from it. Grading one off the full-game
+# result would book a wrong W/L, and this module's contract is to skip what it
+# cannot settle rather than guess at it.
+_PARTIAL_SCOPE = re.compile(
+    r"\b(?:"
+    r"(?:[1-4]|first|second|third|fourth)(?:st|nd|rd|th)?\s+(?:half|quarter|period|innings?)"
+    r"|[1-4][HQ]"
+    r"|(?:1st|first)\s+5"
+    r"|F5"
+    r"|halftime"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def _grade_row(row: sqlite3.Row, event: FinalEvent) -> tuple[float, str] | None:
     selection = str(row["selection"] or "")
     line = _number(row["line"])
     if line is None:
         return None
+    if _PARTIAL_SCOPE.search(selection):
+        return None  # a half/quarter/period line cannot be graded from a final box score
     market_type = _token(row["market_type"])
     player_match = re.fullmatch(
         r"(.+?)\s+-\s+(.+?)\s+(OVER|UNDER)\s+(-?\d+(?:\.\d+)?)", selection, re.IGNORECASE
@@ -570,7 +654,11 @@ def _grade_row(row: sqlite3.Row, event: FinalEvent) -> tuple[float, str] | None:
             else (actual, _side_result(actual, line, player_match.group(3).upper()))
         )
 
-    team_total = re.search(r"^([A-Za-z0-9]+)\s+Team Total\s+(OVER|UNDER)", selection, re.IGNORECASE)
+    team_total = re.fullmatch(
+        r"([A-Za-z0-9]+)\s+Team Total\s+(OVER|UNDER)(?:\s+-?\d+(?:\.\d+)?)?",
+        selection,
+        re.IGNORECASE,
+    )
     if team_total:
         team = _team_token(team_total.group(1))
         actual = (
@@ -586,8 +674,8 @@ def _grade_row(row: sqlite3.Row, event: FinalEvent) -> tuple[float, str] | None:
             else (actual, _side_result(actual, line, team_total.group(2).upper()))
         )
 
-    matchup_team_total = re.search(
-        r"\b(?:[A-Za-z0-9]+)\s+@\s+(?:[A-Za-z0-9]+)\s+(.+?)\s+-\s+(?:Points|Runs|PTS|R)\s+(OVER|UNDER)\b",
+    matchup_team_total = re.fullmatch(
+        r"[A-Za-z0-9]+\s+@\s+[A-Za-z0-9]+\s+(.+?)\s+-\s+(?:Points|Runs|PTS|R)\s+(OVER|UNDER)(?:\s+-?\d+(?:\.\d+)?)?",
         selection,
         re.IGNORECASE,
     )
@@ -596,37 +684,64 @@ def _grade_row(row: sqlite3.Row, event: FinalEvent) -> tuple[float, str] | None:
         if actual is not None:
             return (actual, _side_result(actual, line, matchup_team_total.group(2).upper()))
 
-    if not _event_match(event, selection):
+    # Compact alt spread: "WAS +4". Side comes from the team token, cover from
+    # the row line. Skip when the selection's signed line disagrees with that
+    # line, or the team is not in this final — never guess a side.
+    compact = _compact_alt_spread(selection)
+    if compact is not None:
+        if market_type != "GAMELINE":
+            return None
+        team, selection_line = compact
+        if selection_line != line:
+            return None
+        if team == _team_token(event.home):
+            return _cover_result(event.home_score, event.away_score, line)
+        if team == _team_token(event.away):
+            return _cover_result(event.away_score, event.home_score, line)
         return None
-    total = re.search(r"\b(?:Total O/U|TOTAL)\s+(OVER|UNDER)\b", selection, re.IGNORECASE)
+
+    if market_type != "GAMELINE" or not _event_match(event, selection):
+        return None
+    # Parse only a full-game market label immediately after the matchup.  A
+    # substring search lets "TOTAL" inside "Team Total" (or a period market)
+    # inherit the game's final score and settle against the wrong scope.
+    total = re.fullmatch(
+        r"[A-Za-z0-9]+\s+@\s+[A-Za-z0-9]+\s+(?:Total\s+O/U|Total\s+(?:Three|3)[-\s]Way|TOTAL)\s+(OVER|UNDER)(?:\s+-?\d+(?:\.\d+)?)?",        selection,
+        re.IGNORECASE,
+    )
     if total:
         actual = event.away_score + event.home_score
-        return actual, _side_result(actual, line, total.group(1).upper())
-    spread = re.search(r"\b(?:Spread|Run Line)\s+(HOME|AWAY)\b", selection, re.IGNORECASE)
+        result = _side_result(actual, line, total.group(1).upper())
+        if result == "PUSH" and _THREE_WAY_LABEL.search(total.group(0)):
+            result = "L"
+        return actual, result
+    spread = re.fullmatch(
+        r"[A-Za-z0-9]+\s+@\s+[A-Za-z0-9]+\s+(?:Spread|Point\s+Spread|Run\s+Line|Puck\s+Line)\s+(HOME|AWAY)(?:\s+[+-]?\d+(?:\.\d+)?)?",
+        selection,
+        re.IGNORECASE,
+    )
     if spread:
         selected_score, other_score = (
             (event.home_score, event.away_score)
             if spread.group(1).upper() == "HOME"
             else (event.away_score, event.home_score)
         )
-        margin = selected_score - other_score
-        adjusted = margin + line
-        result = "PUSH" if adjusted == 0 else "W" if adjusted > 0 else "L"
-        return margin, result
-    moneyline = re.search(r"\bMoney Line\s+(HOME|AWAY)\b", selection, re.IGNORECASE)
+        return _cover_result(selected_score, other_score, line)
+    moneyline = re.fullmatch(
+        r"[A-Za-z0-9]+\s+@\s+[A-Za-z0-9]+\s+(?:Money\s*Line(?:\s+(?:Three|3)[-\s]Way)?|ML(?:_3WAY)?)\s+(HOME|AWAY)(?:\s+-?\d+(?:\.\d+)?)?",
+        selection,
+        re.IGNORECASE,
+    )
     if moneyline:
         selected_score, other_score = (
             (event.home_score, event.away_score)
             if moneyline.group(1).upper() == "HOME"
             else (event.away_score, event.home_score)
         )
-        result = (
-            "PUSH"
-            if selected_score == other_score
-            else "W"
-            if selected_score > other_score
-            else "L"
-        )
+        if selected_score == other_score:
+            result = "L" if _THREE_WAY_LABEL.search(moneyline.group(0)) else "PUSH"
+        else:
+            result = "W" if selected_score > other_score else "L"
         return selected_score - other_score, result
     return None
 
@@ -715,11 +830,8 @@ def collect_settlement_rows(
     by_sport_date: dict[tuple[str, date], list[sqlite3.Row]] = defaultdict(list)
     invalid_time = 0
     for row in pending:
-        try:
-            start = datetime.fromisoformat(str(row["event_starts_at"]).replace("Z", "+00:00"))
-            if start.tzinfo is None:
-                raise ValueError
-        except ValueError:
+        start = _parse_aware(row["event_starts_at"])
+        if start is None:
             invalid_time += 1
             continue
         by_sport_date[(str(row["sport"]).upper(), start.astimezone(EASTERN).date())].append(row)
@@ -762,7 +874,14 @@ def collect_settlement_rows(
 
         for row in rows:
             selection = str(row["selection"] or "")
-            if " Team Total " in selection:
+            row_start = _parse_aware(row["event_starts_at"])
+            if _compact_alt_spread(selection) is not None:
+                candidates = [
+                    event
+                    for event in events
+                    if _compact_alt_spread_event_match(event, selection)
+                ]
+            elif " Team Total " in selection:
                 candidates = [
                     event for event in events if _team_total_event_match(event, selection)
                 ]
@@ -770,6 +889,12 @@ def collect_settlement_rows(
                 candidates = [event for event in events if _event_match(event, selection)]
             if " - " in selection and not _is_matchup_prefixed(selection):
                 candidates = _player_event_candidates(events, selection)
+            if sport == "MLB":
+                candidates = [
+                    event
+                    for event in candidates
+                    if row_start is not None and _starts_within(event.starts_at, row_start)
+                ]
             if len(candidates) != 1:
                 summary["unmatched_event_count"] += 1
                 continue
@@ -829,6 +954,7 @@ def collect_and_import(
     output_dir: Path = DEFAULT_OUTPUT_DIR,
     now: datetime | None = None,
     fetch_json: Callable[[str], dict[str, Any]] = _fetch_json,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     feedback.initialize_database(db_path)
@@ -837,7 +963,7 @@ def collect_and_import(
             conn, leagues, lookback_days=lookback_days, now=current, fetch_json=fetch_json
         )
         imported = (
-            feedback.import_settlements(conn, rows)
+            feedback.import_settlements(conn, rows, run_id=run_id)
             if rows
             else {
                 "unmatched_count": 0,
