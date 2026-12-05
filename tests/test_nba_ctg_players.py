@@ -135,6 +135,43 @@ def test_slate_receipt_adds_usage_shift_for_fresh_absences(tmp_path):
     assert usage["freed"] > 0 and usage["absorbers"][0]["player"] == "Nikola Jokić"
 
 
+def test_every_absent_player_missing_from_the_table_is_unknown(tmp_path):
+    rows = cp.load_players(_write(tmp_path, _doc()))
+
+    assert cp.usage_shift(rows, {"rookie nobody": 1.0}) is None
+    known = cp.usage_shift(rows, {"jamal murray": 1.0, "rookie nobody": 1.0})
+    assert known is not None and known.freed == pytest.approx(27.2 * 36.7 / 48)
+
+
+def test_receipt_usage_shift_is_null_when_the_absence_is_not_in_the_table(tmp_path):
+    onoff = {
+        "team": "DEN", "team_id": 8, "page_type": "onoff",
+        "season_views": {"regular_season": {"four_factors": [
+            {"Player": "Rookie Nobody", "MIN": 200, "Diff #": 5.0, "ctg_source_url": URL},
+            {"Player": "Jamal Murray", "MIN": 660, "Diff #": 27.7, "ctg_source_url": URL},
+        ]}},
+    }  # fmt: skip
+    folder = tmp_path / "Current_Matchups/CLEANING_THE_GLASS/DEN/CLEANINGdaGLASS"
+    _write(tmp_path, _doc())
+    (folder / "ONOFF_12_01_2026.json").write_text(json.dumps(onoff), encoding="utf-8")
+    notes = [InjuryNote("Rookie Nobody", "Out", FRESH, "", priority=1)]
+
+    team = co.slate_receipt(tmp_path, {"DEN": notes}, now=NOW, fresh_hours=36)["teams"]["DEN"]
+
+    assert team["net_rating_change"] is not None
+    assert team["usage_shift"] is None
+
+
+def test_nan_usage_is_not_stored(tmp_path):
+    good = _row("Jamal Murray", "Point", 18, 18, 660, 36.7, 27.2, 22.4, 10.5)
+    bad = _row("Rookie Nobody", "Wing", 12, 0, 120, 10.0, 24.0, 5.0, 12.0)
+    bad["Usage #"] = "nan"
+
+    loaded = cp.load_players(_write(tmp_path, _doc(rows=[good, bad])))
+
+    assert [r.player for r in loaded] == ["Jamal Murray"]
+
+
 def test_slate_receipt_still_works_without_a_players_file(tmp_path):
     onoff = {
         "team": "DEN", "team_id": 8, "page_type": "onoff",
