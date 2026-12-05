@@ -179,9 +179,30 @@ def test_missing_refresh_token_fails_without_network(tmp_path):
                                                if not e["name"].endswith("refreshToken")]
     path = save(tmp_path, payload)
     opener = MagicMock()
-    with pytest.raises(SessionRefreshError):
+    with pytest.raises(SessionRefreshError, match=r"^Saved refresh token is missing\.$"):
         refresh_saved_session(path, jwt(), opener=opener, timeout=1)
     opener.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["access", "id"])
+def test_dotted_email_username_is_renewed(tmp_path, kind):
+    email = "user.name@example.com"
+    prefix = "CognitoIdentityServiceProvider.placeholderclient." + email
+    payload = state()
+    for entry in payload["origins"][0]["localStorage"]:
+        if entry["name"].startswith(PREFIX + "."):
+            entry["name"] = prefix + entry["name"][len(PREFIX):]
+    other = {"name": "CognitoIdentityServiceProvider.otherclient.otheruser.refreshToken",
+             "value": "other-refresh"}
+    payload["origins"][0]["localStorage"].insert(0, other)
+    path = save(tmp_path, payload)
+    opener = MagicMock(return_value=response(renewal()))
+    renewed, _ = refresh_saved_session(path, jwt(kind), opener=opener, timeout=1)
+    assert renewed == jwt(kind, future=True)
+    sent = json.loads(opener.call_args.args[0].data)
+    assert sent["ClientId"] == "placeholderclient"
+    assert sent["AuthParameters"]["REFRESH_TOKEN"] == "placeholder-refresh-only"
+    assert other in json.loads(path.read_text())["origins"][0]["localStorage"]
 
 
 def test_locked_sidecar_does_not_abort_successful_primary_renewal(tmp_path, monkeypatch):
