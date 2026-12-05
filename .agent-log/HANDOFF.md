@@ -1,3 +1,71 @@
+# Session Handoff: daily automated debug review (2026-12-05, agent `claude`, scheduled run)
+
+**Scope**: scheduled read-only code-health pass over the eight feature commits merged since the
+2026-12-04 run (d32fbd2 NFL drive outcomes/pace, be3aa0a NFL dotted Cognito usernames, ac0ee0a NFL
+tier-1 grading + sacks taken, 71a0ac2 NBA spread pairing/neutral venue, e744374 NBA lowercase sport,
+29251ff dead-path cleanup, plus the NBA CTG on/off and F10 impact work), plus full repo checks. No
+reasoning models, desk runners or provider calls (house rule). Nothing written to `calibration\` or
+`data\`.
+
+1. **Open PR**: branch `claude/inspiring-fermat-lp2dex` — one doc-only commit.
+   `.agents/skills/nfl-master-betting-pipeline/SKILL.md` step 4 still told the operator to build the
+   `home`/`away` vectors for `python -m outlier_nfl.drive_sim` from **six** outcomes ("TD with zero,
+   one, or two conversion points, made field goal, safety conceded, and scoreless drive"). d32fbd2
+   added the defensive TD `(0, 7)` as a seventh outcome, and `simulate()` validates
+   `len(weights) != len(OUTCOMES)`, so the documented manual invocation now dies with
+   `ValueError: Expected nonnegative probability vectors summing to one.` — an error that points at
+   the probabilities, not at the vector length. Reproduced with a six-entry file; a seven-entry file
+   runs (mean total 45.98, seed 7). The doc now states seven entries, the order, and that six is
+   rejected. No code change: the pipeline path builds its vectors from `OUTCOMES` itself.
+
+2. **Verification**: `pytest` 4129 passed / 6 skipped (303s), run from an isolated working directory
+   that stays **empty** afterwards. `mypy outlier_scrapers outlier_nfl outlier_nba` is clean (205
+   files) **only** with `--python-version 3.12` — see item 4. `ruff` on every file touched since the
+   last run: 72 findings, all style (ISC004 implicit concat, I001 import order, UP017 `datetime.UTC`,
+   E501) and all of the same families as the known repo-wide backlog.
+
+3. **Reviewed, no defect found**: d32fbd2 (`(0, 7)` last in `OUTCOMES` so `rng.choices` weights keep
+   their positions; `weights()` indexes `OUTCOMES` on both offense and opposing-defense counters, so
+   the conceded TD is no longer renormalised into offense; `int(sum/2 + 0.5)` is half-up on
+   non-negative counts; no consumer indexes the vectors positionally). be3aa0a (`_client_id` accepts
+   a dotted/`@` username via partition/rpartition, still rejects `LastAuthUser` and trailing-segment
+   keys, keeps the alnum-ASCII client-id check; the new `except SessionRefreshError: raise` only
+   re-raises this module's own literal messages, so nothing new is exposed). ac0ee0a (`continue`
+   matches the `require_tier1_or_matchup` contract; `PASSINGTIMESSACKED` → `sacks_suffered` agrees
+   with `scorecard.MARKET_COLUMNS`). 71a0ac2 (`capture.orientation` maps home −h and away +h to the
+   same threshold, so both sides share a rung; `neutral[event_id] is not False` matches
+   `slate_report.run_slate`; the dropped `HOME_COURT_ASSUMED` flag is still recorded by the row's
+   `venue` field). e744374 (`UPPER(sport)` matches `clv.py`/`due.py`; `LEAGUE` is still used).
+   29251ff (no references remain to `team_strength`, `load_extraction` or
+   `nfl_monte_carlo_engine`; `git ls-files -- packs` is now empty). The CTG work (b058076, 09b8d35,
+   87d2826) and F10 impact gate (aadf3ae, ad3642b): `BLOCKING_STATUSES` and `STATUS_WEIGHT` hold the
+   same four statuses, so every fresh note carries a non-zero weight and no "absent" player is
+   handed to `usage_shift` with weight 0; `blended_diff` degenerates to `shrunk_diff` with no prior;
+   `ONOFF_*` globs cannot match `SEASON*_ONOFF_*`; all of it is shadow-only.
+
+4. **Worth a human decision, not fixed here**:
+   - `make typecheck` is broken on any fresh install. `pyproject.toml` sets mypy
+     `python_version = "3.11"` while numpy is unpinned (`numpy>=1.26`); numpy 2.5.3's bundled stubs
+     use PEP 695 `type` statements, so mypy 2.3.1 stops at
+     `numpy/__init__.pyi:737: error: Type statement is only supported in Python 3.12 and greater`
+     and reports "errors prevented further checking" — zero project files are checked. Clean with
+     `--python-version 3.12`. Either pin numpy below 2.5 or raise the mypy target (the project is
+     `requires-python >=3.11`, so raising the target gives up 3.11 checking); both are the owner's
+     call, and the debug run must not change dependencies to make a check pass.
+   - `config/fundamentals_promotion.json` is now orphaned: 29251ff deleted the only reader
+     (`team_strength.py`). Harmless, but it documents a model that no longer exists.
+   - The repo-wide `ruff check` backlog from the 2026-12-04 run is still open and still invisible to
+     the Makefile (which lints only files changed vs HEAD).
+
+5. **Sandbox note**: no `pwsh` again, so STEP 0 used the AGENTS.md "Cloud / Sandbox Agents" fallback
+   (5 marker greps, all present). This container also starts with **no project dependencies
+   installed** — `pytest` collapsed with 90 collection errors (`structlog` missing) until
+   `structlog python-dateutil SQLAlchemy numpy tzdata openai anthropic google-genai ruff` were
+   installed from the project's own declared requirements. Nothing was pinned or changed in the
+   repo. PowerShell-only paths could not be executed here.
+
+---
+
 # Session Handoff: daily automated debug review (2026-12-04, agent `claude`, scheduled run)
 
 **Scope**: scheduled read-only code-health pass over the two newest commits (dcafe72 NFL card stake
