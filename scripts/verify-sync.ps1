@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   AUTHORITATIVE cross-ent synchronization report for outlier.
 
@@ -318,7 +318,14 @@ foreach ($fc in $knownFullClones) {
   }
 
   $cloneTotal++
-  $fcHead   = (git -C $fc rev-parse --short HEAD 2>$null)
+  $fcHeadOut = (git -C $fc rev-parse --short HEAD 2>&1)
+  if ($LASTEXITCODE -ne 0 -and (($fcHeadOut | Out-String) -match 'Invalid argument|Permission denied|Input/output error')) {
+    $cloneTotal--
+    Write-Warn ("  {0,-28} : UNREADABLE (.git internals unreadable - OneDrive placeholder?) at {1}" -f $label, $fc)
+    $cloneUnreadable++
+    continue
+  }
+  $fcHead   = if ($LASTEXITCODE -eq 0) { ($fcHeadOut | Out-String).Trim() } else { '' }
   $fcOrigin = (git -C $fc rev-parse --short origin/master 2>$null)
   $fcPack   = git -C $fc show origin/master:outlier_scrapers/pack.py 2>$null   # from origin for truth
   $fcDaily  = git -C $fc show origin/master:outlier_scrapers/daily_job.py 2>$null
