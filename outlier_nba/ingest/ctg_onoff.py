@@ -12,13 +12,14 @@ by minutes, then scaled by the share of team minutes the player plays.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from outlier_nba.identity import name_key
+from outlier_nba.ingest import ctg_players
+from outlier_nba.ingest.ctg_hubfiles import newest_by_team, num
 from outlier_nba.ingest.espn_slate import InjuryNote
 
 # Same two hub layouts as ctg_hub.GAMELOG_GLOBS (the exporter moved to Current_Matchups in 2026).
@@ -29,7 +30,6 @@ ONOFF_GLOBS = (
 SHRINK_MINUTES = 500.0  # minutes of evidence that earn half weight: diff * m / (m + 500)
 # How much of a listed absence to count: ruled out, then the uncertain statuses.
 STATUS_WEIGHT = {"Out": 1.0, "Doubtful": 0.75, "Questionable": 0.5, "Day-To-Day": 0.5}
-_FILE_DATE = re.compile(r"_(\d{2})_(\d{2})_(\d{4})\.json$")
 _TEAM_URL = "/stats/team/{team_id}/"
 
 
@@ -64,15 +64,6 @@ class InjuryImpact:
     unmatched: list[str] | None = None
 
 
-def _num(value: Any) -> float | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        return float(str(value).replace("+", ""))
-    except ValueError:
-        return None
-
-
 def _four_factor_rows(doc: dict[str, Any]) -> list[dict[str, Any]]:
     scoped = (doc.get("season_views") or {}).get("regular_season") or {}
     rows = scoped.get("four_factors") if isinstance(scoped, dict) else None
@@ -100,7 +91,7 @@ def load_onoff(path: Path, team_id: int | None = None) -> list[OnOffRow]:
         raise OnOffRejected(f"{path} holds rows scraped from a team other than {team_id}")
     rows = []
     for r in raw:
-        minutes, diff = _num(r.get("MIN")), _num(r.get("Diff #"))
+        minutes, diff = num(r.get("MIN")), num(r.get("Diff #"))
         if r.get("Player") and minutes and diff is not None:
             rows.append(OnOffRow(str(r["Player"]), name_key(r["Player"]), minutes, diff))
     if not rows:
@@ -108,20 +99,9 @@ def load_onoff(path: Path, team_id: int | None = None) -> list[OnOffRow]:
     return rows
 
 
-def _file_stamp(path: Path) -> tuple[int, int, int]:
-    m = _FILE_DATE.search(path.name)
-    return (int(m[3]), int(m[1]), int(m[2])) if m else (0, 0, 0)
-
-
 def find_onoff_files(root: Path) -> dict[str, Path]:
     """Newest ONOFF file per team tricode, from both hub layouts (read-only)."""
-    best: dict[str, Path] = {}
-    for pattern in ONOFF_GLOBS:
-        for path in Path(root).glob(pattern):
-            team = path.parent.parent.name
-            if team not in best or _file_stamp(path) > _file_stamp(best[team]):
-                best[team] = path
-    return best
+    return newest_by_team(root, ONOFF_GLOBS)
 
 
 def shrunk_diff(minutes: float, diff: float) -> float:
@@ -171,6 +151,21 @@ def injury_impact(
     return InjuryImpact(total, tuple(players), unmatched)
 
 
+def _usage_shift(path: Path | None, absent: dict[str, float]) -> dict[str, Any] | None:
+    """Freed usage and the top three absorbers, or ``None`` when no valid players file exists."""
+    if path is None or not absent:
+        return None
+    try:
+        shift = ctg_players.usage_shift(ctg_players.load_players(path), absent)
+    except ctg_players.PlayersRejected:
+        return None
+    return {
+        "freed": shift.freed,
+        "absorbers": [a.__dict__ for a in shift.absorbers[:3]],
+        "file": path.name,
+    }
+
+
 def slate_receipt(
     root: Path,
     injuries: dict[str, Any],
@@ -180,6 +175,7 @@ def slate_receipt(
 ) -> dict[str, Any]:
     """Shadow receipt: per slate team, the on/off injury impact or the reason there is none."""
     files = find_onoff_files(root)
+    players_files = ctg_players.find_players_files(root)
     teams: dict[str, Any] = {}
     for code, notes in injuries.items():
         entry: dict[str, Any] = {"net_rating_change": None, "players": [], "unmatched": []}
@@ -197,6 +193,9 @@ def slate_receipt(
                     players=[p.__dict__ for p in impact.players],
                     unmatched=impact.unmatched or [],
                     file=path.name,
+                )
+                entry["usage_shift"] = _usage_shift(
+                    players_files.get(code), {name_key(p.player): p.weight for p in impact.players}
                 )
         teams[code] = entry
     return {"source": "ctg_onoff_shadow", "shrink_minutes": SHRINK_MINUTES, "teams": teams}

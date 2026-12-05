@@ -60,3 +60,9 @@ shrunk by minutes (`m / (m + 500)`), scaled by his share of team minutes and wei
 scraped from another team's page, gets `null` and a reason, never a guess. **It changes no bet.**
 It is unvalidated: no absence history exists locally to backtest it, and it does not yet blend in
 last season's on/off.
+
+The same receipt carries `usage_shift` per team when the hub's `PLAYERS_<date>.json`
+(`outlier_nba/ingest/ctg_players.py`) is valid: the team possession share freed by fresh absences
+(usage x minutes per game / 48, weighted by status) and the top three absorbers. Active players are
+assumed to absorb it in proportion to the share they already use, which is an assumption, not a
+fitted effect. `null` when there is no valid players file.
