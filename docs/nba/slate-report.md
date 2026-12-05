@@ -66,3 +66,8 @@ The same receipt carries `usage_shift` per team when the hub's `PLAYERS_<date>.j
 (usage x minutes per game / 48, weighted by status) and the top three absorbers. Active players are
 assumed to absorb it in proportion to the share they already use, which is an assumption, not a
 fitted effect. `null` when there is no valid players file.
+
+The on/off diff is shrunk toward last season's when the hub holds `SEASON2025_ONOFF_<date>.json`
+(`nba-props-pipeline`'s `--season 2025`): `(m * diff + 500 * prior_mean) / (m + 500)`, where
+`prior_mean` is last season's diff shrunk by its own minutes. A player with no prior row keeps the
+old shrink toward zero. The receipt names `prior_file` per team (`null` when none was usable).

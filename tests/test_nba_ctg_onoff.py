@@ -162,3 +162,97 @@ def test_receipt_survives_a_missing_hub(tmp_path):
     )
 
     assert receipt["teams"]["DEN"]["net_rating_change"] is None
+
+
+# --- last season's on/off as the shrinkage prior ------------------------------------
+
+
+def _prior_doc(rows=None, team_id=8):
+    rows = rows if rows is not None else [
+        {"Player": "Jamal Murray", "MIN": 2646, "Diff #": 7.2},
+        {"Player": "Nikola Jokić", "MIN": 2262, "Diff #": 16.3},
+    ]
+    doc = _doc(team_id=team_id, rows=rows)
+    return doc
+
+
+def _write_prior(tmp_path, doc=None):
+    folder = tmp_path / "Current_Matchups/CLEANING_THE_GLASS/DEN/CLEANINGdaGLASS"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "SEASON2025_ONOFF_12_04_2026.json"
+    path.write_text(json.dumps(doc or _prior_doc()), encoding="utf-8")
+    return path
+
+
+def test_with_no_prior_the_blend_is_the_old_shrink_toward_zero():
+    assert co.blended_diff(660, 27.7) == pytest.approx(co.shrunk_diff(660, 27.7))
+
+
+def test_a_positive_prior_pulls_a_hot_start_less_far_toward_zero():
+    cold = co.blended_diff(660, 27.7)
+    with_prior = co.blended_diff(660, 27.7, prior_minutes=2646, prior_diff=7.2)
+
+    prior_mean = co.shrunk_diff(2646, 7.2)
+    assert with_prior == pytest.approx((660 * 27.7 + 500 * prior_mean) / (660 + 500))
+    assert with_prior > cold  # his prior is positive, so there is less to shrink away
+
+
+def test_a_negative_prior_pulls_a_hot_start_down_more():
+    assert co.blended_diff(300, 20.0, prior_minutes=2500, prior_diff=-6.0) < co.blended_diff(300, 20.0)
+
+
+def test_a_player_with_few_minutes_this_year_leans_on_a_long_prior():
+    blended = co.blended_diff(40, -25.0, prior_minutes=2600, prior_diff=9.0)
+
+    assert blended > co.shrunk_diff(40, -25.0)  # last season's 2600 minutes outweigh 40 now
+
+
+def test_prior_files_are_found_and_never_mistaken_for_the_current_season(tmp_path):
+    current = _write(tmp_path, _doc())
+    prior = _write_prior(tmp_path)
+
+    assert co.find_prior_onoff_files(tmp_path) == {"DEN": prior}
+    assert co.find_onoff_files(tmp_path) == {"DEN": current}
+
+
+def test_injury_impact_uses_the_prior_rows_when_given(tmp_path):
+    rows = co.load_onoff(_write(tmp_path, _doc()), team_id=8)
+    prior = co.load_onoff(_write_prior(tmp_path), team_id=8)
+    note = [_note("Jamal Murray")]
+
+    without = co.injury_impact(rows, note, now=NOW, fresh_hours=36)
+    with_prior = co.injury_impact(rows, note, now=NOW, fresh_hours=36, prior_rows=prior)
+
+    assert with_prior.net_rating_change < without.net_rating_change  # losing him costs more
+    assert with_prior.players[0].prior_minutes == 2646
+    assert without.players[0].prior_minutes == 0
+
+
+def test_a_player_missing_from_the_prior_falls_back_to_the_current_shrink(tmp_path):
+    rows = co.load_onoff(_write(tmp_path, _doc()), team_id=8)
+    prior = co.load_onoff(_write_prior(tmp_path, _prior_doc(rows=[
+        {"Player": "Nikola Jokić", "MIN": 2262, "Diff #": 16.3},
+    ])), team_id=8)
+
+    base = co.injury_impact(rows, [_note("Jamal Murray")], now=NOW, fresh_hours=36)
+    mixed = co.injury_impact(
+        rows, [_note("Jamal Murray")], now=NOW, fresh_hours=36, prior_rows=prior
+    )
+
+    assert mixed.net_rating_change == pytest.approx(base.net_rating_change)
+
+
+def test_receipt_names_the_prior_file_and_survives_a_rejected_one(tmp_path):
+    _write(tmp_path, _doc())
+    _write_prior(tmp_path)
+    notes = {"DEN": [_note("Jamal Murray")]}
+
+    with_prior = co.slate_receipt(tmp_path, notes, now=NOW, fresh_hours=36)["teams"]["DEN"]
+    assert with_prior["prior_file"] == "SEASON2025_ONOFF_12_04_2026.json"
+
+    bad = _prior_doc()
+    for row in bad["season_views"]["regular_season"]["four_factors"]:
+        row["ctg_source_url"] = "https://cleaningtheglass.com/stats/team/28/onoff?season=2025"
+    _write_prior(tmp_path, bad)
+    fallback = co.slate_receipt(tmp_path, notes, now=NOW, fresh_hours=36)["teams"]["DEN"]
+    assert fallback["prior_file"] is None and fallback["net_rating_change"] < 0
