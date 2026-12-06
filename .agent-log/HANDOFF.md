@@ -9036,3 +9036,4 @@ Changed NBA slate reporting, ESPN player history, CTG view ingestion, and focuse
 
 After merge, backfill the scheduler's ESPN cache and refresh the CTG lineup export to populate current lineup coverage. The model stays in research mode.
 
+Draft PR https://github.com/DaSilvaDub/outlier/pull/470

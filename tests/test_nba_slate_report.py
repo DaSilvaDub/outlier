@@ -380,7 +380,7 @@ def test_report_has_all_nine_sections_and_the_honesty_caveats(state) -> None:
     ):  # fmt: skip
         assert head in text
     assert "single book" in text.lower() and "DraftKings" in text
-    assert "not modeled" in text.lower()  # player props
+    assert "| Player props / alt ladders | research only | — | — | — | unpriced |" in text
     assert "unpromoted" in text.lower()
     assert "NYK" in text and "BOS" in text
 
