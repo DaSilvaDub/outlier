@@ -951,3 +951,49 @@ def test_r_alt_01_rejects_low_l5_or_l10_hit_rate_from_actionable_ranking():
     assert len(inventory_b) == 1
     assert inventory_b[0].inventory_reason == "insufficient_hit_rate"
     assert inventory_b[0].actionable is False
+
+
+@pytest.mark.parametrize("raw,canonical", [
+    ("THESCOREBET", "THESCOREBET"),
+    ("theScore Bet", "THESCOREBET"),
+    ("BETRIVERS", "BETRIVERS"),
+    ("BetRivers", "BETRIVERS"),
+])
+def test_thescorebet_and_betrivers_are_retail_sportsbook_quotes(raw, canonical):
+    from outlier_nfl.alt_floors import floor_inventory_reason
+
+    assert _extract_book_quote([{"book": raw, "odds": -275}]) == (canonical, -275)
+    row = {"team": "SF", "event_id": "e1", "player_name": "Christian McCaffrey"}
+    assert floor_inventory_reason(row, book=raw, odds=-275, target_book="HARDROCK") is None
+
+
+def test_lower_rec_floor_line_is_discovered_below_34_5():
+    """Players with 39.5 consensus can qualify on 19.5/24.5 retail floors."""
+    base = {
+        "player_name": "Christian McCaffrey",
+        "team": "SF",
+        "opponent": "NYG",
+        "matchup": "SF @ NYG",
+        "event_id": "e-sf-nyg",
+        "event_starts_at": "2026-09-13T20:00:00Z",
+        "market": "REC_YDS",
+        "position": "OVER",
+        "scope": "full_game",
+    }
+    props = [
+        {**base, "line": 39.5, "is_consensus_line": True,
+         "l5_hit_rate": 0.6, "l10_hit_rate": 0.5, "season_hit_rate": 0.5,
+         "books": [{"book": "HARDROCK", "odds": -110}]},
+        {**base, "line": 34.5, "is_consensus_line": False,
+         "l5_hit_rate": 0.6, "l10_hit_rate": 0.5, "season_hit_rate": 0.5,
+         "books": [{"book": "DRAFTKINGS", "odds": -109}]},
+        {**base, "line": 24.5, "is_consensus_line": False,
+         "l5_hit_rate": 0.8, "l10_hit_rate": 0.8, "season_hit_rate": 0.8,
+         "books": [{"book": "HARDROCK", "odds": -225}]},
+    ]
+    _top3, master, inventory = _scan(props)
+    assert len(master) == 1
+    assert master[0].line == 24.5
+    assert master[0].target_book == "HARDROCK"
+    assert master[0].actionable is True
+    assert inventory == []

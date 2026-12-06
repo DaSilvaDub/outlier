@@ -869,9 +869,7 @@ class NflPipeline:
                 as_of_utc=ctx.as_of_utc,
                 inactive_by_team=tape.injury_report(),
                 require_injury_evidence=True,
-                publication_inventory_reason=(
-                    None if ctx.mode == "fixture" else "V2_FLOOR_EDGE_NOT_VERIFIED"
-                ),
+                publication_inventory_reason=None,
             )
             if publish:
                 writer.stage_tree("exports", self.data_dir / "NFL" / "exports")
