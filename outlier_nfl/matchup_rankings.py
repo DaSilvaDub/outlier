@@ -145,6 +145,13 @@ class MatchupAdvantageCandidate:
         }
 
 
+def _unwrap(value: Any, key: str) -> Any:
+    """Return ``value[key]`` when ``value`` is a bundle dict carrying ``key``, else ``value``."""
+    if isinstance(value, dict) and key in value:
+        return value[key]
+    return value
+
+
 class MatchupRankingsEngine:
     """Evaluates slate players across QB, RB, WR, and TE to compute matchup rankings."""
 
@@ -161,16 +168,12 @@ class MatchupRankingsEngine:
         date_str: str = "latest",
     ) -> None:
         self.date_str = date_str
-        if isinstance(usage_players, dict) and "players" in usage_players:
-            usage_players = usage_players["players"]
-        if isinstance(matchup_scripts, dict) and "records" in matchup_scripts:
-            matchup_scripts = matchup_scripts["records"]
-        if isinstance(props, dict) and "records" in props:
-            props = props["records"]
-        if isinstance(tapes, dict) and "teams" in tapes:
-            tapes = tapes["teams"]
-        if isinstance(weather_records, dict) and "records" in weather_records:
-            weather_records = weather_records["records"]
+        # Callers may hand over the raw bundle payloads ({"players": [...]}, ...); unwrap them.
+        usage_players = _unwrap(usage_players, "players")
+        matchup_scripts = _unwrap(matchup_scripts, "records")
+        props = _unwrap(props, "records")
+        tapes = _unwrap(tapes, "teams")
+        weather_records = _unwrap(weather_records, "records")
         self.usage_by_player: dict[str, dict[str, Any]] = {
             p.get("player") or p.get("player_name", ""): p for p in usage_players if isinstance(p, dict)
         }
