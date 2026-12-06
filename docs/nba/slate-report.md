@@ -95,3 +95,21 @@ ESPN's `reason`).
   Four rows are marked played but have no minutes and 0 points; ESPN left the minutes blank.
 - Earlier seasons are not fetched by default; pass `--season` for each one wanted. Each season is
   roughly 1,300 requests.
+
+## CTG on/off backtest (is the injury signal real?)
+
+```powershell
+python -m outlier_nba.cli onoff-backtest --season 2026-27 --diff-source prior
+```
+
+Needs the player box store (`player-boxes --season 2026-27`) and the hub's `SEASON2025_ONOFF_*`
+files. Read-only; it changes no pick. For each game it rebuilds, from earlier games only, who was
+absent (a rotation player, at least 20% of a game's minutes, who played one of the team's last 3
+games and has no minutes tonight), sums `-on/off diff x minute share`, and regresses the home
+margin on a shrunk team-rating baseline plus that signal. A calibrated signal has slope near 1.
+
+- `--diff-source prior` (default) uses last season's table, so no game leaks into its own signal.
+- `--diff-source snapshot` uses today's table, which already contains the tested games. It is an
+  optimistic upper bound (`"leaky": true`); do not treat it as evidence.
+- A separate fit adds minutes lost as a control, to show whether the CTG diff adds anything beyond
+  "a rotation player sat".
