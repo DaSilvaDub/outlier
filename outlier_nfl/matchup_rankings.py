@@ -36,6 +36,13 @@ def calc_prob_exceeds(mu: float, baseline: float, sigma: float) -> float:
     return norm_cdf(z)
 
 
+def _signed(val: float | int | None, suffix: str = "") -> str:
+    """Format signed values cleanly without +- artifacts for negative numbers."""
+    if val is None:
+        return "N/A"
+    return f"+{val}{suffix}" if val > 0 else f"{val}{suffix}"
+
+
 def calc_advantage_score(
     boost_pct: float, prob_exceeds: float, volume_score: float, def_vuln_score: float
 ) -> float:
@@ -154,6 +161,16 @@ class MatchupRankingsEngine:
         date_str: str = "latest",
     ) -> None:
         self.date_str = date_str
+        if isinstance(usage_players, dict) and "players" in usage_players:
+            usage_players = usage_players["players"]
+        if isinstance(matchup_scripts, dict) and "records" in matchup_scripts:
+            matchup_scripts = matchup_scripts["records"]
+        if isinstance(props, dict) and "records" in props:
+            props = props["records"]
+        if isinstance(tapes, dict) and "teams" in tapes:
+            tapes = tapes["teams"]
+        if isinstance(weather_records, dict) and "records" in weather_records:
+            weather_records = weather_records["records"]
         self.usage_by_player: dict[str, dict[str, Any]] = {
             p.get("player") or p.get("player_name", ""): p for p in usage_players if isinstance(p, dict)
         }
