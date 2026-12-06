@@ -761,6 +761,28 @@ def run_player_boxes(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def run_onoff_backtest(args: argparse.Namespace) -> int:
+    """Test the CTG on/off injury signal against who actually played (read-only, shadow)."""
+    from outlier_nba import backtest_onoff
+    from outlier_nba.ingest import ctg_hub
+
+    db = args.db or data_dirs.data_dir() / "store" / "nba_player_boxes.sqlite3"
+    if not Path(db).exists():
+        print(f"no player box store at {db}; run player-boxes --season {args.season} first")
+        return 2
+    root = args.nba_root or ctg_hub.nba_root()
+    diffs = (
+        backtest_onoff.snapshot_diffs(root)
+        if args.diff_source == "snapshot"
+        else backtest_onoff.prior_season_diffs(root)
+    )
+    result = backtest_onoff.run_backtest(
+        db, args.season, diffs, diff_source=args.diff_source, rule=args.rule
+    )
+    print(json.dumps(result, sort_keys=True, indent=2))
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NBA shadow capture and settlement")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -810,6 +832,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     pb.add_argument("--limit", type=int, default=0, help="fetch at most this many games")
     pb.add_argument("--cache-dir", type=Path, default=None)
     pb.add_argument("--db", type=Path, default=None, help="default: <data dir>/store")
+    ob = sub.add_parser(
+        "onoff-backtest", help="test the CTG on/off injury signal against who actually played"
+    )
+    ob.add_argument("--season", default="2026-27")
+    ob.add_argument("--db", type=Path, default=None, help="default: <data dir>/store")
+    ob.add_argument("--nba-root", type=Path, default=None, help="hub root (default: from config)")
+    ob.add_argument(
+        "--diff-source", choices=["prior", "snapshot"], default="prior",
+        help="prior = last season's table (point-in-time safe); snapshot = today's (leaky)",
+    )  # fmt: skip
+    ob.add_argument(
+        "--rule", choices=["strict", "loose"], default="strict",
+        help="strict = 15+ mpg, no back-to-back second nights, no coach's decisions",
+    )  # fmt: skip
     rt = sub.add_parser("ratings", help="refresh results and fit team ratings as of a date")
     rt.add_argument("--date", default=None, help="slate date YYYY-MM-DD (default: today, ET)")
     rt.add_argument("--no-refresh", action="store_true", help="skip the ESPN refresh")
@@ -905,6 +941,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_backfill(args)
     if args.command == "player-boxes":
         return run_player_boxes(args)
+    if args.command == "onoff-backtest":
+        return run_onoff_backtest(args)
     if args.command == "sbro-fetch":
         return run_sbro_fetch(args)
     if args.command == "ctg-sync":
