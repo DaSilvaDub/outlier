@@ -78,6 +78,17 @@ def test_log_report_generation_and_format_summary(tmp_path: Path, monkeypatch) -
     ).exists()
     assert not Path(r"G:\My Drive\BETTING REPORTS").exists()
 
+    # The BETTING REPORTS copy must follow the redirected drive root, not a hardcoded
+    # ``G:\My Drive\BETTING REPORTS``: that wrote to the real Drive when a caller
+    # redirected the exports, and off Windows left a literal folder under the CWD.
+    assert (
+        fake_drive.parent / "BETTING REPORTS" / "NFL" / "2026-11-09"
+        / "2026-11-09_BUF_at_MIN_master.md"
+    ).exists()
+    # Off Windows the hardcoded path became one literal folder name under the CWD
+    # (``G:\My Drive\BETTING REPORTS``), dirtying the checkout on every test run.
+    assert not [p for p in Path.cwd().iterdir() if p.name.startswith("G:")]
+
     summary = aal.format_deliverables_summary(
         sport="NFL",
         slate_date="2026-11-09",
