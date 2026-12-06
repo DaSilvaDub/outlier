@@ -454,6 +454,34 @@ def test_pipeline_analyzes_every_matchup_and_tags_props(tmp_path: Path):
     assert (reports_dir / "2026-09-13_BAL_KC_Game_Script.md").exists()
     assert (reports_dir / "2026-09-13_SF_LAR_Game_Script.md").exists()
     assert (reports_dir / "2026-09-13_DAL_PHI_Game_Script.md").exists()
+    evidence = reports_dir / "2026-09-13_Matchup_Evidence.md"
+    assert Path(summary["matchup_evidence_file"]) == evidence
+    assert "## BAL @ KC" in evidence.read_text(encoding="utf-8")
+    script = (reports_dir / "2026-09-13_BAL_KC_Game_Script.md").read_text(encoding="utf-8")
+    assert "(2026-09-13_Matchup_Evidence.md)" in script
+
+
+def test_evidence_excludes_three_way_moneyline_and_pairs_exact_scope():
+    from outlier_nfl.report_depth import _market_pairs
+
+    def quote(team, side, odds, market_name, scope="full_game"):
+        return {
+            "market": "ML", "position": side, "team": team, "line": 0.0,
+            "selection": f"{team} ML", "proposition": market_name, "scope": scope,
+            "books": [{"book": "DRAFTKINGS", "odds": odds}],
+        }
+
+    rows = [
+        quote("KC", "HOME", -140, "Moneyline"),
+        quote("BAL", "AWAY", 125, "Moneyline"),
+        quote("KC", "HOME", -180, "Moneyline Three Way"),
+        quote("BAL", "AWAY", 170, "Moneyline", scope="first_half"),
+    ]
+    evidence = list(_market_pairs(rows, {"home_team": "KC", "away_team": "BAL", "home_spread": -3, "total": 44}))
+    assert evidence == [
+        ("Moneyline (home / away)", "KC ML", "DRAFTKINGS -140",
+         "BAL ML", "DRAFTKINGS +125", "DRAFTKINGS 56.8% / 43.2%"),
+    ]
 
 
 def test_pickem_spread_leans_neutral():
