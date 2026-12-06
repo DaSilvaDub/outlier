@@ -26,7 +26,6 @@ from outlier_nfl.config import normalize_team
 from outlier_nfl.games import american_to_implied_probability
 from outlier_nfl.roster import get_team_depth_chart
 from outlier_nfl.tape_nflverse import _name_key
-from outlier_nfl.utils import coerce_float
 
 logger = logging.getLogger("outlier_nfl.alt_floors")
 
@@ -180,6 +179,16 @@ def _parse_utc(raw: Any) -> datetime | None:
     except ValueError:
         return None
     return ts if ts.tzinfo is not None else None
+
+
+def _normalized_floor_hit_rate(value: Any) -> float | None:
+    try:
+        rate = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(rate) or not 0.0 <= rate <= 100.0:
+        return None
+    return rate / 100.0 if rate > 1.0 else rate
 
 
 def floor_inventory_reason(
@@ -377,18 +386,17 @@ def discover_alt_floor_candidates(
         cushion_pct = (cushion / cons_line * 100.0) if cons_line > 0 else 0.0
         cushion_ratio = cushion / cons_line if cons_line > 0 else 0.0
 
-        l5 = coerce_float(row.get("l5_hit_rate"))
-        l10 = coerce_float(row.get("l10_hit_rate"))
-        season = coerce_float(row.get("season_hit_rate"))
+        # Percent and fraction inputs score identically; non-finite or out-of-range is unknown.
+        l5 = _normalized_floor_hit_rate(row.get("l5_hit_rate"))
+        l10 = _normalized_floor_hit_rate(row.get("l10_hit_rate"))
+        season = _normalized_floor_hit_rate(row.get("season_hit_rate"))
         if reason is None and (l5 is None or l10 is None or season is None):
             reason = "unknown_hit_rate"
-        l5_norm = l5 / 100.0 if l5 is not None and l5 > 1.0 else l5
-        l10_norm = l10 / 100.0 if l10 is not None and l10 > 1.0 else l10
         if (
             reason is None
-            and l5_norm is not None
-            and l10_norm is not None
-            and (l5_norm < MIN_FLOOR_L5_HIT_RATE or l10_norm < MIN_FLOOR_L10_HIT_RATE)
+            and l5 is not None
+            and l10 is not None
+            and (l5 < MIN_FLOOR_L5_HIT_RATE or l10 < MIN_FLOOR_L10_HIT_RATE)
         ):
             reason = "insufficient_hit_rate"
         # No quote is no price evidence: never an invented 0.50 (F23).

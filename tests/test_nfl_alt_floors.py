@@ -951,3 +951,13 @@ def test_r_alt_01_rejects_low_l5_or_l10_hit_rate_from_actionable_ranking():
     assert len(inventory_b) == 1
     assert inventory_b[0].inventory_reason == "insufficient_hit_rate"
     assert inventory_b[0].actionable is False
+
+
+def test_floor_percentage_hit_rates_use_same_confidence_as_fractions():
+    props, extra = _snap.alt_floor_cases()["eligible_control"]
+    _, [fraction], _ = _scan(props, **extra)
+    for row in props:
+        for key in ("l5_hit_rate", "l10_hit_rate", "season_hit_rate"):
+            row[key] = row.get(key, 0.0) * 100.0
+    _, [percentage], _ = _scan(props, **extra)
+    assert percentage.confidence_score == fraction.confidence_score

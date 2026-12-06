@@ -69,7 +69,7 @@ GROUND_DOMINANCE_CLOCK_BLEED = 3.0
 # the underdog controls the ground game, dampening cover probability.
 HEAVY_FAVORITE_SPREAD = 7.0
 
-# 2nd-Half Monte Carlo Possession Modeling (R-TOT-01):
+# 2nd-half scenario helper (R-TOT-01); not wired into the pregame model:
 # When |1H margin| >= 10.0 pts, the leading offense bleeds play-clock (-1.0 drive per team
 # in the 2nd half / -18% 2nd-half scoring haircut), preventing +4.2 pt FG over-projection.
 SECOND_HALF_CLOCK_BLEED_MARGIN = 10.0
@@ -89,7 +89,9 @@ def apply_second_half_clock_bleed(
     second_half_home: float,
     second_half_away: float,
 ) -> tuple[float, float, bool]:
-    """Apply R-TOT-01 2nd-half clock-bleed haircut when |1H margin| >= 10 points.
+    """Apply an optional scenario haircut when |1H margin| >= 10 points.
+
+    This helper does not alter build_matchup_script or simulate halftime outcomes.
 
     Returns ``(adjusted_2h_home, adjusted_2h_away, triggered)``.
     """

@@ -58,7 +58,7 @@ _GUARDED_DIRS = ("calibration", "reports")
 _ARTIFACT_ROOTS = tuple(
     dict.fromkeys(
         root.resolve()
-        for root in (_REPO_ROOT, paths.CANONICAL_CALIBRATION_DIR.parent)
+        for root in (_REPO_ROOT, paths.main_checkout_root())
         if root.is_dir()
     )
 )
