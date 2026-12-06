@@ -516,15 +516,19 @@ def test_negative_boosts_render_with_their_own_sign():
 
 
 def test_r_data_01_raw_injury_feed_rows_never_print_as_designated_inactives():
-    """REMOVE #3 / R-DATA-01: 40+ cumulative injury-report rows must be capped at <= 7 game-day inactives."""
+    """R-DATA-01 / #289: cumulative injury-report rows are never defensive inactives.
+
+    Only the separately verified defensive-starter list supports scoring; without it the
+    narrative says availability is unverified and no injury boost applies.
+    """
     raw_ari_rows = [f"Reserve Player {a} {b}" for a in "abcdefg" for b in "abcdefg"][:49]
     engine = _seattle_engine({"ARI": raw_ari_rows})
     qbs = engine.evaluate_qbs()
     assert len(qbs) == 1
     inj_text = qbs[0].tactical_drivers["injuries"]
     assert "49 designated inactives" not in inj_text
-    assert "missing 7 capped game-day inactive(s)" in inj_text
-    assert "filtered from 49 cumulative injury-report rows" in inj_text
+    assert "defensive starter availability unverified" in inj_text
+    assert "Reserve Player" not in inj_text
 
 
 def test_te2_excluded_and_defensive_out_used():
@@ -578,3 +582,15 @@ def test_te2_excluded_and_defensive_out_used():
     loveland = next(t for t in tes if t.player == "Colston Loveland")
     assert "1 (Harrison Smith (SS))" in loveland.tactical_drivers["injuries"]
     assert "50" not in loveland.tactical_drivers["injuries"]
+
+
+def test_verified_defensive_list_is_separate_deduplicated_and_empty_is_authoritative():
+    engine = _seattle_engine({"ARI": ["Unknown Reserve"]})
+    engine.tapes["ARI"]["defensive_starters_out"] = ["Wrong Embedded Name"]
+    baseline = engine.evaluate_qbs()[0].matchup_proj
+    engine.defensive_out_by_team = {"ARI": []}
+    assert engine._opp_defensive_inactives("ARI") == []
+    assert engine.evaluate_qbs()[0].matchup_proj == baseline
+    engine.defensive_out_by_team = {"ARI": ["Defensive Starter Jr.", "Defensive Starter"]}
+    assert engine._opp_defensive_inactives("ARI") == ["Defensive Starter Jr."]
+    assert engine.evaluate_qbs()[0].matchup_proj > baseline

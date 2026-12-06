@@ -468,6 +468,7 @@ def _normalized_tree(out: Path) -> dict[str, bytes]:
         data = p.read_bytes().replace(run.encode(), b"<run>").replace(rid.encode(), b"<rid>")
         if name.endswith("<run>/manifest.json"):
             body = json.loads(data)
+            body.pop("sealed_utc", None)  # real commit clock (#261), not part of the rebuild input
             for art in body["artifacts"]:
                 art.pop("sha256")  # hashes of files that embed the run id
             data = json.dumps(body, sort_keys=True).encode()

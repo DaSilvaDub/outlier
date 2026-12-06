@@ -1514,3 +1514,27 @@ def test_backup_te_and_prior_season_l10_contamination_rejected():
     assert over_pick["pillars"]["opportunity"]["evidence"]["backup_role_gate"] == "REJECTED_BACKUP_TE"
     assert over_pick["pillars"]["opportunity"]["evidence"]["team_starter_te"] == "Colston Loveland"
     assert over_pick["verdict"] == REJECTED
+
+
+def test_wind_veto_ignores_outdoor_wind_on_schedule_confirmed_indoor_venue():
+    prop = _prop("OVER", market="LONG_REC", line=16.5)
+    weather = [{"event_id": "E1", "venue": "indoor", "venue_source": "schedule",
+                "wind_mph": 15.0, "pass_adjustment": 0.0, "tags": ["WEATHER_WIND"],
+                "forecast_status": "not_needed"}]
+    pick = _pick(build_best_bets(_inputs(props=[prop], weather=weather)), "OVER")
+    assert pick["pillars"]["injury_weather"]["evidence"]["injury_confidence_gate"] != "CONTRADICTS_WEATHER_WIND"
+
+
+@pytest.mark.parametrize("share", [None, float("nan"), float("inf"), -0.1, "invalid", 101])
+def test_underdog_rush_attempt_over_quarantines_invalid_carry_share(share):
+    prop = _prop("OVER", market="RUSH_ATT", line=14.5)
+    scripts = [{"event_id": "E1", "home_team": "DAL", "away_team": "PHI",
+                "home_spread": -6.5, "total": 43.5, "prop_signals": []}]
+    usage = [{"player": "A.J. Brown", "team": "PHI", "games": 5,
+              "targets_pg": 8.0, "carry_share": share}]
+    for profiles in (usage, []):
+        pick = _pick(build_best_bets(_inputs(props=[prop], scripts=scripts, usage_players=profiles)), "OVER")
+        gate = pick["pillars"]["opportunity"]
+        assert gate["status"] == "MISSING"
+        assert gate["evidence"]["underdog_rb_carry_share_gate"] == "QUARANTINED_MISSING_CARRY_SHARE"
+        assert pick["verdict"] != VALIDATED

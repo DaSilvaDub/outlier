@@ -869,7 +869,20 @@ class NflPipeline:
                 as_of_utc=ctx.as_of_utc,
                 inactive_by_team=tape.injury_report(),
                 require_injury_evidence=True,
-                publication_inventory_reason=None,
+                publication_inventory_reason=(
+                    None if ctx.mode == "fixture" else "V2_FLOOR_EDGE_NOT_VERIFIED"
+                ),
+                export_context={
+                    "run_id": run_id,
+                    "captured_at": ctx.as_of_iso,
+                    "run_context": ctx.to_dict(),
+                },
+            )
+            receipts.append(
+                receipt(
+                    "alt_floor_capture", "EMPTY" if not slate_events else "OK",
+                    received=alt_floors_summary.get("calibration_count", 0),
+                )
             )
             if publish:
                 writer.stage_tree("exports", self.data_dir / "NFL" / "exports")
@@ -889,6 +902,10 @@ class NflPipeline:
                 )
             )
             errors.append(f"alt floors failed: {exc}")
+            receipts.append(receipt(
+                "alt_floor_capture", "FAILED",
+                reason=f"alternate floor capture failed: {exc}", errors=[str(exc)],
+            ))
 
         # =====================================================================
         # 8 & 9. REQUIRED — Calculate Matchup Advantage Rankings & Generate Reports
@@ -1542,7 +1559,8 @@ def main() -> int:
         alt_data = summary.get("alt_floors") or {}
         if alt_data.get("count"):
             print("-" * 60)
-            print(f"SPORTSBOOK ALTERNATE FLOOR PROPS ({args.target_alt_book.upper()}):")
+            print(f"QUOTED ALTERNATE FLOOR RESEARCH ({args.target_alt_book.upper()}):")
+            print("  Ranking scores are not win probabilities. Uncalibrated floors carry no stake.")
             top3_cat = alt_data.get("top3_by_category") or {}
             for mkt, title in [
                 ("PASS_YDS", "PASSING YARDS"),
@@ -1561,15 +1579,15 @@ def main() -> int:
                         print(
                             f"    #{p.get('category_rank')} {p.get('player_name'):<20} ({p.get('team')}): "
                             f"OVER {p.get('line'):<5} | Odds: {odds_s:<6} | Cons: {p.get('consensus_line'):<5} "
-                            f"(Cush: +{p.get('cushion')} yds) | Score: {p.get('confidence_score'):.3f}"
+                            f"(Cush: +{p.get('cushion')} yds) | Rank score: {p.get('ranking_score'):.3f}"
                         )
             master_list = alt_data.get("master_pool") or []
             if master_list:
                 top1 = master_list[0]
                 print(
-                    f"  TOP OVERALL CONFIDENCE PLAY: #{top1.get('master_rank')} {top1.get('player_name')} "
+                    f"  TOP RANKED QUOTED FLOOR: #{top1.get('master_rank')} {top1.get('player_name')} "
                     f"({top1.get('team')}) - OVER {top1.get('line')} {top1.get('market_display')} "
-                    f"(Score: {top1.get('confidence_score'):.3f})"
+                    f"(Rank score: {top1.get('ranking_score'):.3f})"
                 )
         rankings_data = summary.get("matchup_rankings") or {}
         if rankings_data.get("count"):

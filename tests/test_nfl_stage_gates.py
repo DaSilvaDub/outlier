@@ -336,3 +336,23 @@ def test_game_script_exception_fails_the_run(tmp_path, monkeypatch, capsys):
         tmp_path, snap.FrozenOutlierClient(FIXTURES_DIR), generate_game_script=True,
     )
     _assert_required_failure(run, "game_script", monkeypatch, capsys)
+
+
+def test_rankings_receives_separate_defensive_starter_tape_block(tmp_path, monkeypatch):
+    from outlier_nfl import matchup_rankings
+
+    captured = {}
+    original = matchup_rankings.generate_matchup_rankings_pipeline
+
+    def capture(**kwargs):
+        captured.update(kwargs)
+        return original(**kwargs)
+
+    monkeypatch.setattr(matchup_rankings, "generate_matchup_rankings_pipeline", capture)
+    tape = tmp_path / "NFL" / "tape" / "prior_week.json"
+    tape.parent.mkdir(parents=True)
+    payload = snap.frozen_tape(FIXTURES_DIR)
+    payload["defensive_starters_out"] = {"KC": ["Verified Defender"], "BAL": []}
+    tape.write_text(json.dumps(payload), encoding="utf-8")
+    _run(tmp_path, snap.FrozenOutlierClient(FIXTURES_DIR), PREGAME)
+    assert captured["defensive_out_by_team"] == payload["defensive_starters_out"]
