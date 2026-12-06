@@ -6,8 +6,9 @@ reduced to a compact ``outcomeId``-keyed index, and attached to each best-bets c
 on the current scoring, so a pick's status, deltas and stake must not depend on these feeds
 (design: ``docs/plans/2026-11-29-nfl-outlier-feeds-shadow-design.md``).
 
-Every receipt is optional, so a feed outage can never block publication. Payloads that are not
-JSON objects are INVALID, never a crash. No network access outside ``fetch_outlier_feeds``.
+Every receipt is optional, so a feed outage can never block publication. A payload that is not a
+JSON object, or whose nested shape cannot be read, is INVALID, never a crash. No network access
+outside ``fetch_outlier_feeds``.
 """
 
 from __future__ import annotations
@@ -149,7 +150,7 @@ def _side_stats(side: Any, rows: Any) -> dict[str, Any]:
 
 
 def _index_matchup(payload: Mapping[str, Any]) -> dict[str, Any]:
-    overall = (payload.get("teamComparison") or {}).get("overall") or {}
+    overall = _mapping(_mapping(payload.get("teamComparison")).get("overall"))
     return {
         "home": _side_stats(payload.get("home"), overall.get("home")),
         "away": _side_stats(payload.get("away"), overall.get("away")),
@@ -166,7 +167,12 @@ def _league_feed(name: str, call: Any, index: Any, raw: dict[str, Any]) -> tuple
         return {}, receipt(f"outlier_{name}", "INVALID", required=False,
                            reason=f"expected a JSON object, got {type(payload).__name__}")
     raw[name] = payload
-    indexed = index(payload)
+    try:
+        indexed = index(payload)
+    except Exception as exc:  # a malformed nested shape is INVALID, never a crash
+        logger.warning("Outlier %s feed could not be indexed: %s", name, exc)
+        return {}, receipt(f"outlier_{name}", "INVALID", required=False,
+                           reason=f"{type(exc).__name__}: {exc}"[:200])
     return indexed, receipt(f"outlier_{name}", "OK" if indexed else "EMPTY", required=False,
                             received=len(indexed))
 
@@ -192,8 +198,13 @@ def _event_feed(
             invalid += 1
             continue
         raw.setdefault(name, {})[event_id] = payload
+        try:
+            merged[event_id] = index(payload)
+        except Exception as exc:  # a malformed nested shape is INVALID, never a crash
+            logger.warning("Outlier %s feed for %s could not be indexed: %s", name, event_id, exc)
+            invalid += 1
+            continue
         ok += 1
-        merged[event_id] = index(payload)
     if not ok:
         status: ReceiptStatus = "FAILED" if errors else "INVALID"
         return {}, receipt(receipt_name, status, required=False, expected=len(ids), received=0,
