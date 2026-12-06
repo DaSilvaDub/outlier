@@ -841,17 +841,16 @@ def test_one_missing_hit_rate_keeps_the_floor_out_of_the_pool(missing):
     assert master == [] and all(not rows for rows in top3.values())
 
 
-def test_explicit_zero_hit_rate_stays_ranked():
-    """A real 0.0 hit rate is known. It is not the same as an omitted rate."""
-    found, _top3, master, inventory = _kc_rush_scan(
+def test_explicit_zero_hit_rate_is_known_but_below_the_floor():
+    """A real 0.0 hit rate is known (kept as 0.0, never None); R-ALT-01 then keeps it unranked."""
+    found, top3, master, inventory = _kc_rush_scan(
         {"l5_hit_rate": 0.0, "l10_hit_rate": 0.0, "season_hit_rate": 0.0}
     )
-    assert found.actionable is True
-    assert found.inventory_reason is None
+    assert found.actionable is False
+    assert found.inventory_reason == "insufficient_hit_rate"
     assert (found.l5_hit_rate, found.l10_hit_rate, found.season_hit_rate) == (0.0, 0.0, 0.0)
-    assert found.confidence_score == 0.1009
-    assert [p.player_name for p in master] == ["Kenneth Walker III"]
-    assert inventory == []
+    assert master == [] and all(not rows for rows in top3.values())
+    assert [(i.player_name, i.actionable) for i in inventory] == [("Kenneth Walker III", False)]
 
 
 def test_alt_floor_implied_probability_is_stored_as_percent():
@@ -931,3 +930,24 @@ def test_evidenced_starter_gate_matches_a_suffixed_qb_name():
     # A genuinely benched QB is still excluded.
     assert discover_alt_floor_candidates(
         props, starting_qbs={"Kirk Cousins"}).get("PASS_YDS", []) == []
+
+
+def test_r_alt_01_rejects_low_l5_or_l10_hit_rate_from_actionable_ranking():
+    """R-ALT-01: enforce strict L5 >= 80% and L10 >= 70% minimum in alt_floors."""
+    low_l5_props = _snap._floor_pair()
+    low_l5_props[1]["l5_hit_rate"] = 0.40
+    top3, master, inventory = _scan(low_l5_props)
+    assert master == []
+    assert top3["RUSH_YDS"] == []
+    assert len(inventory) == 1
+    assert inventory[0].inventory_reason == "insufficient_hit_rate"
+    assert inventory[0].actionable is False
+
+    low_l10_props = _snap._floor_pair()
+    low_l10_props[1]["l10_hit_rate"] = 0.60
+    top3_b, master_b, inventory_b = _scan(low_l10_props)
+    assert master_b == []
+    assert top3_b["RUSH_YDS"] == []
+    assert len(inventory_b) == 1
+    assert inventory_b[0].inventory_reason == "insufficient_hit_rate"
+    assert inventory_b[0].actionable is False
