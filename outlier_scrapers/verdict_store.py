@@ -257,20 +257,26 @@ def persist_desk_snapshot(pack_dir: Path, db_path: Path) -> VerdictPersistenceSt
         raise VerdictPersistenceError("desk snapshot publications are invalid")
     source = str(snapshot.get("synthesis_source") or "")
     required = ("A", "D", "B")
-    if source == verdict_report.SYNTHESIS_FALLBACK and (any(not pubs.get(p) for p in required) or pubs.get("E")):
+    is_master = source == verdict_report.SYNTHESIS_MASTER
+    if is_master:
+        if not pubs.get("M") or any(pubs.get(p) for p in ("A", "D", "B", "E")):
+            raise VerdictPersistenceError("master snapshot requires exactly the M publication")
+    elif source == verdict_report.SYNTHESIS_FALLBACK and (any(not pubs.get(p) for p in required) or pubs.get("E")):
         raise VerdictPersistenceError("fallback snapshot requires exactly A, D, and B")
-    if source != verdict_report.SYNTHESIS_FALLBACK and not pubs.get("E"):
+    elif source != verdict_report.SYNTHESIS_FALLBACK and not pubs.get("E"):
         raise VerdictPersistenceError("non-fallback snapshot requires E")
 
     loaded: dict[str, tuple[Any, list[str], str]] = {}
-    for name in ("A", "B", "C", "D", "E"):
+    for name in ("A", "B", "C", "D", "E", "M"):
         pub_id = pubs.get(name)
         if pub_id:
             loaded[name] = _publication(pack_dir, name, str(pub_id), fingerprint)
     pass_records: dict[str, Sequence[Any]] = {}
     for name, (envelope, _codes, _mode) in loaded.items():
         pass_records[name] = tuple(getattr(envelope, "findings", getattr(envelope, "reconciliations", getattr(envelope, "verdicts", ()))))
-    if source == verdict_report.SYNTHESIS_FALLBACK:
+    if is_master:
+        final_records = tuple(pass_records.get("M", ()))
+    elif source == verdict_report.SYNTHESIS_FALLBACK:
         fallback = verdict_report.reconcile_no_e(
             {name: pass_records[name] for name in required},
             {name: str(pubs[name]) for name in required},

@@ -527,6 +527,8 @@ def _run_refresh_and_health(leagues: list[str], target_date: str | None) -> bool
 
 
 def _desk_steps_for_profile(profile: str) -> list[str]:
+    if profile == "master":
+        return ["M"]
     if profile == "openai":
         return ["A"]
     if profile == "full":
@@ -686,9 +688,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--leagues", default="MLB,WNBA", help="Comma-separated leagues")
     parser.add_argument(
         "--analysis-profile",
-        default="local",
-        choices=["local", "openai", "full"],
-        help="local: pack + deterministic local report only (no external). openai: +Prompt A. full: A+B+D+E (with fallbacks).",
+        default="master",
+        choices=["master", "local", "openai", "full"],
+        help=(
+            "master (default): one self-contained reasoning pass (prompts/Master.md) with an "
+            "OpenAI -> Anthropic -> Gemini fallback chain. local: pack + deterministic local "
+            "report only (no external). openai: +Prompt A. full: A-E sequence (explicit "
+            "opt-in; with fallbacks)."
+        ),
     )
     parser.add_argument(
         "--run-reasoning",

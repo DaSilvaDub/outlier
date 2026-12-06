@@ -4,7 +4,9 @@
 
 ## HOUSE RULE — Never run reasoning models unless explicitly asked (ALL ENTS)
 
-**Default: OFF.** Do **not** invoke the AI Research Desk / paid reasoning layer unless the user **explicitly** asks in this turn (e.g. "run the desk", "run reasoning", "run A/B/C/D/E", "call OpenAI/Gemini/Claude for the pack").
+**Pipeline runs use the master pass by default.** `python -m outlier_scrapers.daily_job` defaults to `--analysis-profile master`: ONE self-contained reasoning pass (`prompts/Master.md`, published as pass `M`) with a provider fallback chain **OpenAI → Anthropic → Gemini** (usage credits/quota exhausted, missing API key, or persistent provider failure hands the same request to the next model; the provider that answered is recorded in `packs/<date>/master.md` front matter, the `verdicts/M/<publication_id>/status_fragment.json`, and `reasoning_status.json`). `--analysis-profile local` is the no-reasoning escape hatch. Pipeline runs never generate the exported desk prompt files (`Desk1_Automated`, `Desk2_Manual`, `paste_*.md`). This master pass is the **only** paid reasoning path that does not need a per-turn ask.
+
+**Everything else is still default OFF.** Do **not** invoke the A–E AI Research Desk sequence, or any other paid reasoning, unless the user **explicitly** asks in this turn (e.g. "run the desk", "run A/B/C/D/E", "call OpenAI/Gemini/Claude for the pack"); then append the literal token `DESK_OK` to the command (the `.claude/hooks/block-reasoning` hook enforces this).
 
 **Forbidden without that explicit ask:**
 - `python -m outlier_scrapers.reasoning` (Prompt A / OpenAI)
@@ -13,14 +15,14 @@
 - `python -m outlier_scrapers.claude_reasoning` (Prompt D)
 - `python -m outlier_scrapers.claude_synthesis` (Prompt E)
 - `python -m outlier_scrapers.run_desk` (full desk orchestrator)
-- `python -m outlier_scrapers.daily_job --run-reasoning` (or any flag that triggers A–E)
+- `python -m outlier_scrapers.daily_job --run-reasoning` or `--analysis-profile openai|full` (or any flag that triggers A–E). `--analysis-profile master` (the default) and `local` are allowed
 - The `outlier-ai-desk` skill / any agent that would fire the above
 - Live provider API calls for desk reasoning (OpenAI / Anthropic / Gemini grounded research)
 - `pytest` (or other runners) that hit live reasoning providers or hang on network (e.g. `tests/test_reasoning.py`, `test_gemini_research.py`, `test_claude_reasoning.py`, `test_claude_synthesis.py`, `test_c_research.py` when they can leave the mock path)
 
-**Allowed without asking:** pack build, scrapers, local unit tests that stay offline/mocked, code edits, PR/git work, docs, reading existing pack/report artifacts on disk.
+**Allowed without asking:** pack build, scrapers, the master pipeline run (`daily_job`, default profile), local unit tests that stay offline/mocked, code edits, PR/git work, docs, reading existing pack/report artifacts on disk.
 
-**If unsure whether the user asked:** do **not** run reasoning — ask first. Cost, hangs, and quota burn are real.
+**If unsure whether a command is the master pipeline path or an A–E/live-provider path:** do **not** run it — ask first. Cost, hangs, and quota burn are real.
 
 This rule is duplicated in `docs/ENT-SYNC-GLOBAL-PROMPT.md` (harness system-prompt block), `CLAUDE.md`, `GROK.md`, and the desk skill. Keep them in sync when changing the rule.
 
@@ -121,7 +123,7 @@ grep -q '_acquire_writer_lock'   outlier_scrapers/daily_job.py
 echo "All 5 upgrade markers present."
 ```
 
-The house rule (never run reasoning unless explicitly asked) still applies by
+The house rule (no A–E / live-provider reasoning unless explicitly asked; the master pipeline pass is the default) still applies by
 policy; in non-PowerShell environments the `block-reasoning.py` twin hook enforces it (the `.ps1` hook is unavailable).
 
 See `docs/CLOUD-SANDBOX-LIMITATIONS.md` for the full list of sandbox constraints.
@@ -187,7 +189,7 @@ HOUSE RULE — MLB PROP EXTRACTION & DRIVE SYNC INVARIANTS:
 7. Totals & Alternate Team Totals Invariants: is_team_total_record() matches sport-specific scoring tokens ("RUNS", "R", "TOTAL_RUNS", "GOALS", "POINTS", "TOTAL", "TEAM_TOTAL"). build_alt_team_totals() exports alternate lines to alt_team_totals.csv, tests/test_game_totals.py verifies multi-sport eligibility, and generate_prompts.py loads prompts/Totals_Analysis.md (falling back to A.md if missing).
 8. Daily Structural Integrity Audit: (a) Non-whitelisted MLB player/team props strictly excluded at generation (ALLOWED_MLB_PLAYER_PROPS / ALLOWED_MLB_TEAM_PROPS); pack also hard-excludes HR and Walks Allowed tokens; (b) Scheduled slate games in context.events never receive UNINDEXED_SLATE_GAME; (c) Non-actionable rows (actionable=false) clear recommended_units_pre_news to ""; (d) Briefing totals deduplicated against candidate market IDs; (e) Integer totals derived via +0.5/-0.5 ladder lines or flagged push_capable_no_prob.
 9. Whitelisted ≠ Recommendable (generation scope vs. desk-recommendation scope; ruled 2026-08-12, see docs/plans/2026-08-12-structured-ai-verdicts.md): ALLOWED_MLB_PLAYER_PROPS / ALLOWED_MLB_TEAM_PROPS govern what enters a pack at generation only — they do not by themselves make a market desk-recommendable. Pitcher SO, game totals, and team run totals are the only MLB prop families this pipeline is built to recommend. If a stale HR, HRR, or player BB row appears, the desk may never BET it.
-10. Structured desk verdicts (see docs/plans/2026-08-12-structured-ai-verdicts.md): PackIndex is the sole pack truth for the gate. Readers outside the publish path resolve `packs/<date>/verdicts/desk_snapshot.json`, never a pass-level `current.json`. `verdicts/` is never named in `DERIVED_PACK_OUTPUTS` and must not be `unlink()`ed on rebuild. No-E fallback requires A+D+B quorum; unanimous BET uses min stake and is labeled `synthesis_source: fallback_no_e`. `verdict_records` is keyed by `(decision_id, pass, publication_id, record_id)`. Legacy `C_verdict` is CONTRADICTS > CONFIRMS > NEUTRAL, else empty. Never invoke paid/live reasoning unless the user explicitly asks this turn.
+10. Structured desk verdicts (see docs/plans/2026-08-12-structured-ai-verdicts.md): PackIndex is the sole pack truth for the gate. Readers outside the publish path resolve `packs/<date>/verdicts/desk_snapshot.json`, never a pass-level `current.json`. `verdicts/` is never named in `DERIVED_PACK_OUTPUTS` and must not be `unlink()`ed on rebuild. No-E fallback requires A+D+B quorum; unanimous BET uses min stake and is labeled `synthesis_source: fallback_no_e`. `verdict_records` is keyed by `(decision_id, pass, publication_id, record_id)`. Legacy `C_verdict` is CONTRADICTS > CONFIRMS > NEUTRAL, else empty. The master pass is published as pass `M` (`synthesis_source: master`): a fresh M publication alone satisfies the desk snapshot and replaces the A+D+B quorum only when it is the newest explicit run; A/D/B/E semantics are unchanged. Never invoke the A-E desk or other paid/live reasoning outside the master pipeline pass unless the user explicitly asks this turn.
 
 ## NFL pipeline requests
 

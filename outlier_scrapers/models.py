@@ -118,3 +118,47 @@ PASS_E_CONFIG = ProviderConfig(
     timeout_seconds=600.0,
     request_extra={"effort": "high", "thinking": "adaptive"},
 )
+
+
+# --- Master pass (single self-contained prompt, provider fallback chain) ----
+# One pass, "M", run against the first provider in this chain that can answer.
+# OpenAI first; usage-credit exhaustion, a missing key, or persistent failure
+# hands the same request to the next provider so there is always a backup.
+# Retry budgets are short: a hard quota error is not retried (see
+# master_reasoning), only transient rate limits are.
+MASTER_PASS = "M"
+
+MASTER_OPENAI_CONFIG = ProviderConfig(
+    provider="openai",
+    model=OPENAI_MODEL,
+    max_attempts=4,
+    base_delay_seconds=30.0,
+    max_delay_seconds=60.0,
+    timeout_seconds=900.0,
+    request_extra={"reasoning_effort": OPENAI_EFFORT},
+)
+MASTER_ANTHROPIC_CONFIG = ProviderConfig(
+    provider="anthropic",
+    model=CLAUDE_MODEL,
+    max_attempts=3,
+    base_delay_seconds=15.0,
+    max_delay_seconds=60.0,
+    timeout_seconds=900.0,
+    request_extra={"effort": "high", "thinking": "adaptive"},
+)
+# Pack-only: the master pass never enables Google Search grounding, so every
+# provider sees exactly the same inputs and results stay comparable.
+MASTER_GEMINI_CONFIG = ProviderConfig(
+    provider="google_gemini",
+    model=GEMINI_MODEL,
+    max_attempts=3,
+    base_delay_seconds=5.0,
+    max_delay_seconds=64.0,
+    timeout_seconds=900.0,
+    request_extra={"grounding": "none"},
+)
+MASTER_CHAIN: tuple[ProviderConfig, ...] = (
+    MASTER_OPENAI_CONFIG,
+    MASTER_ANTHROPIC_CONFIG,
+    MASTER_GEMINI_CONFIG,
+)

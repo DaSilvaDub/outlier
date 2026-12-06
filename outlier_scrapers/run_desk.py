@@ -18,13 +18,14 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence, Any
+from typing import Any, Callable, Sequence
 
 from outlier_scrapers import (
     c_research,
     claude_reasoning,
     claude_synthesis,
     gemini_research,
+    master_reasoning,
     pack,
     paths,
     reasoning,
@@ -41,12 +42,18 @@ from outlier_scrapers.stage_result import (
 logger = logging.getLogger(__name__)
 
 PHASES = ("A", "B", "C", "D", "E")
+# "M" is the single self-contained master pass (outlier_scrapers/master_reasoning.py).
+# It is deliberately NOT in PHASES: the default A-E sequence and `--steps` default
+# stay exactly as they were, and M is only selected explicitly (daily_job master profile).
+MASTER_PHASE = "M"
+VALID_PHASES = (*PHASES, MASTER_PHASE)
 PHASE_OUTPUTS = {
     "A": "chatgpt_a.md",
     "B": "gemini_b.md",
     "C": "chatgpt_c.md",
     "D": "claude_d.md",
     "E": "claude_e.md",
+    "M": "master.md",
 }
 PHASE_KEYS = {
     "A": "OPENAI_API_KEY",
@@ -54,13 +61,15 @@ PHASE_KEYS = {
     "C": "GEMINI_API_KEY",
     "D": "ANTHROPIC_API_KEY",
     "E": "ANTHROPIC_API_KEY",
+    "M": "OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY",  # any one is enough
 }
-PHASE_RUNNERS = {
+PHASE_RUNNERS: dict[str, Callable[..., int]] = {
     "A": reasoning.run_reasoning,
     "B": gemini_research.run_gemini_b,
     "C": c_research.run_c_research,
     "D": claude_reasoning.run_claude_d,
     "E": claude_synthesis.run_claude_e,
+    "M": master_reasoning.run_master,
 }
 SUCCESS_STATES = {"success", "cached", "forced-refresh"}
 STATUS_NAME = "reasoning_status.json"
@@ -86,6 +95,11 @@ def _restore_on_failure(path: Path, previous: bytes | None) -> None:
     rc.atomic_write(path.parent, path.name, "", previous.decode("utf-8"))
 
 
+def _phase_has_key(phase: str) -> bool:
+    """True when at least one API key the phase can use is configured."""
+    return any(os.getenv(name) for name in PHASE_KEYS[phase].split("|"))
+
+
 def run_phase(phase: str, pack_dir: Path, *, force: bool = False) -> dict[str, Any]:
     result = execute_phase(phase, pack_dir, force=force)
     return result.as_status_dict()
@@ -107,7 +121,7 @@ def execute_phase(phase: str, pack_dir: Path, *, force: bool = False) -> StageRe
     previous_hash = _request_hash(output)
     output_name = PHASE_OUTPUTS[phase]
 
-    if force and not os.getenv(PHASE_KEYS[phase]):
+    if force and not _phase_has_key(phase):
         return StageResult(
             phase=phase,
             execution_state=StageExecutionState.SKIPPED,
@@ -129,7 +143,7 @@ def execute_phase(phase: str, pack_dir: Path, *, force: bool = False) -> StageRe
 
     if exit_code != 0:
         _restore_on_failure(output, previous)
-        missing_key = not os.getenv(PHASE_KEYS[phase])
+        missing_key = not _phase_has_key(phase)
         return StageResult(
             phase=phase,
             execution_state=StageExecutionState.SKIPPED
@@ -276,6 +290,16 @@ def produce_manual_betting_report(pack_dir: Path) -> Path:
     return pack_dir / out_name
 
 
+def _master_status(pack_dir: Path) -> dict[str, str]:
+    """Which provider actually produced master.md (from its front matter)."""
+    out = pack_dir / PHASE_OUTPUTS[MASTER_PHASE]
+    return {
+        "provider": master_reasoning.read_front_matter_field(out, "provider"),
+        "model": master_reasoning.read_front_matter_field(out, "model"),
+        "fallback_from": master_reasoning.read_front_matter_field(out, "fallback_from"),
+    }
+
+
 def _write_status(pack_dir: Path, payload: dict) -> None:
     pack_dir.mkdir(parents=True, exist_ok=True)
     rc.atomic_write(pack_dir, STATUS_NAME, "", json.dumps(payload, indent=2, sort_keys=True))
@@ -307,7 +331,7 @@ def orchestrate_desk(
     load_environment()
     selected = PHASES if steps is None else steps
     requested = tuple(step.upper() for step in selected)
-    unknown = [step for step in requested if step not in PHASES]
+    unknown = [step for step in requested if step not in VALID_PHASES]
     if unknown:
         logger.error("Unknown desk phase(s): %s", ",".join(unknown))
         return 1
@@ -340,9 +364,17 @@ def orchestrate_desk(
         return 1
 
     components: dict[str, dict[str, Any]] = {}
-    for phase in ("A", "B", "C", "D"):
+    for phase in ("A", "B", "C", "D", MASTER_PHASE):
         if phase in requested:
             components[phase] = run_phase(phase, pack_dir, force=force)
+
+    m_usable = components.get(MASTER_PHASE, {}).get("status") in SUCCESS_STATES
+    if MASTER_PHASE in requested and m_usable:
+        status["master"] = _master_status(pack_dir)
+        try:
+            produce_manual_betting_report(pack_dir)
+        except Exception as ex:
+            status["notes"].append(f"master report render failed: {ex}")
 
     if "E" in requested:
         required = ("briefing.md", "chatgpt_a.md", "gemini_b.md", "claude_d.md")
@@ -420,7 +452,15 @@ def orchestrate_desk(
     except Exception as ex:
         status["notes"].append(f"desk snapshot skipped: {ex}")
 
-    if e_usable and required_usable:
+    if m_usable and MASTER_PHASE in requested:
+        status["overall"] = "FULL"
+        report_name = "manual_betting_report.md"
+        status["final_report"] = {
+            "source": (status.get("desk_snapshot") or {}).get("synthesis_source") or "master",
+            "file": report_name,
+        }
+        exit_code = 0
+    elif e_usable and required_usable:
         status["overall"] = "FULL"
         if not status["final_report"]:
             status["final_report"] = {"source": "claude_e", "file": PHASE_OUTPUTS["E"]}
