@@ -175,14 +175,15 @@ def forecast_window_status(payload: Mapping[str, Any], kickoff: datetime) -> tup
 def weather_verifies(record: Mapping[str, Any] | None) -> bool:
     """Whether a weather record is evidence for the weather pillar (F21).
 
-    A schedule-confirmed indoor venue needs no forecast; an outdoor venue needs a
-    complete finite forecast window. Unknown, neutral or retractable venues, a
-    static-table-only venue and records without provenance never verify.
+    A schedule-confirmed indoor or closed/default retractable-roof venue needs no
+    forecast; an outdoor venue needs a complete finite forecast window. Unknown
+    or neutral venues, static-table-only venues, and records without provenance
+    never verify.
     """
     if not record:
         return False
     venue = record.get("venue")
-    if venue == "indoor":
+    if venue in ("indoor", "retractable"):
         return record.get("venue_source") == "schedule"
     return venue == "outdoor" and record.get("forecast_status") == "ok"
 
@@ -272,7 +273,7 @@ def game_weather(
     home, away = _event_team_codes(event)
     kickoff = _parse_kickoff(event.get("scheduledTime") or event.get("startTime"))
     venue = venue_status(home, schedule_game)
-    if venue == "indoor":
+    if venue == "indoor" or (venue == "retractable" and schedule_game):
         status = "not_needed"
     elif venue != "outdoor":
         status = "venue_unverified"

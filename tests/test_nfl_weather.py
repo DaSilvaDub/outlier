@@ -216,6 +216,8 @@ def test_game_weather_records_provenance_and_empty_forecast_does_not_verify() ->
 
 @pytest.mark.parametrize(("home", "game", "verifies"), [
     ("DET", {"roof": "dome"}, True),                                  # schedule-confirmed dome
+    ("ATL", {"roof": "retractable"}, True),                           # schedule-confirmed retractable dome
+    ("ARI", {"roof": ""}, True),                                      # schedule-confirmed retractable (blank roof)
     ("DET", None, False),                                             # static table only
     ("DAL", None, False),                                             # retractable, roof unknown
     ("JAX", {"location": "Neutral", "roof": "outdoors"}, False),      # neutral/international
