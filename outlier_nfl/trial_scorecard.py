@@ -146,7 +146,8 @@ def pick_to_record(pick: Mapping[str, Any]) -> dict[str, Any]:
         "market": pick.get("market"),
         "position": pick.get("position"),
         "line": pick.get("line"),
-        "implied_probability": implied,
+        # settle/enrich store implied_probability as a percentage; the price pillar is a fraction.
+        "implied_probability": float(implied) * 100.0 if implied is not None else None,
         "best_odds": pick.get("best_odds"),
         "confidence_tier": pick.get("confidence_tier"),
         "model_p": pick.get("final_p"),
