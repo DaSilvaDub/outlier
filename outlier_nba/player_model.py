@@ -12,6 +12,7 @@ from statistics import mean, variance
 import numpy as np
 
 from outlier_nba.identity import name_key
+from outlier_nba.ingest.player_logs import PlayerGame
 
 MARKETS = ("PTS", "REB", "AST", "3PM")
 MIN_GAMES = 3
@@ -27,9 +28,9 @@ class Sample:
 
 
 def _samples(logs, profiles, day):
-    grouped = defaultdict(dict)
+    grouped: defaultdict[tuple[str, str], dict[str, PlayerGame]] = defaultdict(dict)
     ids = defaultdict(set)
-    latest = {}
+    latest: dict[str, PlayerGame] = {}
     cutoff = (date.fromisoformat(day) - timedelta(days=21)).isoformat()
     for g in logs:
         if g.game_date >= day or not g.minutes or g.minutes <= 0:

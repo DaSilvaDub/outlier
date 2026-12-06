@@ -173,8 +173,8 @@ def _lineups(tables: dict, roster: list[str]) -> dict[str, Views]:
     aliases = _members(roster)
     result: dict[str, Views] = defaultdict(dict)
     for tab, rows in tables.items():
-        sums: dict[str, Counter] = defaultdict(Counter)
-        weights: dict[str, Counter] = defaultdict(Counter)
+        sums: defaultdict[str, defaultdict[str, float]] = defaultdict(lambda: defaultdict(float))
+        weights: defaultdict[str, defaultdict[str, float]] = defaultdict(lambda: defaultdict(float))
         seen = set()
         for row in rows:
             names = tuple(sorted(name_key(row.get(p)) for p in _POSITIONS))
