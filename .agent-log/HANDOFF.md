@@ -1,3 +1,29 @@
+# HANDOFF - 2026-12-05 (Claude, PR 291 rebase after approval)
+
+- Branch `claude/inspiring-fermat-ovye6t`, PR https://github.com/DaSilvaDub/outlier/pull/291
+  (opened 2026-10-21 by the daily debug review, approved 2026-12-05 pending a rebase).
+- Fix (unchanged in substance, one line): `outlier_nba/track/settle.py` built its `taken`
+  map with `s.sport = 'NBA'` while `results._pending_rows` selects pending settlements on
+  `UPPER(s.sport)`. A snapshot stored as `'nba'` is pending there but absent from the map,
+  so `taken[row["decision_id"]]` raised KeyError *before* `import_settlements` and
+  `_write_clv` ran - losing the whole nightly settle. Master's own `e744374` already uses
+  `UPPER(s.sport) = 'NBA'` for the lookback query (`settle.py:52`); this brings the `taken`
+  map into line.
+- Merged `origin/master` (af8b084, 400 commits) into the branch. Conflicts: `settle.py`
+  (master refactored the neighbouring collection block into multi-window `_result_windows`
+  - took master's block verbatim, reapplied the one-line change to the `taken` map below it)
+  and this file (both sides preserved; master's 2026-12-04 entry is intact below).
+- Review nit addressed: the regression test no longer hard-codes 23 rows. It derives the
+  expected count from the ledger's own pending NBA decisions, so a fixture change cannot
+  silently invalidate it.
+- Verification (real toolchain, not the shim an earlier sandbox forced): `pytest` 4130
+  passed / 6 skipped; regression test re-confirmed RED with master's line restored.
+  `mypy` clean on the touched module. `ruff` on both touched files unchanged at the 4
+  pre-existing findings master already has.
+- Next steps: hosted CI on the merge commit, then merge PR 291.
+
+---
+
 # Session Handoff: daily automated debug review (2026-12-04, agent `claude`, scheduled run)
 
 **Scope**: scheduled read-only code-health pass over the two newest commits (dcafe72 NFL card stake
