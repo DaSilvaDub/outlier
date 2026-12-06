@@ -776,7 +776,9 @@ def run_onoff_backtest(args: argparse.Namespace) -> int:
         if args.diff_source == "snapshot"
         else backtest_onoff.prior_season_diffs(root)
     )
-    result = backtest_onoff.run_backtest(db, args.season, diffs, diff_source=args.diff_source)
+    result = backtest_onoff.run_backtest(
+        db, args.season, diffs, diff_source=args.diff_source, rule=args.rule
+    )
     print(json.dumps(result, sort_keys=True, indent=2))
     return EXIT_OK
 
@@ -839,6 +841,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     ob.add_argument(
         "--diff-source", choices=["prior", "snapshot"], default="prior",
         help="prior = last season's table (point-in-time safe); snapshot = today's (leaky)",
+    )  # fmt: skip
+    ob.add_argument(
+        "--rule", choices=["strict", "loose"], default="strict",
+        help="strict = 15+ mpg, no back-to-back second nights, no coach's decisions",
     )  # fmt: skip
     rt = sub.add_parser("ratings", help="refresh results and fit team ratings as of a date")
     rt.add_argument("--date", default=None, help="slate date YYYY-MM-DD (default: today, ET)")

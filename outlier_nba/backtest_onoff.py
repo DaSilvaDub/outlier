@@ -26,6 +26,7 @@ import sqlite3
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +41,22 @@ logger = structlog.get_logger("outlier_nba.backtest_onoff")
 RATING_SHRINK_GAMES = 10.0  # a team's average margin is shrunk like m / (m + 10)
 MIN_PRIOR_GAMES = 5  # both teams need this many earlier games before a game is scored
 FRESH_WINDOW = 3  # absent = played one of the last N team games but not tonight
-MIN_SHARE = 0.20  # rotation player: at least 20% of a 48-minute game on average (~9.6 mpg)
 GAME_MINUTES = 48.0
+BACK_TO_BACK = timedelta(hours=30)
+
+
+@dataclass(frozen=True)
+class AbsenceRule:
+    """What counts as an injury-type absence. ``STRICT`` is the default, ``LOOSE`` the first cut."""
+
+    min_mpg: float  # rotation player: average minutes over the team's earlier games
+    skip_back_to_back: bool  # rest is common on the second night, so count no absences then
+    skip_coach_decision: bool  # a dressed player marked COACH'S DECISION was healthy
+
+
+STRICT = AbsenceRule(min_mpg=15.0, skip_back_to_back=True, skip_coach_decision=True)
+LOOSE = AbsenceRule(min_mpg=9.6, skip_back_to_back=False, skip_coach_decision=False)
+RULES = {"strict": STRICT, "loose": LOOSE}
 DIFF_SOURCES = ("prior", "snapshot")
 
 
@@ -56,6 +71,7 @@ class TeamGame:
     opp_points: int
     minutes: Mapping[str, float]  # athlete_id -> minutes, only players who played
     names: Mapping[str, str]  # athlete_id -> display name
+    benched: frozenset[str] = frozenset()  # dressed, did not play, reason COACH'S DECISION
 
 
 @dataclass(frozen=True)
@@ -105,22 +121,25 @@ def load_team_games(db_path: Path, season: str) -> list[TeamGame]:
     conn = sqlite3.connect(f"file:{Path(db_path).as_posix()}?mode=ro", uri=True)
     try:
         rows = conn.execute(
-            "SELECT game_id, start_utc, home, away, team, athlete_id, name, played, minutes, pts "
+            "SELECT game_id, start_utc, home, away, team, athlete_id, name, played, minutes, pts,"
+            " reason "
             "FROM player_games WHERE season = ? AND season_type = 2 ORDER BY start_utc, game_id",
             (season,),
         ).fetchall()
     finally:
         conn.close()
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
-    for game_id, start, home, away, team, aid, name, played, minutes, pts in rows:
+    for game_id, start, home, away, team, aid, name, played, minutes, pts, reason in rows:
         g = grouped.setdefault(
             (game_id, team),
-            {"start": start, "home": home, "away": away, "pts": 0, "min": {}, "names": {}},
+            {"start": start, "home": home, "away": away, "pts": 0, "min": {}, "names": {}, "cd": set()},
         )
         g["pts"] += int(pts or 0)
         g["names"][aid] = name
         if played and minutes:
             g["min"][aid] = float(minutes)
+        elif not played and "COACH" in (reason or "").upper():
+            g["cd"].add(aid)
     out = []
     for (game_id, team), g in grouped.items():
         opp = g["away"] if team == g["home"] else g["home"]
@@ -130,7 +149,7 @@ def load_team_games(db_path: Path, season: str) -> list[TeamGame]:
         out.append(
             TeamGame(
                 game_id, g["start"], team, opp, team == g["home"], g["pts"], other["pts"],
-                g["min"], g["names"],
+                g["min"], g["names"], frozenset(g["cd"]),
             )
         )  # fmt: skip
     return sorted(out, key=lambda t: (t.start_utc, t.game_id, not t.home))
@@ -179,6 +198,7 @@ class _TeamState:
     margin_sum: float = 0.0
     minutes: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     recent: deque[set[str]] = field(default_factory=lambda: deque(maxlen=FRESH_WINDOW))
+    last_start: datetime | None = None
 
     def rating(self) -> float:
         return self.margin_sum / (self.games + RATING_SHRINK_GAMES)
@@ -186,19 +206,24 @@ class _TeamState:
 
 def _absences(
     state: _TeamState,
-    team: str,
-    played: Mapping[str, float],
+    game: TeamGame,
     last_team: Mapping[str, str],
     names: Mapping[str, str],
     diffs: Mapping[str, float],
+    rule: AbsenceRule,
 ) -> tuple[Absence, ...]:
+    if rule.skip_back_to_back and state.last_start is not None:
+        if datetime.fromisoformat(game.start_utc) - state.last_start < BACK_TO_BACK:
+            return ()
     recent = set().union(*state.recent) if state.recent else set()
     found = []
     for aid in sorted(recent):
-        if aid in played or last_team.get(aid) != team:
+        if aid in game.minutes or last_team.get(aid) != game.team:
+            continue
+        if rule.skip_coach_decision and aid in game.benched:
             continue
         share = state.minutes[aid] / (GAME_MINUTES * state.games)
-        if share < MIN_SHARE:
+        if share * GAME_MINUTES < rule.min_mpg:
             continue
         name = names.get(aid, "")
         found.append(Absence(aid, name, share, diffs.get(name_key(name)) if name else None))
@@ -206,7 +231,9 @@ def _absences(
 
 
 def build_observations(
-    team_games: Sequence[TeamGame], diffs: Mapping[str, float]
+    team_games: Sequence[TeamGame],
+    diffs: Mapping[str, float],
+    rule: AbsenceRule = STRICT,
 ) -> list[GameObs]:
     """Score every game from the games before it; see the module note for the definitions."""
     states: dict[str, _TeamState] = defaultdict(_TeamState)
@@ -232,8 +259,8 @@ def build_observations(
                 GameObs(
                     gid, home.start_utc, home.team, away.team,
                     float(home.points - home.opp_points), hs.rating() - as_.rating(),
-                    _absences(hs, home.team, home.minutes, last_team, names, diffs),
-                    _absences(as_, away.team, away.minutes, last_team, names, diffs),
+                    _absences(hs, home, last_team, names, diffs, rule),
+                    _absences(as_, away, last_team, names, diffs, rule),
                 )
             )  # fmt: skip
         for tg in (home, away):  # update only after both teams were scored
@@ -241,6 +268,7 @@ def build_observations(
             st.games += 1
             st.margin_sum += tg.points - tg.opp_points
             st.recent.append(set(tg.minutes))
+            st.last_start = datetime.fromisoformat(tg.start_utc)
             for aid, m in tg.minutes.items():
                 st.minutes[aid] += m
                 last_team[aid] = tg.team
@@ -352,14 +380,15 @@ def verdict(result: Mapping[str, Any]) -> str:
 
 
 def run_backtest(
-    db_path: Path, season: str, diffs: Mapping[str, float], *, diff_source: str = "prior"
+    db_path: Path, season: str, diffs: Mapping[str, float], *, diff_source: str = "prior", rule: str = "strict"
 ) -> dict[str, Any]:
     """Load the box store, score every game, and return the evaluation with its verdict."""
-    obs = build_observations(load_team_games(db_path, season), diffs)
+    obs = build_observations(load_team_games(db_path, season), diffs, RULES[rule])
     result = evaluate(obs)
     result.update(
         season=season,
         diff_source=diff_source,
+        absence_rule=rule,
         leaky=diff_source == "snapshot",
         diffs_loaded=len(diffs),
         verdict=verdict(result),

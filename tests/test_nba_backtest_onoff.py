@@ -32,7 +32,8 @@ def _store(tmp_path: Path, games: list[dict], name: str = "boxes") -> Path:
                     " home, away, team, name, position, starter, played, reason, minutes, pts)"
                     " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (g["id"], aid, SEASON, 2, f"2026-11-{g['day']:02d}T00:00:00+00:00", g["home"],
-                     g["away"], team, f"{team} {name}", "G", 1, int(played), "",
+                     g["away"], team, f"{team} {name}", "G", 1, int(played),
+                     "COACH'S DECISION" if pid in g.get(f"{side}_cd", set()) else "",
                      36 if played else None, pts),
                 )  # fmt: skip
     conn.commit()
@@ -42,11 +43,11 @@ def _store(tmp_path: Path, games: list[dict], name: str = "boxes") -> Path:
 
 def _season(n_warmup: int = 6, **final: object) -> list[dict]:
     games = [
-        {"id": f"w{i}", "day": i + 1, "home": "AAA", "away": "BBB", "home_pts": 100, "away_pts": 100}
+        {"id": f"w{i}", "day": i * 3 + 1, "home": "AAA", "away": "BBB", "home_pts": 100, "away_pts": 100}
         for i in range(n_warmup)
     ]
     games.append(
-        {"id": "g", "day": 20, "home": "AAA", "away": "BBB", "home_pts": 100, "away_pts": 100,
+        {"id": "g", "day": 28, "home": "AAA", "away": "BBB", "home_pts": 100, "away_pts": 100,
          **final}  # fmt: skip
     )
     return games
@@ -112,7 +113,7 @@ def test_games_before_both_teams_have_history_are_not_scored(tmp_path):
 def _tg(gid: str, home: str, away: str, home_ids: list[str], away_ids: list[str]) -> list[bt.TeamGame]:
     def one(team: str, opp: str, is_home: bool, ids: list[str]) -> bt.TeamGame:
         return bt.TeamGame(
-            gid, gid, team, opp, is_home, 100, 100,
+            gid, f"2026-11-{int(gid) * 3:02d}T00:00:00+00:00", team, opp, is_home, 100, 100,
             {i: 36.0 for i in ids}, {i: f"Player {i}" for i in ids},
         )  # fmt: skip
 
@@ -205,3 +206,52 @@ def test_cli_runs_the_backtest_on_a_store_and_prints_json(tmp_path, monkeypatch,
 
     out = json.loads(capsys.readouterr().out)
     assert code == 0 and out["diff_source"] == "prior" and out["leaky"] is False
+
+
+# --- absence rules ------------------------------------------------------------------
+
+
+def _final(tmp_path, rule, name="r", **final):
+    db = _store(tmp_path, _season(**final), name)
+    obs = bt.build_observations(bt.load_team_games(db, SEASON), _diffs(10.0), rule)
+    return next(o for o in obs if o.game_id == "g")
+
+
+def test_strict_ignores_a_coachs_decision_but_loose_counts_it(tmp_path):
+    kwargs = {"home_out": {"p1"}, "home_cd": {"p1"}}
+
+    assert _final(tmp_path, bt.STRICT, "s", **kwargs).home_absent == ()
+    assert len(_final(tmp_path, bt.LOOSE, "l", **kwargs).home_absent) == 1
+
+
+def test_strict_counts_a_player_with_no_reason_given(tmp_path):
+    game = _final(tmp_path, bt.STRICT, "s", home_out={"p1"})
+
+    assert [a.athlete_id for a in game.home_absent] == ["AAA-p1"]
+
+
+def test_strict_skips_the_second_night_of_a_back_to_back(tmp_path):
+    games = _season()
+    games[-2]["day"] = 18  # the last warmup game, then the final game the next night
+    games[-1]["day"] = 19
+    games[-1]["home_out"] = {"p1"}
+    team_games = bt.load_team_games(_store(tmp_path, games), SEASON)
+
+    strict = bt.build_observations(team_games, _diffs(10.0), bt.STRICT)[-1]
+    loose = bt.build_observations(team_games, _diffs(10.0), bt.LOOSE)[-1]
+
+    assert strict.home_absent == () and len(loose.home_absent) == 1
+
+
+def test_a_minutes_floor_above_the_players_average_excludes_him(tmp_path):
+    team_games = bt.load_team_games(_store(tmp_path, _season(home_out={"p1"})), SEASON)
+    thin = bt.AbsenceRule(min_mpg=40.0, skip_back_to_back=False, skip_coach_decision=False)
+
+    assert bt.build_observations(team_games, _diffs(10.0), thin)[-1].home_absent == ()
+    assert bt.build_observations(team_games, _diffs(10.0), bt.STRICT)[-1].home_absent != ()
+
+
+def test_run_backtest_records_which_rule_was_used(tmp_path):
+    db = _store(tmp_path, _season())
+
+    assert bt.run_backtest(db, SEASON, {}, rule="loose")["absence_rule"] == "loose"
