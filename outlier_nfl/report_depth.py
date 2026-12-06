@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import Any
 
 from outlier_nfl.alt_floors import RETAIL_BOOKS, american_to_implied, compact_book
 from outlier_nfl.best_bets import PILLARS
@@ -237,7 +238,7 @@ def render_matchup_evidence(*, run_id, as_of, started_at, mode, scripts, game_li
         else:
             lines.append("- **Regulation margins** Simulation unavailable.")
         lines += ["", "### Candidate evidence and recheck", ""]
-        prop_quotes = {}
+        prop_quotes: dict[Any, dict[Any, Any]] = {}
         for row in prop_by_event[eid]:
             if row.get("scope") == "full_game" and row.get("player_id") and row.get("team"):
                 prop_quotes.setdefault(_prop_key(row), {}).update(_offers(row))

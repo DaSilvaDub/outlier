@@ -1877,7 +1877,7 @@ def export_projections(
     else:
         records = build_wnba_projections(props_rows, season=_projection_season(props_rows))
 
-    result: dict[str, object] = {
+    result = {
         "sport": sport,
         "date": artifact_date,
         "generated_at": datetime.now().astimezone().isoformat(),
