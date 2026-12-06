@@ -40,6 +40,19 @@ class BookLines:
 
 
 @dataclass(frozen=True)
+class TeamTotalLine:
+    """One book's full-game team total line for one side (HOME or AWAY)."""
+
+    book: str
+    side: str  # "HOME" | "AWAY"
+    line: float
+    over_odds: int
+    under_odds: int
+    source: str = "Outlier"
+    captured_at: str | None = None
+
+
+@dataclass(frozen=True)
 class SlateGame:
     event_id: str
     home: str
@@ -48,6 +61,8 @@ class SlateGame:
     status: str
     lines: BookLines | None
     neutral: bool | None  # None = unknown: home court is never assumed
+    all_lines: tuple[BookLines, ...] = ()
+    team_totals: tuple[TeamTotalLine, ...] = ()
 
     @property
     def scheduled(self) -> bool:

@@ -329,6 +329,8 @@ def event_draws(
     rng: np.random.Generator,
     *,
     neutral: bool = False,
+    home_net_delta: float = 0.0,
+    away_net_delta: float = 0.0,
 ) -> SimDraws:
     pr = predict(
         state.asof,
@@ -340,10 +342,12 @@ def event_draws(
     )
     t = state.tracker
     bias = state.params.bias_weight * t.level_bias  # same correction the backtest applied
+    e_home = pr.e_home + bias + 0.5 * home_net_delta - 0.5 * away_net_delta
+    e_away = pr.e_away + bias + 0.5 * away_net_delta - 0.5 * home_net_delta
     return simulate(
         SimParams.single(
-            log_poss=pr.log_poss, sigma_p=t.sigma_p, e_home=pr.e_home + bias,
-            e_away=pr.e_away + bias, sigma_e=t.sigma_e, rho=t.rho, ot_ratio=t.ot_ratio,
+            log_poss=pr.log_poss, sigma_p=t.sigma_p, e_home=e_home,
+            e_away=e_away, sigma_e=t.sigma_e, rho=t.rho, ot_ratio=t.ot_ratio,
             beta_pe=t.beta_pe,
         ),
         n,

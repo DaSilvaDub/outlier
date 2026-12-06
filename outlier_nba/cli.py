@@ -399,6 +399,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     injuries, injury_receipt = _slate_injuries(
         espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)), games
     )
+    ctg_impact = _slate_ctg_impact(injuries, games)
     slate_teams = {t for g in games for t in (g.home, g.away)}
     result = slate_report.run_slate(
         state,
@@ -411,6 +412,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         # Outlier answering for every slate team is a usable feed even when ESPN's is empty.
         injuries_verified=espn_slate.injury_feed_usable(injuries_raw)
         or slate_teams <= set(injury_receipt["answered"]),
+        ctg_impact=ctg_impact,
     )
     from dataclasses import replace
 
@@ -427,7 +429,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         ("espn_scoreboard", board),
         ("espn_injuries", injuries_raw),
         ("outlier_injuries", injury_receipt),
-        ("ctg_onoff_impact", _slate_ctg_impact(injuries, games)),
+        ("ctg_onoff_impact", ctg_impact),
     ):
         raw = out_dir / f"{name}_{day}_{slate_report.run_stamp(result)}.json"
         raw.write_text(json.dumps(payload), encoding="utf-8")

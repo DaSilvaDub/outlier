@@ -172,3 +172,41 @@ def test_ruled_out_statuses_are_normalised_to_out_so_f10_sees_them(draws):  # no
         assert notes["SAS"][0].status == "Out", raw
         cands = sr.evaluate_game(draws, _game(), notes["SAS"], (), now=NOW, cfg=CFG)
         assert all(_f10(cands)), raw
+
+
+def test_modeled_fresh_injury_clears_f10_while_unmodeled_still_blocks(draws):  # noqa: F811
+    star = InjuryNote("Victor Wembanyama", "Out", FRESH, "", priority=1)
+    cands_cleared = sr.evaluate_game(
+        draws,
+        _game(),
+        (star,),
+        (),
+        now=NOW,
+        cfg=CFG,
+        modeled_players_home=frozenset({"victor wembanyama"}),
+    )
+    assert not any(_f10(cands_cleared))
+
+    unmatched = InjuryNote("Mystery Rookie", "Out", FRESH, "", priority=None)
+    cands_blocked = sr.evaluate_game(
+        draws,
+        _game(),
+        (star, unmatched),
+        (),
+        now=NOW,
+        cfg=CFG,
+        modeled_players_home=frozenset({"victor wembanyama"}),
+    )
+    assert all(_f10(cands_blocked))
+
+
+def test_ctg_team_adjustments_parses_net_delta_and_modeled_players():
+    impact = {
+        "teams": {
+            "DET": {"net_rating_change": -3.5, "players": [{"player": "Cade Cunningham"}]},
+            "MEM": {"net_rating_change": None, "players": []},
+        }
+    }
+    assert sr._ctg_team_adjustments(impact, "DET") == (-3.5, frozenset({"cade cunningham"}))
+    assert sr._ctg_team_adjustments(impact, "MEM") == (0.0, frozenset())
+    assert sr._ctg_team_adjustments(None, "DET") == (0.0, frozenset())
