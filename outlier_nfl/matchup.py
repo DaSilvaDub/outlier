@@ -137,10 +137,12 @@ class MatchupScript:
     mismatches: tuple[str, ...]
     prop_signals: tuple[PropSignal, ...]
     notes: tuple[str, ...] = ()
-    # market = quoted line; default = synthetic 45.5 / 24 / 21 placeholder
+    # market = quoted line; default = synthetic 45.5 / 24 / 21 placeholder.
+    # A missing spread uses the same default flag. It is not a pick'em.
     total_source: str = "market"
     home_tt_source: str = "market"
     away_tt_source: str = "market"
+    spread_source: str = "market"
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -462,15 +464,20 @@ def _market_context(game_lines: Iterable[NflGameLine], home: str, away: str) -> 
         [g for g in lines if g.market == "SPREAD"], away, home
     )
     if primary_away is not None:
-        home_spread = -primary_away
+        home_spread = -float(primary_away)
+        if home_spread == 0:
+            home_spread = 0.0
+        spread_source = "market"
     elif home_spreads:
         best_spread = max(
             home_spreads,
             key=lambda x: (len(x.books or ()), -abs(x.best_odds - (-110) if x.best_odds else 999)),
         )
         home_spread = float(best_spread.line or 0.0)
+        spread_source = "market"
     else:
         home_spread = 0.0
+        spread_source = "default"
 
     game_totals = [
         g for g in lines
@@ -539,6 +546,7 @@ def _market_context(game_lines: Iterable[NflGameLine], home: str, away: str) -> 
         "total_source": total_source,
         "home_tt_source": home_tt_source,
         "away_tt_source": away_tt_source,
+        "spread_source": spread_source,
     }
 
 
@@ -953,6 +961,10 @@ def build_matchup_script(
     total_source = str(ctx.get("total_source") or "market")
     home_tt_source = str(ctx.get("home_tt_source") or "market")
     away_tt_source = str(ctx.get("away_tt_source") or "market")
+    spread_source = str(ctx.get("spread_source") or "market")
+    if spread_source == "default":
+        spread_lean = ""
+        notes.append("PLACEHOLDER spread (no quoted spread).")
     if total_source == "default":
         notes.append("PLACEHOLDER total 45.5 (no quoted game total).")
     if home_tt_source == "default" or away_tt_source == "default":
@@ -979,6 +991,7 @@ def build_matchup_script(
         total_source=total_source,
         home_tt_source=home_tt_source,
         away_tt_source=away_tt_source,
+        spread_source=spread_source,
     )
 
 
@@ -1226,6 +1239,8 @@ def render_matchup_markdown(
     ]
     if script:
         src_bits = []
+        if script.spread_source == "default":
+            src_bits.append("spread=default")
         if script.total_source == "default":
             src_bits.append("total=default")
         if script.home_tt_source == "default" or script.away_tt_source == "default":
@@ -1237,16 +1252,21 @@ def render_matchup_markdown(
             f"{src_note}"
         )
         spread_side, total_side = _checked_script_leans(script)
-        if spread_side == "HOLD":
+        if script.spread_source == "default":
+            # A missing quote is a placeholder, not a pick'em lean at +0.0.
+            lines.append("- **Spread:** placeholder (no quoted spread)")
+        elif spread_side == "HOLD":
             lines.append(
                 f"- **Spread lean:** HOLD ({home} {script.home_spread:+.1f}; "
                 "requires a verified cover and push distribution at this line)."
             )
         else:
+            # Name the backed side with its own line: "AWAY (ATL -1.5)", not "AWAY (+1.5 NO)".
             backed = (f"{away} {-script.home_spread:+.1f}" if spread_side == "AWAY"
                       else f"{home} {script.home_spread:+.1f}")
             lines.append(f"- **Spread lean:** {spread_side} ({backed})")
-        lines.append(f"- **Total lean:** {total_side} {script.total:.1f}")
+        total_tag = " (placeholder)" if script.total_source == "default" else ""
+        lines.append(f"- **Total lean:** {total_side} {script.total:.1f}{total_tag}")
         if script.mismatches:
             lines.append("- **Mismatches:**")
             for item in script.mismatches:
@@ -1255,9 +1275,9 @@ def render_matchup_markdown(
     total = env.get("primary_total_line")
     if spread is not None or total is not None:
         lines.extend(["", "## 2. Consensus market", ""])
-        if script is not None:
+        if script is not None and script.spread_source != "default":
             lines.append(f"- **Spread:** {home} {script.home_spread:+.1f}")
-        elif spread is not None:
+        elif script is None and spread is not None:
             lines.append(f"- **Spread:** {home} {float(spread):+.1f}")
         if script is not None and script.total_source != "default":
             lines.append(f"- **Total:** {script.total:.1f}")
