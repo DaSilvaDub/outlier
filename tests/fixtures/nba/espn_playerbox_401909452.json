@@ -1,0 +1,397 @@
+{
+ "header": {
+  "id": "401909452"
+ },
+ "boxscore": {
+  "players": [
+   {
+    "team": {
+     "id": "2",
+     "abbreviation": "BOS"
+    },
+    "statistics": [
+     {
+      "keys": [
+       "minutes",
+       "points",
+       "fieldGoalsMade-fieldGoalsAttempted",
+       "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+       "freeThrowsMade-freeThrowsAttempted",
+       "rebounds",
+       "assists",
+       "turnovers",
+       "steals",
+       "blocks",
+       "offensiveRebounds",
+       "defensiveRebounds",
+       "fouls",
+       "plusMinus"
+      ],
+      "athletes": [
+       {
+        "athlete": {
+         "id": "4251",
+         "displayName": "Paul George",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "34",
+         "16",
+         "5-12",
+         "0-5",
+         "6-7",
+         "10",
+         "3",
+         "3",
+         "0",
+         "0",
+         "1",
+         "9",
+         "0",
+         "+10"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4065648",
+         "displayName": "Jayson Tatum",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "37",
+         "27",
+         "10-20",
+         "4-6",
+         "3-4",
+         "6",
+         "6",
+         "3",
+         "0",
+         "3",
+         "2",
+         "4",
+         "0",
+         "+10"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4397424",
+         "displayName": "Neemias Queta",
+         "position": {
+          "abbreviation": "C"
+         }
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "19",
+         "10",
+         "4-7",
+         "1-1",
+         "1-1",
+         "6",
+         "2",
+         "3",
+         "1",
+         "0",
+         "1",
+         "5",
+         "6",
+         "+12"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4065804",
+         "displayName": "Sam Hauser",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "15",
+         "2",
+         "1-3",
+         "0-2",
+         "0-0",
+         "2",
+         "0",
+         "0",
+         "0",
+         "0",
+         "0",
+         "2",
+         "0",
+         "+2"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4277951",
+         "displayName": "Luka Garza",
+         "position": {
+          "abbreviation": "C"
+         }
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "4",
+         "2",
+         "1-3",
+         "0-2",
+         "0-0",
+         "0",
+         "0",
+         "0",
+         "0",
+         "0",
+         "0",
+         "0",
+         "0",
+         "-5"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "5142621",
+         "displayName": "Chris Cenac Jr.",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": []
+       },
+       {
+        "athlete": {
+         "id": "3195",
+         "displayName": "Mike Conley",
+         "position": {
+          "abbreviation": "G"
+         }
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": []
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "team": {
+     "id": "8",
+     "abbreviation": "DET"
+    },
+    "statistics": [
+     {
+      "keys": [
+       "minutes",
+       "points",
+       "fieldGoalsMade-fieldGoalsAttempted",
+       "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+       "freeThrowsMade-freeThrowsAttempted",
+       "rebounds",
+       "assists",
+       "turnovers",
+       "steals",
+       "blocks",
+       "offensiveRebounds",
+       "defensiveRebounds",
+       "fouls",
+       "plusMinus"
+      ],
+      "athletes": [
+       {
+        "athlete": {
+         "id": "3157465",
+         "displayName": "Duncan Robinson",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "30",
+         "10",
+         "4-9",
+         "1-5",
+         "1-1",
+         "1",
+         "3",
+         "1",
+         "2",
+         "0",
+         "0",
+         "1",
+         "2",
+         "-7"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "3908845",
+         "displayName": "John Collins",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "28",
+         "14",
+         "5-13",
+         "2-7",
+         "2-4",
+         "3",
+         "0",
+         "1",
+         "0",
+         "1",
+         "0",
+         "3",
+         "6",
+         "-18"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4395702",
+         "displayName": "Isaiah Joe",
+         "position": {
+          "abbreviation": "G"
+         }
+        },
+        "starter": true,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "32",
+         "21",
+         "8-16",
+         "5-9",
+         "0-0",
+         "1",
+         "0",
+         "1",
+         "3",
+         "0",
+         "0",
+         "1",
+         "4",
+         "-20"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4278562",
+         "displayName": "Paul Reed",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "12",
+         "2",
+         "1-3",
+         "0-0",
+         "0-0",
+         "1",
+         "2",
+         "0",
+         "1",
+         "0",
+         "0",
+         "1",
+         "1",
+         "+11"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "4397882",
+         "displayName": "Tolu Smith",
+         "position": {
+          "abbreviation": "F"
+         }
+        },
+        "starter": false,
+        "didNotPlay": false,
+        "active": true,
+        "reason": "COACH'S DECISION",
+        "stats": [
+         "4",
+         "1",
+         "0-0",
+         "0-0",
+         "1-2",
+         "1",
+         "0",
+         "1",
+         "0",
+         "0",
+         "0",
+         "1",
+         "1",
+         "-10"
+        ]
+       },
+       {
+        "athlete": {
+         "id": "5258459",
+         "displayName": "Ebuka Okorie",
+         "position": {
+          "abbreviation": "G"
+         }
+        },
+        "starter": false,
+        "didNotPlay": true,
+        "active": false,
+        "reason": "COACH'S DECISION",
+        "stats": []
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
