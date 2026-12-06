@@ -403,7 +403,8 @@ def inactive_roster_players(
     if week is None:
         reported = [int(_num(r.get("week"))) for r in rows if r.get("week")]
         week = max(reported) if reported else None
-    latest: dict[tuple[str, str], tuple[int, Mapping[str, str]]] = {}
+    latest: dict[str, tuple[int, str, Mapping[str, str]]] = {}
+    team_max_week: dict[str, int] = {}
     for r in rows:
         w = int(_num(r.get("week")))
         if week is not None and w > week:
@@ -412,14 +413,17 @@ def inactive_roster_players(
         name = str(r.get("full_name") or r.get("player_name") or "").strip()
         if not team or not name:
             continue
+        if w > team_max_week.get(team, -1):
+            team_max_week[team] = w
         pid = str(r.get("gsis_id") or "").strip() or _name_key(name)
-        key = (team, pid)
-        prev = latest.get(key)
+        prev = latest.get(pid)
         if prev is None or w >= prev[0]:
-            latest[key] = (w, r)
+            latest[pid] = (w, team, r)
 
     out: dict[str, list[dict[str, str]]] = defaultdict(list)
-    for (team, _pid), (_w, r) in latest.items():
+    for _pid, (w, team, r) in latest.items():
+        if w < team_max_week.get(team, w):
+            continue
         st = str(r.get("status") or "").strip().upper()
         if not st or st in ACTIVE_ROSTER_STATUSES:
             continue
