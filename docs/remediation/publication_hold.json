@@ -1,0 +1,17 @@
+{
+  "active": false,
+  "sports": [
+    "NFL",
+    "NBA",
+    "NCAA"
+  ],
+  "effective_date_et": "2026-11-05",
+  "reason": "Deliverables 7 and 8: NOT READY. Existing audited outputs are quarantined and prohibited for staking. Release requires independent source, quote, slate, provenance and calibration revalidation.",
+  "release_criteria": [
+    "C: has more than 20 GB free and an organizer run adds less than 50 MB to Older_Data",
+    "Quarantine inventory reconciled against Deliverable 8 and excluded from staking",
+    "All required orchestration failures return nonzero before publication",
+    "Retired NBA Gemini generators cannot produce betting outputs"
+  ],
+  "note": "Set inactive when PR #330 was merged on 2026-12-06 at the owner's direction. Set active=true to restore the hold; the scripts and outlier_scrapers.publication_hold read this file."
+}
