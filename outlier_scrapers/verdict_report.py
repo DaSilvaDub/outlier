@@ -21,6 +21,8 @@ from outlier_scrapers.verdicts import Citation, FindingRecord, ReconciliationRec
 REQUIRED_QUORUM = frozenset({"A", "D", "B"})
 SYNTHESIS_CLAUDE_E = "claude_e"
 SYNTHESIS_FALLBACK = "fallback_no_e"
+SYNTHESIS_MASTER = "master"
+MASTER_PASS = "M"
 SYNTHESIS_MARKER = "synthesis_source:"
 
 
@@ -499,6 +501,92 @@ def _load_e_envelope(
     return None
 
 
+def _pointer_time(pack_dir: Path, pass_name: str) -> str:
+    pointer = pack_dir / "verdicts" / pass_name / "current.json"
+    try:
+        data = json.loads(pointer.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    return str(data.get("published_at") or "") if isinstance(data, dict) else ""
+
+
+def master_preferred(pack_dir: Path) -> bool:
+    """True when the master pass (M) should drive the desk instead of A/D/B(/E).
+
+    M wins when it is published and the A/D/B quorum is incomplete, or when it was
+    published no earlier than every A/D/B pointer (the user's latest explicit run is
+    the master pass). When M is absent this is always False, so the A-E path is
+    unchanged.
+    """
+    m_time = _pointer_time(pack_dir, MASTER_PASS)
+    if not m_time:
+        return False
+    abd_times = [_pointer_time(pack_dir, name) for name in ("A", "D", "B")]
+    if not all(abd_times):
+        return True
+    return m_time >= max(abd_times)
+
+
+def load_master_envelope(pack_dir: Path) -> tuple[str, verdicts.VerdictEnvelope] | None:
+    """Current master (pass M) publication, or None."""
+    pointer = pack_dir / "verdicts" / MASTER_PASS / "current.json"
+    if not pointer.exists():
+        return None
+    try:
+        current = json.loads(pointer.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    pub_id = str(current.get("publication_id") or "")
+    envelope_path = pack_dir / "verdicts" / MASTER_PASS / pub_id / "verdicts.json"
+    if not pub_id or not envelope_path.exists():
+        return None
+    parsed = verdicts.parse_envelope(envelope_path.read_text(encoding="utf-8"), "verdict")
+    if isinstance(parsed.envelope, verdicts.VerdictEnvelope):
+        return pub_id, parsed.envelope
+    return None
+
+
+def master_narrative(record: VerdictRecord) -> str:
+    """In-depth per-record write-up rendered from the envelope's own fields."""
+    lines: list[str] = []
+    for item in record.evidence:
+        if item.claim:
+            lines.append(f"- Evidence: {item.claim}")
+    for against in record.contradictions:
+        lines.append(f"- Against ({against.severity}): {against.claim}")
+    for trigger in record.kill_triggers:
+        when = "pre-lock" if trigger.observable_before_lock else "post-lock"
+        lines.append(f"- Kill trigger ({when}): {trigger.condition}")
+    if record.confidence:
+        lines.append(f"- Confidence: {record.confidence}")
+    return chr(10).join(lines)
+
+
+def master_records(
+    pub_id: str, envelope: verdicts.VerdictEnvelope
+) -> tuple[FallbackRecord, ...]:
+    """Adapt pass-M verdict records to the renderer's record shape."""
+    return tuple(
+        FallbackRecord(
+            outcome_id=rec.outcome_id,
+            market_id=rec.market_id,
+            stream=rec.stream,
+            selection=rec.selection,
+            line=rec.line,
+            price=rec.price,
+            book=rec.book,
+            verdict=rec.verdict,
+            recommended_units=rec.recommended_units,
+            narrative=master_narrative(rec),
+            rejection_reasons=rec.rejection_reasons,
+            cites=(Citation(pass_=MASTER_PASS, publication_id=pub_id, record_id=rec.record_id),),
+            record_id=rec.record_id,
+            contributors=(MASTER_PASS,),
+        )
+        for rec in sorted(envelope.verdicts, key=lambda item: item.outcome_id)
+    )
+
+
 def try_render_from_envelopes(
     pack_dir: Path,
     *,
@@ -510,10 +598,28 @@ def try_render_from_envelopes(
     Returns None when the validated envelope set is not ready, so callers can
     keep today's Markdown path.
     """
+    index: PackIndex | None = None
+    if master_preferred(pack_dir):
+        master = load_master_envelope(pack_dir)
+        if master is not None:
+            pub_id, m_envelope = master
+            index = pack_index.build_pack_index(pack_dir, now=now, policy_path=policy_path)
+            text = render_report(
+                records=master_records(pub_id, m_envelope),
+                index=index,
+                findings=load_current_findings(pack_dir),
+                synthesis_source=SYNTHESIS_MASTER,
+                slate_notes=m_envelope.slate_notes,
+                needs=m_envelope.needs,
+                mode="enforce",
+                pack_date=pack_dir.name,
+            )
+            return text, SYNTHESIS_MASTER
     loaded = load_current_verdict_envelopes(pack_dir)
     if not REQUIRED_QUORUM.issubset(loaded):
         return None
-    index = pack_index.build_pack_index(pack_dir, now=now, policy_path=policy_path)
+    if index is None:
+        index = pack_index.build_pack_index(pack_dir, now=now, policy_path=policy_path)
     findings = load_current_findings(pack_dir)
     e_loaded = _load_e_envelope(pack_dir)
     if e_loaded is not None:

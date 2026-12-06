@@ -67,6 +67,7 @@ class DeskReadiness:
     reason: str
     upstream_state: ArtifactState = ArtifactState.MISSING
     e_state: ArtifactState = ArtifactState.MISSING
+    master_publication_id: str | None = None
 
 
 def _now() -> datetime:
@@ -632,6 +633,25 @@ def desk_publication_ready(
         "game_totals_sha256": identity.game_totals_sha256,
         "team_totals_sha256": identity.team_totals_sha256,
     }
+    master_validation = rc.validate_current_publication(pack_dir, "M", identity)
+    if (
+        master_validation.current
+        and master_validation.publication_id
+        and verdict_report.master_preferred(pack_dir)
+    ):
+        # The master pass is self-contained: one fresh publication is enough and
+        # the A/D/B quorum is not consulted. Absent M, the path below is unchanged.
+        return DeskReadiness(
+            ready=True,
+            fingerprint=fingerprint,
+            selected={"M": master_validation.publication_id},
+            e_publication_id=None,
+            e_usable=False,
+            reason="master",
+            upstream_state=ArtifactState.CURRENT,
+            e_state=ArtifactState.MISSING,
+            master_publication_id=master_validation.publication_id,
+        )
     selected, states = _fresh_selected(pack_dir, identity)
     upstream_state = _aggregate_artifact_state(
         iter(states[name] for name in REQUIRED_PASSES)
@@ -699,6 +719,20 @@ def build_snapshot_payload(
     policy_path: Path | str | None = None,
 ) -> dict[str, Any]:
     when = now or _now()
+    if readiness.master_publication_id:
+        return {
+            "pack_fingerprint": dict(readiness.fingerprint),
+            "publications": {
+                "A": None,
+                "D": None,
+                "B": None,
+                "C": None,
+                "E": None,
+                "M": readiness.master_publication_id,
+            },
+            "synthesis_source": verdict_report.SYNTHESIS_MASTER,
+            "published_at": _iso(when),
+        }
     if readiness.e_usable and readiness.e_publication_id:
         data = _read_verdicts_json(pack_dir, "E", readiness.e_publication_id) or {}
         upstream = dict(data.get("upstream_publication_ids") or {})
@@ -873,7 +907,7 @@ def retained_publication_ids(pack_dir: Path, *, history_keep: int = HISTORY_KEEP
         for value in (snapshot.get("publications") or {}).values():
             if value:
                 retained.add(str(value))
-    for name in ("A", "B", "C", "D", "E"):
+    for name in ("A", "B", "C", "D", "E", "M"):
         pub_id = _current_publication_id(pack_dir, name)
         if pub_id:
             retained.add(pub_id)
@@ -951,6 +985,6 @@ def maybe_advance_desk(
         return None
     with writer_lock_only(pack_dir, operation="project_legacy", now=now):
         project_legacy_from_snapshot(pack_dir)
-        for name in ("A", "B", "C", "D", "E"):
+        for name in ("A", "B", "C", "D", "E", "M"):
             write_latest_preview(pack_dir, name)
     return payload
