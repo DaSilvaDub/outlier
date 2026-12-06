@@ -1,3 +1,84 @@
+# HANDOFF - 2026-12-06 (Claude, scheduled daily debug review)
+
+**Scope**: read-only code-health pass over the 75 commits that landed on `master` today
+(`bf99709..6cc1dd1`, 142 files, +11645/-2563) - the 62-PR merge batch (#474), batch-3 (#475) and
+the CTG on/off backtest (#476) - plus the full repo checks. No reasoning models, desk runners or
+provider calls (house rule). Nothing written to `calibration\` or `data\`. No code changes.
+
+**Verdict: clean.** No new defect found in today's batch.
+
+1. **Checks run** (this cloud sandbox, real toolchain):
+   - `pytest` - **4339 passed, 6 skipped** in 326s. Working tree still clean afterwards, so
+     nothing in the suite escaped into the checkout.
+   - `pyright outlier_scrapers outlier_nfl outlier_nba` - **0 errors**, 2 pre-existing
+     `reportMissingImports` warnings (`analysis_audit_logger` behind the `sys.path` insert in
+     `outlier_nfl/master_reports.py`, `playwright.sync_api` in `outlier_scrapers/login.py`).
+   - Hosted CI on `6cc1dd1` - `core`, `provider`, `typecheck` all **success**.
+   - `ruff` over the 110 `.py` files the batch touched - 339 findings, all in the known repo-wide
+     backlog categories (UP017 `datetime.timezone.utc` -> `UTC`, BLE001, I001 import sorting).
+     Checked the high-signal codes by hand: the 6 `PLR0124` are deliberate `x == x` NaN idioms and
+     the 3 `B023` in `tape_nflverse.py` are closures consumed inside the same loop iteration -
+     both false positives here.
+   - 5 upgrade markers present (cloud STEP 0 equivalent; no `pwsh` in this sandbox).
+
+2. **Reviewed, no defect found**: the on/off backtest (`backtest_onoff.py` strict absence rule -
+   `_absences` only runs once `state.games >= MIN_PRIOR_GAMES` so the share divisor is never 0, the
+   back-to-back subtraction is aware-vs-aware because `espn_players` stores `start_utc.isoformat()`
+   of an aware UTC datetime, and `reason` really is in the new `player_games` schema, which is new
+   today so there is no missing migration); the `_insert_sql()` / `_row_values()` column ordering in
+   `espn_players.py`; the new `player-boxes` / `onoff-backtest` CLI subcommands (every symbol they
+   reach - `ctg_hub.nba_root`, `pending_player_box_ids`, `fetch_player_boxes`, `missing_boxes`,
+   `slate_report.player_report` - exists); the `TEAM_ALIASES` -> `registry.canon_team` consolidation
+   in `results.py` / `form_source.py` (NBA GS/NO/NY/SA/UTAH, WNBA GS/LA/LV/NY/POR/WSH and MLB
+   AZ/CHW/KCR/OAK/SDP/SFG/TBR/WAS/WSN are all covered by the registry additions, and both sides of
+   every comparison go through `canon_team`, so the canonical direction flipping is harmless); the
+   `probability_to_01(..., percent=True)` contract tightening in `calibration.py` + `settle.py` and
+   the matching `trial_scorecard.pick_to_record` percentage fix (every internal caller passes
+   `sportsbook_implied_probability`, documented as 0-100 in `models.py`); `DFS_BOOKS` /
+   `is_dfs_book` prefix matching (no mainstream book's compact key starts with prizepicks /
+   underdog / sleeper / dabble); the pass-`M` master path in `desk_snapshot.py` (payload shape
+   matches the A-E paths, `retained_publication_ids` and `maybe_advance_desk` both learned `"M"`);
+   `gate_report.load_thresholds` now raising on a tampered promotion file (verified the committed
+   `config/nba_promotion.json` still passes its own hash check, so the fail-closed change does not
+   fire in production); `injury_impact` returning `total=None` when anything is unmatched
+   (`slate_report.py:494` already guards `is None`); the `DROP VIEW IF EXISTS` added before
+   `EVAL_VIEW_SQL` (ordered before `ensure_model_schema`, so the dependent join view is rebuilt
+   after); and `capture_due` against the reworded `--only-if-due` help (30-min lead, 60-min
+   `VERIFIED_WINDOW`, 12h refresh - the text matches the code).
+   Also noted as a *fix* the batch landed: `master_reports.py` had the away/home team-total halves
+   swapped (`home_spread` is negative when home is favoured, so home takes `(total - home_spread)/2`).
+
+3. **Worth a human decision, not fixed here**:
+   - **CRLF in two files the batch rewrote.** `outlier_nba/backtest_onoff.py` and
+     `outlier_nba/cli.py` are committed with CRLF line terminators while 490 of the repo's 499
+     tracked `.py` files are LF. That turned small logic changes into whole-file diffs (765 and
+     2040 changed lines for a ~400-line module and a couple of new subcommands), so `git log -p`
+     and `git blame` on those two files are effectively unusable. 9 files are affected in total
+     (`ingest/ctg_onoff.py`, `track/evidence.py`, `track/model_ledger.py`,
+     `tests/test_nba_backfill.py`, `test_nba_backtest.py`, `test_nba_ratings.py`,
+     `test_nfl_matchup_rankings.py` are the pre-existing ones). A `.gitattributes` entry plus one
+     normalisation commit would stop it recurring, but the renormalising commit is itself a large
+     diff, so it wants a deliberate decision rather than a drive-by fix.
+   - **`make typecheck` cannot run on Python >= 3.12 locally.** `[tool.mypy] python_version =
+     "3.11"` against the numpy the lock resolves for 3.12+ (`numpy==2.5.5`; 2.5.3 here) dies on
+     `numpy/__init__.pyi:737: Type statement is only supported in Python 3.12 and greater` and
+     checks nothing else. CI is unaffected because `typecheck.yml` pins 3.11, where the lock
+     resolves `numpy==2.4.6`. Pyright has no such problem. Either pin a 3.11 interpreter for
+     `make typecheck` or document that mypy needs one.
+   - **`docs/CLOUD-SANDBOX-LIMITATIONS.md` "PyPI egress blocked" does not hold here.** In this
+     Claude cloud sandbox PyPI was reachable; the image simply ships without the declared runtime
+     deps. Before installing them, 96 of the test modules failed at collection
+     (`ModuleNotFoundError: structlog`, then `openai` / `anthropic` / `google.genai` / `httpx`),
+     which a future scheduled run could easily mis-report as a repo breakage. `pip install`
+     of `structlog`, `SQLAlchemy`, `psycopg2-binary`, `openai`, `anthropic`, `google-genai` (plus
+     `ruff` and `pyright`) succeeded and produced the green run above. Worth adding a short
+     "Claude cloud sessions" note so the next agent installs rather than reporting the suite blocked.
+
+4. **Next steps**: nothing blocking. The three items in (3) are workflow/docs decisions for the
+   owner; no production behaviour is at risk.
+
+---
+
 # HANDOFF - 2026-12-05 (Claude, PR 291 rebase after approval)
 
 - Branch `claude/inspiring-fermat-ovye6t`, PR https://github.com/DaSilvaDub/outlier/pull/291
