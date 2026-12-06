@@ -35,9 +35,9 @@ def _samples(logs, profiles, day):
     for g in logs:
         if g.game_date >= day or not g.minutes or g.minutes <= 0:
             continue
-        key = (g.team, name_key(g.name))
-        ids[key].add(g.player_id)
-        grouped[key][g.game_id] = g
+        identity = (g.team, name_key(g.name))
+        ids[identity].add(g.player_id)
+        grouped[identity][g.game_id] = g
         if g.player_id not in latest or g.game_date > latest[g.player_id].game_date:
             latest[g.player_id] = g
     samples = []
