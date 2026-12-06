@@ -8,7 +8,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from outlier_nfl.alt_floors import RETAIL_BOOKS, american_to_implied, compact_book
+from outlier_nfl.alt_floors import RETAIL_BOOKS, compact_book
+from outlier_nfl.alt_floors import american_to_implied as _quote_implied
 from outlier_nfl.best_bets import PILLARS
 from outlier_nfl.config import PROP_MONEYLINE, normalize_market
 from outlier_nfl.roster import validate_analysis_text_for_roster_errors
@@ -25,6 +26,14 @@ PILLAR_FIELDS = {
     "market": ("movement", "snapshots", "book_count"),
     "price": ("devig", "exchange_retail_gap_pts"),
 }
+
+
+def american_to_implied(odds: Any) -> float:
+    """Break-even probability of a quote already known to be a valid American price."""
+    implied = _quote_implied(odds)
+    if implied is None:
+        raise ValueError(f"invalid American price in report data: {odds!r}")
+    return implied
 
 
 def _md(value):
