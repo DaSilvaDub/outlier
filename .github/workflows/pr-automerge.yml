@@ -1,0 +1,56 @@
+# Deterministic PR triage + auto-merge (scripts/pr_automerge.py). No model is called.
+#
+# Ships in DRY-RUN mode: the job only reports what it would do. To go live set the repository
+# variable PR_AUTOMERGE_ENABLED=true (Settings > Secrets and variables > Actions > Variables).
+#
+# Optional secret AUTOMERGE_TOKEN (a PAT or app token with contents + pull-requests write):
+# without it, PRs that fall behind master are reported but not refreshed, because a push made
+# with the default GITHUB_TOKEN does not trigger the CI workflows that must re-validate them.
+name: PR Automerge
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_run:
+    workflows: ["Offline Pytest", "Static Type Checking"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Actually merge/update (otherwise dry run)"
+        type: boolean
+        default: false
+
+# One run at a time: every merge moves master, so the next decision must see the new base.
+concurrency:
+  group: pr-automerge
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+
+jobs:
+  automerge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Default-branch checkout only: PR heads are never checked out or executed here.
+      - name: Check out trusted default branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Triage and merge
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN || github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HAS_PAT: ${{ secrets.AUTOMERGE_TOKEN != '' }}
+          LIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.live || vars.PR_AUTOMERGE_ENABLED == 'true' }}
+        run: |
+          args=(--base "${{ github.event.repository.default_branch }}")
+          [ "$LIVE" = "true" ] && args+=(--live)
+          [ "$HAS_PAT" = "true" ] && args+=(--can-update-branch)
+          python3 scripts/pr_automerge.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
