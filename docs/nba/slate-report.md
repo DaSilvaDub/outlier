@@ -70,3 +70,28 @@ The on/off diff is shrunk toward last season's when the hub holds `SEASON2025_ON
 (`nba-props-pipeline`'s `--season 2025`): `(m * diff + 500 * prior_mean) / (m + 500)`, where
 `prior_mean` is last season's diff shrunk by its own minutes. A player with no prior row keeps the
 old shrink toward zero. The receipt names `prior_file` per team (`null` when none was usable).
+
+## ESPN player box store (feeds the injury backtest)
+
+```powershell
+python -m outlier_nba.cli player-boxes [--season 2026-27] [--limit N] [--cache-dir PATH] [--db PATH]
+```
+
+The team store keeps only each team's line, so a backtest of the CTG on/off signal had no record of
+who was missing from a game. `player-boxes` keeps every player's line, including players listed as
+did-not-play, in `<data dir>/store/nba_player_boxes.sqlite3` (table `player_games`, one row per
+game and player: minutes, points, shooting splits, rebounds, assists, +/-, `starter`, `played`,
+ESPN's `reason`).
+
+- With `--season` it first caches any missing scoreboard day before today (ET), then fetches
+  each final game without a player box: one ESPN `summary` request each, throttled. Cached boxes are skipped, so
+  a rerun resumes. A 403/429 stops the run (exit 4) and keeps what was fetched. A 404 is cached as
+  "no box score" and listed under `empty_boxes`.
+- The store is upserted, never rebuilt, and does not touch `nba_games.sqlite3`.
+- **A did-not-play row means "was not used", not "was hurt".** In the 2026-27 pull, 111 of 1,384
+  did-not-play rows carry a specific reason (`RIGHT ANKLE SPRAIN`, `ILLNESS`, ...); the other 1,273
+  say `COACH'S DECISION`, which covers rest, injury and healthy scratches alike. The backtest must
+  treat absence as "a rotation player did not play" and use the reason only as a partial label.
+  Four rows are marked played but have no minutes and 0 points; ESPN left the minutes blank.
+- Earlier seasons are not fetched by default; pass `--season` for each one wanted. Each season is
+  roughly 1,300 requests.

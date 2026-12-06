@@ -326,6 +326,21 @@ class EspnCache:
         }
         self._put("summary", game_id, keep)
 
+    def get_player_box(self, game_id: str) -> dict[str, Any] | None:
+        return self._get("playerbox", game_id)
+
+    def put_player_box(self, game_id: str, payload: Mapping[str, Any]) -> None:
+        """Keep only the per-player box score (an empty payload is cached as "no box score")."""
+        keep = {
+            "boxscore": {"players": (payload.get("boxscore") or {}).get("players") or []},
+            "header": {"id": (payload.get("header") or {}).get("id") or game_id},
+        }
+        self._put("playerbox", game_id, keep)
+
+    def player_box_ids(self) -> set[str]:
+        folder = self.root / "playerbox"
+        return {p.name.removesuffix(".json.gz") for p in folder.glob("*.json.gz")}
+
     def write_receipt(self, payload: Mapping[str, Any]) -> None:
         """Record what the last successful refresh covered (read by the season-opener check)."""
         self.root.mkdir(parents=True, exist_ok=True)
