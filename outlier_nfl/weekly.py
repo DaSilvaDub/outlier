@@ -27,7 +27,6 @@ from outlier_nfl.best_bets import merge_payloads, render_best_bets_markdown
 from outlier_nfl.pipeline import (
     EXIT_REQUIRED_STAGE_FAILED,
     NflPipeline,
-    _refresh_tape,
     format_stage_failure,
 )
 from outlier_nfl.snapshots import week_start
@@ -73,8 +72,15 @@ def run_week(
     offline_fixtures_dir: Path | None = None,
     reports_dir: Path | None = None,
     run_stamp: str | None = None,
+    refresh_tape: bool = False,
 ) -> dict[str, Any]:
-    """Run each remaining slate date and write the merged weekly card."""
+    """Run each remaining slate date and write the merged weekly card.
+
+    ``refresh_tape`` is forwarded to every slate run so the nflverse tape and
+    injury report are refreshed *inside* that run, with its own run mode. A
+    caller-side refresh cannot know the mode and fails closed (replay path, injury
+    report rejected as unstamped).
+    """
     reports_dir = reports_dir if reports_dir is not None else resolve_reports_dir()
     # A schedule payload with ``"events": null`` must fail loudly here rather
     # than publish an empty weekly card; do not coerce it to ``[]``.
@@ -99,6 +105,7 @@ def run_week(
             # those to ./reports/NFL while the weekly card below honoured
             # --reports-dir.
             reports_dir=reports_dir,
+            refresh_tape=refresh_tape,
         )
         # A slate whose required stage failed published nothing and must not be
         # merged into the weekly card as if it were complete (F03).
@@ -153,14 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     now_et = to_eastern_datetime(datetime.now(timezone.utc))
     today = date.fromisoformat(args.today) if args.today else now_et.date()  # type: ignore[union-attr]
-    if not args.no_refresh_tape:
-        _refresh_tape(args.data_dir / "NFL", today.isoformat(), None)
     try:
         result = run_week(
             NflPipeline(data_dir=args.data_dir),
             today,
             reports_dir=args.reports_dir,
             run_stamp=now_et.strftime("%H%M") + "ET" if now_et else None,
+            refresh_tape=not args.no_refresh_tape,
         )
     except RequiredStageError as exc:
         print(format_stage_failure(exc.summary), file=sys.stderr)
