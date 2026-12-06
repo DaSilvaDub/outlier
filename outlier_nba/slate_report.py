@@ -139,6 +139,8 @@ class SlateResult:
     skipped: tuple[str, ...] = ()
     injuries_verified: bool = True
 
+    player_report: dict[str, Any] | None = None
+
 
 # --------------------------------------------------------------------------- pricing
 
@@ -489,6 +491,7 @@ def result_to_dict(result: SlateResult) -> dict[str, Any]:
         "config": asdict(result.config), "state": result.state_summary, "board": board,
         "candidates": cands, "portfolio": asdict(result.portfolio), "ratings": result.ratings,
         "skipped": list(result.skipped), "injuries_verified": result.injuries_verified,
+        "player_projections": result.player_report,
     }  # fmt: skip
 
 

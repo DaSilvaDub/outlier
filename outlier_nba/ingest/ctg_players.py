@@ -72,7 +72,13 @@ def load_players(path: Path, team_id: int | None = None) -> list[PlayerRow]:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise PlayersRejected(f"unreadable players file {path}: {exc}") from exc
-    doc = doc if isinstance(doc, dict) else {}
+    return parse_players(doc if isinstance(doc, dict) else {}, path, team_id)
+
+
+def parse_players(
+    doc: dict[str, Any], path: Path, team_id: int | None = None
+) -> list[PlayerRow]:
+    """Parse an already loaded export so additional tabs share the same snapshot."""
     team_id = team_id if team_id is not None else doc.get("team_id")
     raw = _rows(doc)
     if not raw:

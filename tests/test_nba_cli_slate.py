@@ -79,6 +79,8 @@ def test_slate_writes_the_report_json_and_raw_feeds(tmp_path, capsys) -> None:
     assert data["n_draws"] == 2000 and data["day"] == "2026-10-21"
     text = (out / "NBA_Master_Report_2026-10-21_1800ET.md").read_text(encoding="utf-8")
     assert "## I. Final NBA Slate Verdict" in text and "CLE@NYK" in text
+    assert "Player projections (research only)" in text
+    assert data["player_projections"]["status"] == "no_eligible_players"
 
 
 def test_the_in_progress_game_is_projected_but_never_a_candidate(tmp_path) -> None:

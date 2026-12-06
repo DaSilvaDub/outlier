@@ -80,7 +80,7 @@ def _section_a(r: SlateResult, bets: list[Candidate]) -> list[str]:
         "A capture time does not establish when a sportsbook last updated the quote.",
         "2. Outlier player-prop quotes are retained in the market receipt for research. This "
         "team-model report prices full-game spreads, totals and moneylines.",
-        "3. **Injuries and lineups are not model inputs.** Listings are shown and used only as a "
+        "3. **Team simulations exclude injuries and lineups.** Team prices use listings as a "
         "rejection filter (F10). Outlier ranks each injured player; a game is rejected only for "
         f"a star or key-rotation player (priority ≤{cfg.max_blocking_priority}) or an unranked "
         "listing, and falls back to ESPN's unranked listings for a team Outlier did not answer.",
@@ -254,7 +254,7 @@ def _section_e(r: SlateResult) -> list[str]:
             out.append(f"| {label} | no pre-tip line | — | — | — | no data |")
     out += [
         "| Team totals | outside this report | — | — | — | no data |",
-        "| Player props / alt ladders | **not modeled** | — | — | — | no data |\n",
+        "| Player props / alt ladders | research only | — | — | — | unpriced |\n",
     ]
     return out
 
@@ -366,6 +366,9 @@ def render_markdown(r: SlateResult) -> str:
         _section_i(r, bets),
     ):  # fmt: skip
         lines += part
+    from outlier_nba.player_model import render_players
+
+    lines.extend(render_players(r.player_report))
     return "\n".join(lines) + "\n"
 
 
