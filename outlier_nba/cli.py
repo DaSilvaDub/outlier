@@ -721,6 +721,46 @@ def run_backfill(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def run_player_boxes(args: argparse.Namespace) -> int:
+    """Fetch ESPN player box scores for cached final games, then upsert them into the store.
+
+    With ``--season`` it first caches any missing scoreboard day before today (ET). Resumable:
+    cached boxes are skipped, and a 403/429 stops the run with the cache intact.
+    """
+    from outlier_nba.ingest import espn, espn_players
+
+    cache = espn.EspnCache(args.cache_dir or espn.default_cache_dir())
+    throttle = espn.Throttle()
+    try:
+        if args.season:  # finished days only: a cached unfinished day would go stale
+            today = _today_et().replace("-", "")
+            days = [d for d in espn.season_dates(args.season) if d < today]
+            espn.fetch_scoreboards(days, cache, espn.http_fetch, throttle)
+        todo = espn_players.pending_player_box_ids(cache, args.season)
+        if args.limit:
+            todo = todo[: args.limit]
+        made = espn_players.fetch_player_boxes(todo, cache, espn.http_fetch, throttle)
+    except espn.BlockedError as exc:
+        print(f"blocked: {exc} (stopped; rerun later, the cache keeps what was fetched)")
+        return 4
+    db = args.db or data_dirs.data_dir() / "store" / "nba_player_boxes.sqlite3"
+    built = espn_players.build_player_store(cache, db, args.season)
+    print(
+        json.dumps(
+            {
+                "requested": made,
+                "pending_before": len(todo),
+                "built": built,
+                "store": espn_players.store_counts(db),
+                "empty_boxes": espn_players.missing_boxes(cache, args.season),
+                "db": str(db),
+            },
+            sort_keys=True,
+        )
+    )
+    return EXIT_OK
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NBA shadow capture and settlement")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -763,6 +803,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     bf.add_argument("--cache-dir", type=Path, default=None)
     bf.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
+    pb = sub.add_parser(
+        "player-boxes", help="cache + store ESPN player box scores (who played, who did not)"
+    )
+    pb.add_argument("--season", default=None, help="season label such as 2026-27 (default: all)")
+    pb.add_argument("--limit", type=int, default=0, help="fetch at most this many games")
+    pb.add_argument("--cache-dir", type=Path, default=None)
+    pb.add_argument("--db", type=Path, default=None, help="default: <data dir>/store")
     rt = sub.add_parser("ratings", help="refresh results and fit team ratings as of a date")
     rt.add_argument("--date", default=None, help="slate date YYYY-MM-DD (default: today, ET)")
     rt.add_argument("--no-refresh", action="store_true", help="skip the ESPN refresh")
@@ -856,6 +903,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "backfill":
         return run_backfill(args)
+    if args.command == "player-boxes":
+        return run_player_boxes(args)
     if args.command == "sbro-fetch":
         return run_sbro_fetch(args)
     if args.command == "ctg-sync":
