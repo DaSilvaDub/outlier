@@ -1085,6 +1085,21 @@ def _pickem_only(prop: Mapping[str, Any]) -> bool:
     return bool(names) and all(is_dfs_book(name) for name in names)
 
 
+def _dfs_priced(prop: Mapping[str, Any]) -> bool:
+    """True when the price used is a DFS pick'em price.
+
+    That is every board quoted only by pick'em books, and any board that mixes pick'em
+    books with regulated books that carry no usable odds (the price falls back to
+    ``best_odds``, which a pick'em book may own).
+    """
+    names = _quoted_books(prop)
+    if not names or not any(is_dfs_book(name) for name in names):
+        return False
+    if _pickem_only(prop):
+        return True
+    return sportsbook_best_american(prop.get("books")) is None
+
+
 def _priced_american(prop: Mapping[str, Any]) -> int | None:
     """American price for edge, EV and stake. All-pick'em boards keep ``best_odds``."""
     raw = prop.get("best_odds")
@@ -1150,7 +1165,7 @@ def _price(
     ev, cap, gate_notes = price_gate(final_p, dec, prop.get("line"), edge)
     market = str(prop.get("market") or "").upper()
     position = str(prop.get("position") or "").upper()
-    if _pickem_only(prop):
+    if _dfs_priced(prop):
         if cap != CONTRADICTS:
             cap = ESTIMATED
         gate_notes.append(
@@ -1425,7 +1440,7 @@ def _best_book(prop: Mapping[str, Any]) -> str | None:
     target = _priced_american(prop)
     if target is None:
         return None
-    regulated = bool(_quoted_books(prop)) and not _pickem_only(prop)
+    regulated = bool(_quoted_books(prop)) and not _dfs_priced(prop)
     for entry in prop.get("books") or []:
         if not isinstance(entry, Mapping) or entry.get("odds") != target:
             continue
