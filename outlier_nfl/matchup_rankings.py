@@ -36,6 +36,13 @@ def calc_prob_exceeds(mu: float, baseline: float, sigma: float) -> float:
     return norm_cdf(z)
 
 
+def _signed(val: float | int | None, suffix: str = "") -> str:
+    """Format signed values cleanly without +- artifacts for negative numbers."""
+    if val is None:
+        return "N/A"
+    return f"+{val}{suffix}" if val > 0 else f"{val}{suffix}"
+
+
 def calc_advantage_score(
     boost_pct: float, prob_exceeds: float, volume_score: float, def_vuln_score: float
 ) -> float:
@@ -138,6 +145,13 @@ class MatchupAdvantageCandidate:
         }
 
 
+def _unwrap(value: Any, key: str) -> Any:
+    """Return ``value[key]`` when ``value`` is a bundle dict carrying ``key``, else ``value``."""
+    if isinstance(value, dict) and key in value:
+        return value[key]
+    return value
+
+
 class MatchupRankingsEngine:
     """Evaluates slate players across QB, RB, WR, and TE to compute matchup rankings."""
 
@@ -154,6 +168,12 @@ class MatchupRankingsEngine:
         date_str: str = "latest",
     ) -> None:
         self.date_str = date_str
+        # Callers may hand over the raw bundle payloads ({"players": [...]}, ...); unwrap them.
+        usage_players = _unwrap(usage_players, "players")
+        matchup_scripts = _unwrap(matchup_scripts, "records")
+        props = _unwrap(props, "records")
+        tapes = _unwrap(tapes, "teams")
+        weather_records = _unwrap(weather_records, "records")
         self.usage_by_player: dict[str, dict[str, Any]] = {
             p.get("player") or p.get("player_name", ""): p for p in usage_players if isinstance(p, dict)
         }
@@ -180,7 +200,12 @@ class MatchupRankingsEngine:
             for team, names in self.inactives_by_team.items()
         }
 
-        # Index consensus props
+        # Index consensus props. The props feed carries the sportsbook's
+        # ``player_name`` while the ranked players come from usage's
+        # ``player_display_name`` and the rosters' ``starting_qb``; the three
+        # disagree on suffixes and punctuation, so the index is keyed on
+        # ``_name_key`` like every other props-to-usage join in the package
+        # (``best_bets``, ``alt_floors``, ``scorecard``, ``snapshots``).
         self.consensus_props: dict[tuple[str, str], dict[str, Any]] = {}
         for p in props:
             p_dict = p if isinstance(p, dict) else p.to_dict()
@@ -193,7 +218,7 @@ class MatchupRankingsEngine:
                 pname = p_dict.get("player_name", "")
                 mkt = p_dict.get("market", "")
                 if pname and mkt:
-                    self.consensus_props[(pname, mkt)] = p_dict
+                    self.consensus_props[(_name_key(pname), mkt)] = p_dict
 
         # Index matchup scripts by team
         self.team_matchups: dict[str, dict[str, Any]] = {}
@@ -232,6 +257,71 @@ class MatchupRankingsEngine:
         keys = self.inactive_keys_by_team.get(team, set())
         return _name_key(player_name) in keys
 
+    def consensus_prop(self, player_name: str, market: str) -> dict[str, Any] | None:
+        """The consensus OVER prop for ``player_name`` in ``market``, or ``None``.
+
+        Keyed on ``_name_key`` for the same reason as
+        :meth:`is_player_inactive`: a raw-string lookup misses the consensus
+        line whenever the props feed and nflverse spell the player differently
+        ("A.J. Brown" vs "AJ Brown", "Kenneth Walker III" vs "Kenneth Walker"),
+        and the player is then published with an "N/A" line and odds even
+        though a line exists.
+        """
+        return self.consensus_props.get((_name_key(player_name), market))
+
+    # Maximum game-day inactive players per NFL team (R-DATA-01).
+    # Raw weekly nflverse injury feeds contain 38-51 cumulative rows per team;
+    # never treat raw injury-row counts as designated game-day inactives.
+    MAX_GAMEDAY_INACTIVES: int = 7
+
+    def _opp_defensive_inactives(self, opp: str) -> list[str]:
+        """Return verified defensive starters out or deduplicated non-offensive inactives (capped at 7)."""
+        opp_tape = self.tapes.get(opp, {})
+        def_starters = opp_tape.get("defensive_starters_out")
+        if isinstance(def_starters, list) and def_starters:
+            seen_def: set[str] = set()
+            verified: list[str] = []
+            for name in def_starters:
+                key = _name_key(name)
+                if key and key not in seen_def:
+                    seen_def.add(key)
+                    verified.append(str(name))
+            return verified[: self.MAX_GAMEDAY_INACTIVES]
+
+        raw_inactives = self.inactives_by_team.get(opp, [])
+        seen: set[str] = set()
+        filtered: list[str] = []
+        for name in raw_inactives:
+            key = _name_key(name)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            # Exclude known offensive skill players from opponent defensive inactive counts
+            if (opp, key) in self.usage_by_team_key:
+                continue
+            filtered.append(str(name))
+        return filtered[: self.MAX_GAMEDAY_INACTIVES]
+
+    def _format_opp_inactive_narrative(self, opp: str, unit_label: str) -> str:
+        """Format opponent defensive inactive narrative without printing raw injury-feed row counts."""
+        opp_tape = self.tapes.get(opp, {})
+        def_starters = opp_tape.get("defensive_starters_out")
+        if isinstance(def_starters, list) and def_starters:
+            capped = self._opp_defensive_inactives(opp)
+            preview = ", ".join(capped[:3])
+            return (
+                f"{opp} {unit_label} missing {len(capped)} verified defensive starter(s)"
+                + (f" ({preview})." if preview else ".")
+            )
+        raw_count = len(self.inactives_by_team.get(opp, []))
+        capped = self._opp_defensive_inactives(opp)
+        if raw_count > self.MAX_GAMEDAY_INACTIVES:
+            return (
+                f"{opp} {unit_label} missing {len(capped)} capped game-day inactive(s) "
+                f"(filtered from {raw_count} cumulative injury-report rows)."
+            )
+        return f"{opp} {unit_label} missing {len(capped)} game-day inactive(s)."
+
     def evaluate_qbs(self) -> list[MatchupAdvantageCandidate]:
         """Evaluate starting QBs on slate for matchup advantages."""
         candidates: list[MatchupAdvantageCandidate] = []
@@ -261,7 +351,7 @@ class MatchupRankingsEngine:
             opp_sacks = float(opp_tape.get("sacks") or 2.0)
 
             opp_diff = (opp_pass_allowed - LEAGUE_PASS_YDS_MEDIAN) / LEAGUE_PASS_YDS_MEDIAN
-            opp_inactives = self.inactives_by_team.get(opp, [])
+            opp_inactives = self._opp_defensive_inactives(opp)
 
             # Injury and pressure boosts
             injury_boost = min(0.08, len(opp_inactives) * 0.002)
@@ -271,9 +361,16 @@ class MatchupRankingsEngine:
             weather_haircut = float(weather.get("pass_adjustment") or 0.0)
             wind_mph = float(weather.get("wind_mph") or 0.0)
 
-            # Game script pass volume adjustment
+            # Game script pass volume adjustment. ``home_spread`` is the home
+            # team's handicap in standard notation (negative = home favored, see
+            # matchup._market_context), so this team's own spread is the home
+            # number for the home side and its negation for the away side.
+            # Negating the home side instead labelled the favorite a dog, which
+            # inverted both branches below: the thresholds are written for
+            # standard notation, where a positive spread is the underdog that
+            # throws to catch up and a negative one the favorite that grinds.
             spread = float(script.get("home_spread") or 0.0)
-            team_spread = -spread if is_home else spread
+            team_spread = spread if is_home else -spread
             script_boost = 0.03 if team_spread > 2.5 else (0.01 if team_spread < -2.5 else 0.0)
 
             # Projections
@@ -296,7 +393,7 @@ class MatchupRankingsEngine:
             adv_score = calc_advantage_score(boost_pct, prob, volume_score, def_vuln_score)
 
             # Look up consensus prop
-            prop_rec = self.consensus_props.get((starting_qb, "PASS_YDS"))
+            prop_rec = self.consensus_prop(starting_qb, "PASS_YDS")
             line = prop_rec.get("line") if prop_rec else None
             odds = prop_rec.get("best_odds") if prop_rec else None
             implied = prop_rec.get("implied_probability") if prop_rec else None
@@ -313,7 +410,7 @@ class MatchupRankingsEngine:
             tactical = {
                 "def_vuln": f"{opp} allows {opp_pass_allowed:.1f} pass yds/g (differential: {opp_diff:+.1%}); pressure rate {opp_press_rate:.1%}.",
                 "personnel": f"Pocket protection expectation favorable against {opp} defensive front averaging {opp_sacks:.1f} sacks/g.",
-                "injuries": f"{opp} secondary and defense missing {len(opp_inactives)} designated inactives.",
+                "injuries": self._format_opp_inactive_narrative(opp, "secondary and defense"),
                 "game_script": f"Projected game total {script.get('total')}, spread {team_spread:+.1f} points.",
                 "weather": f"Venue: {weather.get('venue', 'outdoor')}, wind: {wind_mph:.1f} mph, pass adjustment: {weather_haircut:+.2f}.",
                 "role": f"{starting_qb} commands primary dropback distribution in {team} offensive scheme.",
@@ -368,7 +465,7 @@ class MatchupRankingsEngine:
 
             opp_rush_allowed = float(opp_tape.get("opp_rush_yards_allowed") or LEAGUE_RUSH_YDS_MEDIAN)
             opp_diff = (opp_rush_allowed - LEAGUE_RUSH_YDS_MEDIAN) / LEAGUE_RUSH_YDS_MEDIAN
-            opp_inactives = self.inactives_by_team.get(opp, [])
+            opp_inactives = self._opp_defensive_inactives(opp)
 
             # Find all RBs on team
             team_rbs = [
@@ -406,9 +503,11 @@ class MatchupRankingsEngine:
                 rain_prob = float(weather.get("precip_prob") or 0.0)
                 weather_rush_boost = 0.06 if rain_prob > 50.0 else 0.0
 
-                # Game script
+                # Game script. Same standard-notation spread as evaluate_qbs:
+                # negative is the favorite, which keeps running (+0.04), and a
+                # big positive is the trailing dog that abandons it (-0.02).
                 spread = float(script.get("home_spread") or 0.0)
-                team_spread = -spread if is_home else spread
+                team_spread = spread if is_home else -spread
                 script_rush_boost = 0.04 if team_spread < -2.5 else (-0.02 if team_spread > 5.0 else 0.0)
 
                 boost_factor = 1.0 + (0.35 * opp_diff) + backfield_vacated_boost + weather_rush_boost + script_rush_boost
@@ -433,7 +532,7 @@ class MatchupRankingsEngine:
                 adv_score = calc_advantage_score(boost_pct, prob, volume_score, def_vuln_score)
 
                 # Consensus prop lookup
-                prop_rec = self.consensus_props.get((pname, "RUSH_YDS"))
+                prop_rec = self.consensus_prop(pname, "RUSH_YDS")
                 line = prop_rec.get("line") if prop_rec else None
                 odds = prop_rec.get("best_odds") if prop_rec else None
                 implied = prop_rec.get("implied_probability") if prop_rec else None
@@ -441,7 +540,7 @@ class MatchupRankingsEngine:
                 tactical = {
                     "def_vuln": f"{opp} allows {opp_rush_allowed:.1f} rush yds/g (differential: {opp_diff:+.1%}).",
                     "personnel": f"Downhill ground attack creates contact balance advantage against {opp} defensive front.",
-                    "injuries": f"Backfield vacated boost: {backfield_vacated_boost:+.1%}; opponent inactives: {len(opp_inactives)}.",
+                    "injuries": f"Backfield vacated boost: {backfield_vacated_boost:+.1%}; {self._format_opp_inactive_narrative(opp, 'defensive front')}",
                     "game_script": f"Projected team spread: {team_spread:+.1f}, game total: {script.get('total')}.",
                     "weather": f"Venue: {weather.get('venue', 'outdoor')}, precip probability: {rain_prob}%.",
                     "role": f"Touches floor elevated with {carries_proj:.1f} projected carries.",
@@ -495,7 +594,7 @@ class MatchupRankingsEngine:
 
             opp_pass_allowed = float(opp_tape.get("opp_pass_yards_allowed") or LEAGUE_PASS_YDS_MEDIAN)
             opp_diff = (opp_pass_allowed - LEAGUE_PASS_YDS_MEDIAN) / LEAGUE_PASS_YDS_MEDIAN
-            opp_inactives = self.inactives_by_team.get(opp, [])
+            opp_inactives = self._opp_defensive_inactives(opp)
 
             team_wrs = [
                 p for p in self.usage_by_player.values()
@@ -558,7 +657,7 @@ class MatchupRankingsEngine:
                 adv_score = calc_advantage_score(boost_pct, prob, volume_score, def_vuln_score)
 
                 # Consensus prop lookup
-                prop_rec = self.consensus_props.get((pname, best_mkt))
+                prop_rec = self.consensus_prop(pname, best_mkt)
                 line = prop_rec.get("line") if prop_rec else None
                 odds = prop_rec.get("best_odds") if prop_rec else None
                 implied = prop_rec.get("implied_probability") if prop_rec else None
@@ -566,7 +665,7 @@ class MatchupRankingsEngine:
                 tactical = {
                     "def_vuln": f"{opp} secondary surrenders {opp_pass_allowed:.1f} pass yds/g (differential: {opp_diff:+.1%}).",
                     "personnel": f"Route tree exploits coverage alignment in {opp} defensive secondary.",
-                    "injuries": f"{opp} secondary compromised with {len(opp_inactives)} designated inactives.",
+                    "injuries": self._format_opp_inactive_narrative(opp, "secondary"),
                     "game_script": f"Game total {script.get('total')}; projected passing script favorable.",
                     "weather": f"Venue: {weather.get('venue', 'outdoor')}, precip: {rain_prob}%.",
                     "role": f"Commands steady target opportunity (baseline {targets_avg:.1f} targets/g).",
@@ -623,7 +722,7 @@ class MatchupRankingsEngine:
 
             opp_pass_allowed = float(opp_tape.get("opp_pass_yards_allowed") or LEAGUE_PASS_YDS_MEDIAN)
             opp_diff = (opp_pass_allowed - LEAGUE_PASS_YDS_MEDIAN) / LEAGUE_PASS_YDS_MEDIAN
-            opp_inactives = self.inactives_by_team.get(opp, [])
+            opp_inactives = self._opp_defensive_inactives(opp)
 
             team_tes = [
                 p for p in self.usage_by_player.values()
@@ -686,7 +785,7 @@ class MatchupRankingsEngine:
                 adv_score = calc_advantage_score(boost_pct, prob, volume_score, def_vuln_score)
 
                 # Consensus prop lookup
-                prop_rec = self.consensus_props.get((pname, best_mkt))
+                prop_rec = self.consensus_prop(pname, best_mkt)
                 line = prop_rec.get("line") if prop_rec else None
                 odds = prop_rec.get("best_odds") if prop_rec else None
                 implied = prop_rec.get("implied_probability") if prop_rec else None
@@ -694,7 +793,7 @@ class MatchupRankingsEngine:
                 tactical = {
                     "def_vuln": f"{opp} defense yields space in intermediate seam zones.",
                     "personnel": "Size and catch radius mismatch over linebackers and safeties.",
-                    "injuries": f"{opp} coverage unit compromised with {len(opp_inactives)} designated inactives.",
+                    "injuries": self._format_opp_inactive_narrative(opp, "coverage unit"),
                     "game_script": f"Game total {script.get('total')}; favorable intermediate script.",
                     "weather": f"Wind: {wind_mph:.1f} mph, precip: {rain_prob}%; weather funnels middle targets.",
                     "role": f"Reliable security blanket target with {targets_avg:.1f} targets/g baseline.",
@@ -771,9 +870,9 @@ def render_positional_markdown(
         md.append(f"| **Season Average entering Slate** | **{p.season_avg}** | Prior completed games per-game baseline |")
         md.append(f"| **Neutral-Opponent Projection** | **{p.neutral_proj}** | Baseline vs league-median defense |")
         md.append(f"| **Matchup-Adjusted Projection** | **{p.matchup_proj}** | Adjusted for opponent & situational catalysts |")
-        md.append(f"| **Expected Increase** | **+{p.expected_increase}** | Absolute edge over season average |")
-        md.append(f"| **Matchup Boost Percentage** | **+{p.boost_pct}%** | Relative statistical expansion |")
-        md.append(f"| **Matchup-Specific Boost** | **+{p.matchup_specific_boost}** | Isolated opponent defensive impact |")
+        md.append(f"| **Expected Increase** | **{p.expected_increase:+}** | Absolute edge over season average |")
+        md.append(f"| **Matchup Boost Percentage** | **{p.boost_pct:+}%** | Relative statistical expansion |")
+        md.append(f"| **Matchup-Specific Boost** | **{p.matchup_specific_boost:+}** | Isolated opponent defensive impact |")
         md.append(f"| **Probability Exceeding Avg** | **{p.prob_pct}%** | Calibrated tail probability P(X > Season Avg) |")
         md.append(f"| **Confidence Tier** | **{p.confidence_tier}** | Model conviction tier |")
         md.append(f"| **Consensus Betting Line** | **{line_str}** | Market line & best odds |")
@@ -782,7 +881,7 @@ def render_positional_markdown(
         md.append("### Secondary Advantages")
         for sec in p.secondary_advantages:
             md.append(
-                f"- **{sec.stat}:** Season Avg `{sec.season_avg}` → Proj `{sec.matchup_proj}` (**+{sec.boost_pct}%**)"
+                f"- **{sec.stat}:** Season Avg `{sec.season_avg}` → Proj `{sec.matchup_proj}` (**{sec.boost_pct:+}%**)"
             )
         md.append("")
 
@@ -823,7 +922,7 @@ def render_top_10_overall_markdown(
         )
         md.append(
             f"| **{rank}** | **{p.player}** | {p.team} | {p.position} | {p.opponent} | "
-            f"{p.primary_stat} | {p.season_avg} | {p.matchup_proj} | **+{p.boost_pct}%** | "
+            f"{p.primary_stat} | {p.season_avg} | {p.matchup_proj} | **{p.boost_pct:+}%** | "
             f"**{p.prob_pct}%** | **{p.advantage_score}** | {line_str} |"
         )
 
@@ -842,7 +941,7 @@ def render_top_10_overall_markdown(
         md.append(f"- **Matchup:** {p.matchup_str} | **Venue:** {'Home' if p.is_home else 'Away'}")
         md.append(
             f"- **Primary Advantage Stat:** **{p.primary_stat}** (Season Avg: `{p.season_avg}` → "
-            f"Proj: `{p.matchup_proj}`, **+{p.boost_pct}%**, P(Above): **{p.prob_pct}%**)"
+            f"Proj: `{p.matchup_proj}`, **{p.boost_pct:+}%**, P(Above): **{p.prob_pct}%**)"
         )
         md.append(f"- **Consensus Line:** {line_str} | **Market Implied:** `{implied_str}`")
         md.append(f"- **Defensive Vulnerability:** {t.get('def_vuln', 'N/A')}")

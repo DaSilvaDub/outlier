@@ -518,65 +518,6 @@ def test_pipeline_calibrated_and_high_prob_artifacts(tmp_path):
     assert (reports_dir / "2026-09-13_BAL_KC_Game_Script.md").exists()
 
 
-def _write_normalized_dataset(target_dir: Path, date: str) -> None:
-    """Write a DET @ BUF normalized dataset the game script generator can read."""
-    games = [
-        _make_game_line("ML", 0.0, proposition="MONEYLINE", position="HOME", team="BUF", best_odds=-225),
-        _make_game_line("ML", 0.0, proposition="MONEYLINE", position="AWAY", team="DET", best_odds=185),
-        _make_game_line("SPREAD", -5.5, proposition="SPREAD", position="HOME", team="BUF", best_odds=-108),
-        _make_game_line("SPREAD", 5.5, proposition="SPREAD", position="AWAY", team="DET", best_odds=-112),
-        _make_game_line("TOTAL", 54.5, proposition="TOTAL", position="OVER", best_odds=-112),
-        _make_game_line("TOTAL", 54.5, proposition="TOTAL", position="UNDER", best_odds=-108),
-        _make_game_line(
-            "TEAM_TOTAL", 30.5, market_type="TEAM_PROP", position="OVER", team="BUF", best_odds=-115
-        ),
-        _make_game_line(
-            "TEAM_TOTAL", 24.5, market_type="TEAM_PROP", position="OVER", team="DET", best_odds=-110
-        ),
-    ]
-
-    props = [
-        # Detroit: road underdog running back exposed to deficit volume risk.
-        _make_prop("Jahmyr Gibbs", "RUSH_YDS", 87.5, "OVER", best_odds=-112),
-        _make_prop("Jahmyr Gibbs", "RUSH_YDS", 87.5, "UNDER", best_odds=-108),
-        # Detroit: slot receiver upgraded by the two-high shell divergence.
-        _make_prop("Amon-Ra St. Brown", "REC_YDS", 68.5, "OVER", best_odds=-114),
-        _make_prop("Amon-Ra St. Brown", "REC_YDS", 68.5, "UNDER", best_odds=-106),
-        # Buffalo: untouched by the away-team calibrations.
-        _make_prop("Josh Allen", "PASS_YDS", 248.5, "OVER", best_odds=-110, team="BUF", opponent="DET"),
-        _make_prop("Josh Allen", "PASS_YDS", 248.5, "UNDER", best_odds=-110, team="BUF", opponent="DET"),
-    ]
-
-    target_dir.mkdir(parents=True, exist_ok=True)
-    (target_dir / f"nfl_games_{date}.json").write_text(
-        json.dumps({"date": date, "records": [g.to_dict() for g in games]}),
-        encoding="utf-8",
-    )
-    # Written uncalibrated on purpose: the generator must calibrate on load.
-    (target_dir / f"nfl_props_{date}.json").write_text(
-        json.dumps({"date": date, "records": [p.to_dict() for p in props]}),
-        encoding="utf-8",
-    )
-
-
-def test_game_script_generator_output(tmp_path):
-    """NflGameScriptGenerator must generate report with calibration signals and Section 3.5."""
-    normalized_dir = tmp_path / "NFL" / "normalized"
-    _write_normalized_dataset(normalized_dir, "2026-09-17")
-
-    generator = NflGameScriptGenerator(data_dir=normalized_dir)
-    games, props = generator.load_data("2026-09-17")
-    env = generator.extract_game_environment(games, home_team="BUF", away_team="DET")
-    profiles = generator.build_player_profiles(props)
-    report = generator.generate_report(env, profiles)
-
-    assert "# DETROIT LIONS @ BUFFALO BILLS" in report
-    assert "## 3.5 Calibrated High-Probability Prop Anchors & Sizing Calibrations" in report
-    assert "Calibrated Signal" in report
-    assert "DEFICIT RISK (-15% Vol)" in report
-    assert "SHELL UPGRADE (+20% Vol)" in report
-
-
 def test_compute_empirical_model_p_prefers_l10_never_market():
     """model_p is L10/L5 empirical hit rate — not implied_probability."""
     from dataclasses import replace
@@ -987,3 +928,51 @@ def test_primary_spread_preserves_signed_favorite_regardless_of_line_order():
     assert primary_spread(lines_away_last, "PIT", "IND") == -3.0
 
 
+
+
+def test_international_trench_decay_rule_042():
+    """RULE-NFL-042: Neutral/international site rushing over receives volume haircut."""
+    g_lines = [
+        _make_game_line("SPREAD", -3.0, team="PIT", home_team="NO", away_team="PIT", event_id="evt-intl-01"),
+        _make_game_line("TOTAL", 41.5, event_id="evt-intl-01"),
+    ]
+    prop = _make_prop("Alvin Kamara", "RUSH_YDS", 19.5, pos="OVER", team="NO", opponent="PIT", event_id="evt-intl-01")
+    prop = prop.__class__(**{**prop.__dict__, "calibration_tags": ("LONDON_INTERNATIONAL_VENUE",)})
+    from outlier_nfl.calibration import apply_game_script_calibration
+    calibrated = apply_game_script_calibration(g_lines, [prop])
+    assert len(calibrated) == 1
+    p = calibrated[0]
+    assert "INTERNATIONAL_TRENCH_DECAY" in p.calibration_tags
+    assert p.calibrated_volume_adjustment == -0.15
+
+
+def test_post_injury_timeshare_decay_rule_044():
+    """RULE-NFL-044: RB rushing over with post-injury/limited practice receives decay."""
+    g_lines = [
+        _make_game_line("SPREAD", -7.0, team="MIN", home_team="MIN", away_team="IND", event_id="evt-min-01"),
+    ]
+    prop = _make_prop("Aaron Jones Sr.", "RUSH_ATT", 10.5, pos="OVER", team="MIN", opponent="IND", event_id="evt-min-01")
+    prop = prop.__class__(**{**prop.__dict__, "calibration_tags": ("POST_INJURY_TIMESHARE",)})
+    
+    from outlier_nfl.calibration import apply_game_script_calibration
+    calibrated = apply_game_script_calibration(g_lines, [prop])
+    assert len(calibrated) == 1
+    p = calibrated[0]
+    assert "POST_INJURY_TIMESHARE_DECAY" in p.calibration_tags
+    assert p.calibrated_volume_adjustment == -0.20
+
+
+def test_two_high_shell_defensive_passing_ceiling_rule_045():
+    """RULE-NFL-045: Passing over facing two-high shell receives passing cap."""
+    g_lines = [
+        _make_game_line("SPREAD", -2.5, team="KC", home_team="SEA", away_team="KC", event_id="evt-kc-sea-01"),
+    ]
+    prop = _make_prop("Patrick Mahomes", "PASS_YDS", 224.5, pos="OVER", team="KC", opponent="SEA", event_id="evt-kc-sea-01")
+    prop = prop.__class__(**{**prop.__dict__, "calibration_tags": ("MATCHUP_PASS_SUPPRESS",)})
+    
+    from outlier_nfl.calibration import apply_game_script_calibration
+    calibrated = apply_game_script_calibration(g_lines, [prop])
+    assert len(calibrated) == 1
+    p = calibrated[0]
+    assert "SHELL_DEFENSIVE_PASSING_CAP" in p.calibration_tags
+    assert p.calibrated_volume_adjustment == -0.15

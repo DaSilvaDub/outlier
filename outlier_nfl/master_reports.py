@@ -36,6 +36,14 @@ def _unwrap_records(payload: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _team_total_lean(projected: float, line: Any, game_total: float) -> str:
+    """OVER/UNDER for a team total: the projection against that team's own line."""
+    try:
+        return "OVER" if projected > float(line) else "UNDER"
+    except (TypeError, ValueError):
+        return "OVER" if projected > game_total / 2 else "UNDER"
+
+
 def _format_odds(odds: Any) -> str:
     try:
         val = int(float(odds))
@@ -77,6 +85,12 @@ def render_nfl_matchup_master_markdown(
     if script.get("home_tt_source") == "default" or script.get("away_tt_source") == "default":
         src_bits.append("team_totals=default")
     src_note = f" ⚠️ PLACEHOLDER ({', '.join(src_bits)})" if src_bits else ""
+
+    # A team total splits the game total by the spread, so the favourite gets the larger half.
+    # ``home_spread`` is the home team's handicap and is negative when home is favoured, hence
+    # home = (total - home_spread) / 2. A line quoted by the games feed always wins.
+    away_tt_line = env.get("away_team_total_line") or round((total + home_spread) / 2, 1)
+    home_tt_line = env.get("home_team_total_line") or round((total - home_spread) / 2, 1)
 
     validated_picks = [p for p in matchup_picks if p.get("verdict") == "VALIDATED"]
     provisional_picks = [p for p in matchup_picks if p.get("verdict") == "PROVISIONAL"]
@@ -125,8 +139,8 @@ def render_nfl_matchup_master_markdown(
             "| :--- | :---: | :---: | :---: | :---: |",
             f"| **Point Spread** | {home} {home_spread:+.1f} / {away} {-home_spread:+.1f} | {home} {(away_score - home_score):+.1f} | **{backed_spread}** | `{script.get('home_tt_source', 'market')}` |",
             f"| **Full-Game Total** | {total:.1f} | {away_score + home_score:.1f} | **{total_lean} {total:.1f}** | `{script.get('total_source', 'market')}` |",
-            f"| **{away} Team Total** | {env.get('away_team_total_line') or round((total - home_spread) / 2, 1)} | {away_score:.1f} | **{'OVER' if away_score > total / 2 else 'UNDER'}** | `{script.get('away_tt_source', 'market')}` |",
-            f"| **{home} Team Total** | {env.get('home_team_total_line') or round((total + home_spread) / 2, 1)} | {home_score:.1f} | **{'OVER' if home_score > total / 2 else 'UNDER'}** | `{script.get('home_tt_source', 'market')}` |",
+            f"| **{away} Team Total** | {away_tt_line} | {away_score:.1f} | **{_team_total_lean(away_score, away_tt_line, total)}** | `{script.get('away_tt_source', 'market')}` |",
+            f"| **{home} Team Total** | {home_tt_line} | {home_score:.1f} | **{_team_total_lean(home_score, home_tt_line, total)}** | `{script.get('home_tt_source', 'market')}` |",
             "",
             "## 3. Six-Pillar Traced Player Prop Card (Matchup Filtered)",
             "",
@@ -449,6 +463,10 @@ def generate_nfl_master_reports_for_date(
         }
     except OSError:
         is_canonical_reports = root_reports_dir is not None
+    # A real publishing run writes to where this repo publishes: the default reports/NFL, or the
+    # OUTLIER_NFL_REPORTS_DIR folder the scheduled tasks set. Both must register in the audit
+    # ledger the nightly postgame audit reads; a sandbox or test reports_dir must not.
+    is_published_run = is_canonical_reports
     do_export = export_to_fresh_data and is_canonical_reports
 
     scripts = _unwrap_records(safe_read_json(norm_dir / f"nfl_matchup_scripts_{slate_date}.json"))
@@ -594,7 +612,7 @@ def generate_nfl_master_reports_for_date(
                     }
                 )
 
-        if is_canonical_reports:
+        if is_published_run:
             audit_logger.log_report_generation(
                 slate_date=slate_date,
                 sport="NFL",
@@ -650,7 +668,7 @@ def generate_nfl_master_reports_for_date(
         if vp.get("verdict") == "VALIDATED"
     ]
 
-    if is_canonical_reports:
+    if is_published_run:
         audit_logger.log_report_generation(
             slate_date=slate_date,
             sport="NFL",
@@ -667,16 +685,21 @@ def generate_nfl_master_reports_for_date(
             export_to_fresh_data=do_export,
         )
 
-    if print_summary and is_canonical_reports:
+    if print_summary and is_published_run:
+        if root_reports_dir is not None:
+            master_report_rel = f"reports/{master_fname}"
+        else:
+            try:
+                master_report_rel = master_out.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+            except ValueError:
+                master_report_rel = str(master_out)
         audit_logger.print_deliverables_summary(
             sport="NFL",
             slate_date=slate_date,
             matchup_filenames=matchup_filenames if matchup_filter else all_matchup_fnames,
             # The top-level reports/ copy only exists for the default directory; name the file
             # that was actually written otherwise.
-            master_report_rel=(
-                f"reports/{master_fname}" if root_reports_dir is not None else master_out.as_posix()
-            ),
+            master_report_rel=master_report_rel,
         )
 
     return {

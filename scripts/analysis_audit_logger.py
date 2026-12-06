@@ -91,7 +91,12 @@ def compute_sha256(path: Path | str) -> str:
     return h.hexdigest()
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+def _try_read_jsonl(path: Path) -> list[dict[str, Any]] | None:
+    """Parsed records, or ``None`` when ``path`` exists but could not be read.
+
+    Callers that rewrite the file whole must tell an empty log apart from an unreadable one:
+    treating a transient OneDrive/AV read lock as "no records" would replace the history.
+    """
     if not path.exists():
         return []
     records: list[dict[str, Any]] = []
@@ -108,8 +113,13 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
                 except json.JSONDecodeError:
                     continue
     except OSError:
-        return []
+        return None
     return records
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    records = _try_read_jsonl(path)
+    return records if records is not None else []
 
 
 def _write_jsonl(path: Path, records: Sequence[Mapping[str, Any]], retries: int = 5) -> bool:
@@ -130,7 +140,12 @@ def _write_jsonl(path: Path, records: Sequence[Mapping[str, Any]], retries: int 
 
 def upsert_audit_log_entry(log_path: Path, entry: Mapping[str, Any]) -> bool:
     """Upsert an analysis report audit log entry by (slate_date, sport, report_kind, matchup, report_filename)."""
-    existing = _read_jsonl(log_path)
+    existing = _try_read_jsonl(log_path)
+    if existing is None:
+        # The log exists but is unreadable right now (transient cloud-sync/AV lock). This
+        # function rewrites the file whole, so writing here would replace every prior entry
+        # with this one; leave the history alone and report the failure instead.
+        return False
     key = (
         str(entry.get("slate_date") or ""),
         normalize_sport(str(entry.get("sport") or "")),
@@ -220,7 +235,13 @@ def log_report_generation(
         safe_copy(src_path, desktop_dst)
         if DRIVE_TODAY_ROOT.exists():
             safe_copy(src_path, drive_dst)
-            betting_reports_dir = DRIVE_BETTING_REPORTS_ROOT / canon_sport / slate_date
+            # Derived from DRIVE_TODAY_ROOT (``G:\My Drive\today``) so it follows the same
+            # redirection as the exports above. A hardcoded ``G:\My Drive\BETTING REPORTS``
+            # ignored a redirected drive root and wrote to the real Drive (or, off Windows,
+            # created a literal ``G:\My Drive\...`` folder under the process CWD).
+            betting_reports_dir = (
+                DRIVE_TODAY_ROOT.parent / "BETTING REPORTS" / canon_sport / slate_date
+            )
             safe_copy(src_path, betting_reports_dir / filename)
 
     sha256 = compute_sha256(src_path)

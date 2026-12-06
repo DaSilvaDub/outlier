@@ -204,3 +204,18 @@ def test_alt_target_equal_to_espn_per100_reproduces_the_baseline_fit() -> None:
     base, alt = _fit(base_ds), _fit(P.build_dataset(games, alt_eff=same))
     assert alt.mu == pytest.approx(base.mu) and np.allclose(alt.off, base.off)
     assert np.allclose(alt.deff, base.deff)
+
+
+def test_missing_away_turnovers_are_not_an_exact_possession() -> None:
+    lone = P.build_dataset([_game(away_tov=None)])
+    assert not lone.exact[0]
+    assert np.isnan(lone.poss[0])
+
+    earlier = _game(game_id="a")
+    later = _game(game_id="b", start_utc=START + timedelta(days=1), away_tov=None)
+    ds = P.build_dataset([earlier, later])
+    by_id = {g.game_id: i for i, g in enumerate(ds.games)}
+    assert ds.exact[by_id["a"]] and not ds.exact[by_id["b"]]
+    base = 0.5 * ((90 + P.FTA_WEIGHT * 20) + (88 + P.FTA_WEIGHT * 22))
+    adj = 0.5 * ((12 - 10) + (14 - 9))
+    assert ds.poss[by_id["b"]] == pytest.approx(base + adj)

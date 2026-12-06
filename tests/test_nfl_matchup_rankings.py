@@ -9,6 +9,8 @@ from outlier_nfl.matchup_rankings import (
     generate_matchup_rankings_pipeline,
     MatchupRankingsEngine,
     norm_cdf,
+    render_positional_markdown,
+    render_top_10_overall_markdown,
 )
 from outlier_nfl.stage_receipts import failing, receipt, run_status
 
@@ -216,10 +218,13 @@ def test_write_latest_false_writes_only_suffixed_reports(tmp_path: Path):
     assert {"Matchup_Boost_Rankings.csv", "Top_10_Overall_Matchups.md"} <= {p.name for p in full.iterdir()}
 
 
-def _seattle_engine(inactives: dict[str, list[str]] | None) -> MatchupRankingsEngine:
+def _seattle_engine(
+    inactives: dict[str, list[str]] | None,
+    props: list[dict[str, object]] | None = None,
+) -> MatchupRankingsEngine:
     """Engine for one game whose usage names carry suffixes / punctuation."""
     return MatchupRankingsEngine(
-        props=[],
+        props=props or [],
         matchup_scripts=[
             {
                 "home_team": "SEA",
@@ -313,3 +318,210 @@ def test_vacated_backfield_boost_does_not_cross_teams():
         return {c.player: c for c in e.evaluate_rbs()}["Zach Charbonnet"].matchup_proj
 
     assert charbonnet(engine([sea_rb, ari_homonym])) == charbonnet(engine([sea_rb]))
+
+
+def _spread_engine() -> MatchupRankingsEngine:
+    """JAX hosts PHI as an 8-point favorite; both sides carry identical tape.
+
+    ``home_spread`` is the home team's handicap in standard notation (negative
+    means the home team is favored, see ``matchup._market_context``), so the only
+    thing separating the two teams here is which side of the spread they are on.
+    """
+    return MatchupRankingsEngine(
+        props=[],
+        matchup_scripts=[
+            {
+                "home_team": "JAX",
+                "away_team": "PHI",
+                "event_id": "e_phi_jax",
+                "total": 42.0,
+                "home_spread": -8.0,
+            }
+        ],
+        usage_players=[
+            {
+                "player": f"{team} RB",
+                "team": team,
+                "position": "RB",
+                "rush_yds_pg": 100.0,
+                "carries_pg": 18.0,
+                "rec_yds_pg": 10.0,
+            }
+            for team in ("JAX", "PHI")
+        ],
+        rosters={"JAX": {"starting_qb": "Trevor Lawrence"}, "PHI": {"starting_qb": "Jalen Hurts"}},
+        tapes={
+            team: {
+                "pass_yards": 220.0,
+                "rush_yards": 100.0,
+                "opp_pass_yards_allowed": 229.5,
+                "opp_rush_yards_allowed": 115.0,
+            }
+            for team in ("JAX", "PHI")
+        },
+        weather_records=[],
+        inactives_by_team={},
+        date_str="2026-10-16",
+    )
+
+
+def test_game_script_boosts_land_on_the_right_side_of_the_spread():
+    """The dog throws and the favorite runs -- the engine must not swap them.
+
+    ``team_spread`` was the negation of this team's own spread, so the branches
+    (written for standard notation) fired backwards: the favorite drew the
+    catch-up passing boost while its back took the trailing-team rush haircut.
+    """
+    engine = _spread_engine()
+
+    qbs = {c.team: c for c in engine.evaluate_qbs()}
+    # The 8-point dog throws to catch up: +0.03 pass volume vs the favorite's +0.01.
+    assert qbs["PHI"].matchup_proj > qbs["JAX"].matchup_proj
+
+    rbs = {c.team: c for c in engine.evaluate_rbs()}
+    # The favorite grinds (+0.04); the dog abandons the run (-0.02).
+    assert rbs["JAX"].matchup_proj > rbs["PHI"].matchup_proj
+    assert rbs["PHI"].matchup_proj < 100.0
+
+
+def test_published_team_spread_uses_standard_notation():
+    """A published "spread" must read as the handicap, not its negation."""
+    engine = _spread_engine()
+
+    qbs = {c.team: c for c in engine.evaluate_qbs()}
+    assert "-8.0" in qbs["JAX"].tactical_drivers["game_script"]
+    assert "+8.0" in qbs["PHI"].tactical_drivers["game_script"]
+
+    rbs = {c.team: c for c in engine.evaluate_rbs()}
+    assert "-8.0" in rbs["JAX"].tactical_drivers["game_script"]
+    assert "+8.0" in rbs["PHI"].tactical_drivers["game_script"]
+
+
+# The props feed spells these players without the suffix / with the initials run
+# together; usage carries "Kenneth Walker III" and "A.J. Brown".
+_SEATTLE_CONSENSUS_PROPS: list[dict[str, object]] = [
+    {
+        "player_name": "Kenneth Walker",
+        "market": "RUSH_YDS",
+        "position": "OVER",
+        "is_consensus_line": True,
+        "scope": "full_game",
+        "line": 64.5,
+        "best_odds": -115,
+        "implied_probability": 53.5,
+    },
+    {
+        "player_name": "AJ Brown",
+        "market": "REC",
+        "position": "OVER",
+        "is_consensus_line": True,
+        "scope": "full_game",
+        "line": 5.5,
+        "best_odds": 105,
+        "implied_probability": 48.8,
+    },
+]
+
+
+def test_consensus_prop_lookup_normalizes_suffixes_and_punctuation():
+    """The props feed's player_name must join usage's player_display_name.
+
+    A raw-string lookup missed the consensus line whenever the two sources
+    spell the player differently, and the ranked player was published with an
+    "N/A" line and odds even though a line existed.
+    """
+    engine = _seattle_engine(None, _SEATTLE_CONSENSUS_PROPS)
+
+    walker = engine.consensus_prop("Kenneth Walker III", "RUSH_YDS")
+    assert walker is not None and walker["line"] == 64.5
+    brown = engine.consensus_prop("A.J. Brown", "REC")
+    assert brown is not None and brown["line"] == 5.5
+
+    # Still no cross-player match, and still market-specific.
+    assert engine.consensus_prop("Zach Charbonnet", "RUSH_YDS") is None
+    assert engine.consensus_prop("Kenneth Walker III", "REC") is None
+
+
+def test_ranked_candidate_carries_the_consensus_line_across_spellings():
+    """The published candidate gets line, odds and implied, not "N/A"."""
+    engine = _seattle_engine(None, _SEATTLE_CONSENSUS_PROPS)
+
+    walker = {c.player: c for c in engine.evaluate_rbs()}["Kenneth Walker III"]
+    assert walker.prop_line == 64.5
+    assert walker.prop_odds == -115
+    assert walker.prop_implied == 53.5
+
+    brown = {c.player: c for c in engine.evaluate_wrs()}["A.J. Brown"]
+    assert brown.prop_line == 5.5
+    assert brown.prop_odds == 105
+
+
+def _negative_boost_qb_engine() -> MatchupRankingsEngine:
+    """One-game slate where the visiting QB draws an elite pass defense.
+
+    A single-game slate (Thursday or Monday night) publishes every QB it finds,
+    because the positional reports take the top five of whatever the slate has.
+    """
+    return MatchupRankingsEngine(
+        props=[],
+        matchup_scripts=[
+            {
+                "home_team": "SF",
+                "away_team": "SEA",
+                "event_id": "e_sea_sf",
+                "total": 41.5,
+                "home_spread": -1.0,
+            }
+        ],
+        usage_players=[],
+        rosters={"SF": {"starting_qb": "Brock Purdy"}, "SEA": {"starting_qb": "Sam Darnold"}},
+        tapes={
+            "SF": {"pass_yards": 260.0, "opp_pass_yards_allowed": 240.0, "pressure_rate": 0.30},
+            "SEA": {"pass_yards": 215.0, "opp_pass_yards_allowed": 150.0, "pressure_rate": 0.40},
+        },
+        weather_records=[],
+        inactives_by_team={},
+        date_str="2026-10-19",
+    )
+
+
+def test_negative_boosts_render_with_their_own_sign():
+    """A ranked player projected below his average must not read as a boost.
+
+    The renderers used to hard-code the plus sign, so a QB facing a top pass
+    defense was published as ``+-10.0%`` / ``+-26.0`` in ``Top_5_QB_Matchups.md``
+    and ``Top_10_Overall_Matchups.md``.
+    """
+    engine = _negative_boost_qb_engine()
+    qbs = engine.evaluate_qbs()
+    down = [c for c in qbs if c.player == "Brock Purdy"]
+    assert down, "the QB facing the elite pass defense must still be ranked"
+    assert down[0].boost_pct < 0.0
+    assert down[0].expected_increase < 0.0
+    assert down[0].matchup_specific_boost < 0.0
+    assert any(s.boost_pct < 0.0 for s in down[0].secondary_advantages)
+
+    positional = render_positional_markdown("TOP 5 QUARTERBACK MATCHUP BOOSTS", qbs, "2026-10-19")
+    overall = render_top_10_overall_markdown(qbs, "2026-10-19")
+    for report in (positional, overall):
+        assert "+-" not in report
+    assert f"**{down[0].boost_pct:+}%**" in positional
+    assert f"**{down[0].expected_increase:+}**" in positional
+    assert f"**{down[0].boost_pct:+}%**" in overall
+
+    # A gain still carries its plus sign.
+    up = [c for c in qbs if c.player == "Sam Darnold"]
+    assert up and up[0].boost_pct > 0.0
+    assert f"**+{up[0].boost_pct}%**" in positional
+
+
+def test_r_data_01_raw_injury_feed_rows_never_print_as_designated_inactives():
+    """REMOVE #3 / R-DATA-01: 40+ cumulative injury-report rows must be capped at <= 7 game-day inactives."""
+    raw_ari_rows = [f"Reserve Player {a} {b}" for a in "abcdefg" for b in "abcdefg"][:49]
+    engine = _seattle_engine({"ARI": raw_ari_rows})
+    qbs = engine.evaluate_qbs()
+    assert len(qbs) == 1
+    inj_text = qbs[0].tactical_drivers["injuries"]
+    assert "49 designated inactives" not in inj_text
+    assert "missing 7 capped game-day inactive(s)" in inj_text
+    assert "filtered from 49 cumulative injury-report rows" in inj_text

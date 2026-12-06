@@ -46,6 +46,7 @@ from datetime import datetime, timedelta
 from statistics import mean, median, pstdev
 from typing import Any, Iterable, Mapping
 
+from outlier_nba.market.consensus import is_dfs_book
 from outlier_nfl.availability import official_game_day_status, outlier_injury_status
 from outlier_nfl.run_context import parse_utc
 from outlier_nfl.calibration import (
@@ -54,7 +55,7 @@ from outlier_nfl.calibration import (
     select_empirical_hit_rate,
     shrink_hit_rate,
 )
-from outlier_nfl.games import is_excluded_from_sportsbook_best, sportsbook_best_american
+from outlier_nfl.games import sportsbook_best_american
 from outlier_nfl.matchup import PropSignal, _names_match, resolve_signal_conflicts
 from outlier_nfl.outlier_feeds import shadow_for
 from outlier_nfl.snapshots import prop_key
@@ -110,9 +111,19 @@ MAX_EXCHANGE_RETAIL_GAP_PTS = 4.5  # Filter H: max exchange-vs-retail implied ga
 ASSUMED_OVERROUND = 1.0476  # -110 / -110 two-way market, used only when one side is quoted
 QUARTER_KELLY = 0.25
 MAX_STAKE = 0.02  # bankroll fraction
-_DFS_BOOKS = frozenset({"underdog", "prizepicks", "sleeper", "dabble"})
 
-SIDES = ("OVER", "UNDER")
+# Week 6 Postgame Calibration Rules (R-PROP-01, R-PROP-02, R-PROP-04, R-PROP-05)
+UNDERDOG_PASS_UNDER_BAN_SPREAD = 6.0  # R-PROP-01: ban PASS_COMP/PASS_ATT UNDER on +6.0+ dogs
+SHOOTOUT_TOTAL_THRESHOLD = 51.0  # R-PROP-01: ban PASS_COMP/PASS_ATT UNDER in >= 51.0 total scripts
+UNDERDOG_RB_ATT_MIN_CARRY_SHARE = 0.65  # R-PROP-02: require >= 65% carry share on road/underdog RB RUSH_ATT OVER
+UNDERDOG_RB_ATT_SPREAD = 4.5  # R-PROP-02: underdog spread threshold (+4.5 or greater)
+ALPHA_WR1_MIN_TARGET_SHARE = 0.28  # R-PROP-05: ALPHA_WR1_SCRIPT_PROOF requires >= 28% target share
+WEATHER_HIGH_PASS_YDS_LINE = 275.5  # R-PROP-04: active WEATHER_WIND blocks PASS_YDS/PASS_RUSH_YDS OVER >= 275.5
+PASS_COMP_ATT_MARKETS = frozenset(
+    {"PASS_COMP", "PASSING_COMPLETIONS", "PASS_ATT", "PASSING_ATTEMPTS"}
+)
+
+SIDES = ("OVER", "UNDER", "HOME", "AWAY")
 
 PASS_MARKETS = frozenset(
     {"PASS_YDS", "PASS_TD", "PASS_COMP", "PASS_ATT", "LONG_PASS", "INT", "PASS_RUSH_YDS",
@@ -500,7 +511,32 @@ class _Sources:
 
 
 def _side_sign(position: str) -> int:
-    return 1 if position == "OVER" else -1
+    return 1 if position in ("OVER", "HOME") else -1
+
+
+def _team_spread_and_script(
+    src: _Sources, event_id: Any, team: str | None
+) -> tuple[float | None, float | None, str]:
+    """Return (team_spread, game_total, script_type) for ``team`` in ``event_id``.
+
+    ``team_spread > 0`` means ``team`` is an underdog of ``+team_spread`` points.
+    """
+    script = src.scripts.get(str(event_id or ""))
+    if not isinstance(script, Mapping):
+        return None, None, ""
+    home_team = str(script.get("home_team") or "").strip().upper()
+    away_team = str(script.get("away_team") or "").strip().upper()
+    home_spread = _f(script.get("home_spread"))
+    total = _f(script.get("total"))
+    script_type = str(script.get("script_type") or "").strip().upper()
+    team_norm = str(team or "").strip().upper()
+    team_spread: float | None = None
+    if home_spread is not None and team_norm:
+        if team_norm == home_team:
+            team_spread = home_spread
+        elif team_norm == away_team:
+            team_spread = -home_spread
+    return team_spread, total, script_type
 
 
 def _signal_matches_market(sig: PropSignal, prop_market: str) -> bool:
@@ -511,6 +547,11 @@ def _signal_matches_market(sig: PropSignal, prop_market: str) -> bool:
         return prop_market in ("RUSH_REC_YDS", "LONG_RUSH")
     if sig.tag in ("VACATED_TARGETS", "MATCHUP_COVERAGE_LEAK") and sig_mkt == "REC_YDS":
         return prop_market in ("RUSH_REC_YDS", "LONG_REC", "REC")
+    if sig.tag in ("WEATHER_WIND", "WEATHER_WIND_HIGH", "WEATHER_WET"):
+        if sig_mkt == "REC_YDS" and prop_market in ("LONG_REC", "REC"):
+            return True
+        if sig_mkt == "PASS_YDS" and prop_market in ("PASS_RUSH_YDS",):
+            return True
     return False
 
 
@@ -770,6 +811,28 @@ def _opportunity(prop: Mapping[str, Any], src: _Sources, team: str | None) -> Pi
         _fire_gate(pillar, "role_surge")
         pillar.status = CONTRADICTS
         pillar.notes.append("last week's volume surged >=1.5x player average (contradicts UNDER)")
+
+    # R-PROP-05: Alpha WR1 Target-Share Threshold (>= 28% target share)
+    if profile and market in REC_MARKETS:
+        t_share = _f(profile.get("target_share"))
+        if t_share is not None:
+            t_norm = t_share / 100.0 if t_share > 1.0 else t_share
+            pillar.evidence["alpha_wr1_script_proof"] = bool(t_norm >= ALPHA_WR1_MIN_TARGET_SHARE)
+            pillar.evidence["alpha_wr1_min_target_share"] = ALPHA_WR1_MIN_TARGET_SHARE
+
+    # R-PROP-02: Underdog RB Attempt Overs require >= 65% carry share on +4.5 or greater underdogs
+    if market == "RUSH_ATT" and position == "OVER" and profile:
+        team_spread, _, _ = _team_spread_and_script(src, prop.get("event_id"), team)
+        c_share = _f(profile.get("carry_share"))
+        if team_spread is not None and team_spread >= UNDERDOG_RB_ATT_SPREAD and c_share is not None:
+            c_norm = c_share / 100.0 if c_share > 1.0 else c_share
+            if c_norm < UNDERDOG_RB_ATT_MIN_CARRY_SHARE:
+                pillar.status = CONTRADICTS
+                pillar.evidence["underdog_rb_carry_share_gate"] = "REJECTED_COMMITTEE"
+                pillar.notes.append(
+                    f"R-PROP-02: underdog RB (+{team_spread:.1f}) RUSH_ATT OVER requires "
+                    f">= {UNDERDOG_RB_ATT_MIN_CARRY_SHARE:.0%} carry share (actual {c_norm:.1%})"
+                )
     return pillar
 
 
@@ -833,6 +896,19 @@ def _matchup(
     if pillar.status == VERIFIED and pillar.delta <= CONTRADICT_DELTA:
         pillar.status = CONTRADICTS
         pillar.notes.append("matchup evidence leans against this side")
+
+    # R-PROP-01: Ban PASS_COMP UNDER and PASS_ATT UNDER on +6.0+ underdogs and in SHOOTOUT scripts (>= 51.0 total)
+    if market in PASS_COMP_ATT_MARKETS and position == "UNDER":
+        team_spread, total, script_type = _team_spread_and_script(src, prop.get("event_id"), team)
+        is_heavy_dog = team_spread is not None and team_spread >= UNDERDOG_PASS_UNDER_BAN_SPREAD
+        is_shootout = script_type == "SHOOTOUT" or (total is not None and total >= SHOOTOUT_TOTAL_THRESHOLD)
+        if is_heavy_dog or is_shootout:
+            pillar.status = CONTRADICTS
+            pillar.evidence["underdog_pass_under_ban"] = True
+            pillar.notes.append(
+                "R-PROP-01: underdog QB pass completion/attempt UNDER banned in +6.0+ deficit "
+                "or shootout script (>= 51.0 total)"
+            )
     return pillar
 
 
@@ -938,6 +1014,27 @@ def _injury_weather(
         pillar.evidence["injury_confidence_gate"] = "CONTRADICTS"
         pillar.status = CONTRADICTS
         pillar.notes.append("weather/injury adjustments lean against this side")
+    elif (
+        position == "OVER"
+        and weather
+        and (
+            any(t in ("WEATHER_WIND", "WEATHER_WIND_HIGH") for t in (weather.get("tags") or ()))
+            or (_f(weather.get("wind_mph")) or 0.0) >= 12.0
+        )
+        and (
+            str(prop.get("market") or "").upper() in ("LONG_REC", "LONG_PASS")
+            or (
+                str(prop.get("market") or "").upper() in ("PASS_YDS", "PASS_RUSH_YDS")
+                and (_f(prop.get("line")) or 0.0) >= WEATHER_HIGH_PASS_YDS_LINE
+            )
+        )
+    ):
+        pillar.evidence["injury_confidence_gate"] = "CONTRADICTS_WEATHER_WIND"
+        pillar.status = CONTRADICTS
+        pillar.notes.append(
+            "R-PROP-04: active WEATHER_WIND (>= 12 mph) blocks explosive pass/receiving OVERs "
+            "regardless of historical hit rate"
+        )
     elif is_questionable:
         pillar.evidence["injury_confidence_gate"] = "QUARANTINED_QUESTIONABLE"
         pillar.status = ESTIMATED
@@ -1022,12 +1119,36 @@ def _market(prop: Mapping[str, Any], src: _Sources) -> Pillar:
     return pillar
 
 
-def _opposite_implied(prop: Mapping[str, Any], by_line: Mapping[tuple[Any, ...], Mapping[str, Any]]) -> float | None:
+def _opposite_implied(
+    prop: Mapping[str, Any],
+    by_line: Mapping[tuple[Any, ...], Mapping[str, Any]],
+    *,
+    at_priced_quote: bool = False,
+) -> float | None:
+    """Implied probability of the other side of the same line.
+
+    ``at_priced_quote`` reads it off the same price the caller is pricing at, so
+    a two-sided devig never mixes a sportsbook quote on one side with a DFS
+    pick'em quote on the other.
+    """
     position = str(prop.get("position") or "").upper()
-    other = "UNDER" if position == "OVER" else "OVER"
+    if position == "OVER":
+        other = "UNDER"
+    elif position == "UNDER":
+        other = "OVER"
+    elif position == "HOME":
+        other = "AWAY"
+    elif position == "AWAY":
+        other = "HOME"
+    else:
+        other = "UNDER"
     key = prop_key({**prop, "position": other}) + (_f(prop.get("line")),)
     row = by_line.get(key)
-    return _pct(row.get("implied_probability")) if row else None
+    if not row:
+        return None
+    if at_priced_quote:
+        return _implied_at_priced_quote(row)
+    return _pct(row.get("implied_probability"))
 
 
 def push_aware_ev(p_win: float, p_push: float, decimal: float) -> float:
@@ -1056,25 +1177,66 @@ def price_gate(final_p: float, decimal: float, line: Any, edge: float) -> tuple[
     return ev, None, []
 
 
-def _quoted_books(prop: Mapping[str, Any]) -> set[str]:
-    return {
-        str(b.get("book") or "").strip().lower()
+def _quoted_books(prop: Mapping[str, Any]) -> list[str]:
+    return [
+        str(b.get("book") or "").strip()
         for b in (prop.get("books") or [])
         if isinstance(b, Mapping) and str(b.get("book") or "").strip()
-    }
+    ]
+
+
+def _pickem_only(prop: Mapping[str, Any]) -> bool:
+    """True when every quoted book is a pick'em/DFS name and at least one is quoted."""
+    names = _quoted_books(prop)
+    return bool(names) and all(is_dfs_book(name) for name in names)
+
+
+def _dfs_priced(prop: Mapping[str, Any]) -> bool:
+    """True when the price used is a DFS pick'em price.
+
+    That is every board quoted only by pick'em books, and any board that mixes pick'em
+    books with regulated books that carry no usable odds (the price falls back to
+    ``best_odds``, which a pick'em book may own).
+    """
+    names = _quoted_books(prop)
+    if not names or not any(is_dfs_book(name) for name in names):
+        return False
+    if _pickem_only(prop):
+        return True
+    return sportsbook_best_american(prop.get("books")) is None
 
 
 def _priced_american(prop: Mapping[str, Any]) -> int | None:
     """American price for edge, EV and stake. All-pick'em boards keep ``best_odds``."""
     raw = prop.get("best_odds")
-    quoted = _quoted_books(prop)
-    if quoted and not quoted.issubset(_DFS_BOOKS):
+    if _quoted_books(prop) and not _pickem_only(prop):
         sportsbook = sportsbook_best_american(prop.get("books"))
         if sportsbook is not None:
             return int(sportsbook)
     if raw is None:
         return None
     return int(raw)
+
+
+def _implied_at_priced_quote(prop: Mapping[str, Any]) -> float | None:
+    """Implied probability at the price edge, EV and stake are taken from.
+
+    ``implied_probability`` is quoted off ``best_odds``, so it only stands when
+    that is still the priced quote; otherwise it is recomputed from the price
+    actually used.
+    """
+    implied = _pct(prop.get("implied_probability"))
+    odds = _priced_american(prop)
+    if odds is None:
+        return implied
+    raw = prop.get("best_odds")
+    try:
+        same_quote = raw is not None and int(raw) == odds
+    except (TypeError, ValueError):
+        same_quote = False
+    if implied is None or not same_quote:
+        return 1.0 / american_to_decimal(odds)
+    return implied
 
 
 def _price(
@@ -1087,19 +1249,14 @@ def _price(
     cfg = cfg or GateConfig()
     pillar = Pillar()
     odds = _priced_american(prop)
-    implied = _pct(prop.get("implied_probability"))
     if odds is None:
         pillar.notes.append("no price quoted")
         return pillar
     dec = american_to_decimal(odds)
-    raw = prop.get("best_odds")
-    try:
-        same_quote = raw is not None and int(raw) == odds
-    except (TypeError, ValueError):
-        same_quote = False
-    if implied is None or not same_quote:
+    implied = _implied_at_priced_quote(prop)
+    if implied is None:
         implied = 1.0 / dec
-    opp = _opposite_implied(prop, by_line)
+    opp = _opposite_implied(prop, by_line, at_priced_quote=True)
     if opp is not None and implied + opp > 0:
         fair = implied / (implied + opp)
         pillar.evidence["devig"] = "two_sided"
@@ -1114,8 +1271,7 @@ def _price(
     ev, cap, gate_notes = price_gate(final_p, dec, prop.get("line"), edge)
     market = str(prop.get("market") or "").upper()
     position = str(prop.get("position") or "").upper()
-    books_quoted = _quoted_books(prop)
-    if books_quoted and books_quoted.issubset(_DFS_BOOKS):
+    if _dfs_priced(prop):
         if cap != CONTRADICTS:
             cap = ESTIMATED
         gate_notes.append(
@@ -1161,7 +1317,8 @@ def _price(
             for b in (prop.get("books") or [])
             if isinstance(b, Mapping)
             and isinstance(b.get("odds"), (int, float))
-            and str(b.get("book") or "").strip().lower() not in (EXCHANGE_BOOKS | _DFS_BOOKS)
+            and str(b.get("book") or "").strip().lower() not in EXCHANGE_BOOKS
+            and not is_dfs_book(b.get("book"))
         ]
         if retail_implieds:
             retail_med_p = median(retail_implieds)
@@ -1389,14 +1546,14 @@ def _best_book(prop: Mapping[str, Any]) -> str | None:
     target = _priced_american(prop)
     if target is None:
         return None
-    regulated = bool(_quoted_books(prop) - _DFS_BOOKS)
+    regulated = bool(_quoted_books(prop)) and not _dfs_priced(prop)
     for entry in prop.get("books") or []:
         if not isinstance(entry, Mapping) or entry.get("odds") != target:
             continue
         book = entry.get("book")
         if book is None:
             continue
-        if regulated and is_excluded_from_sportsbook_best(str(book)):
+        if regulated and is_dfs_book(str(book)):
             continue
         return str(book)
     return None
@@ -1565,6 +1722,39 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
             pick["gaps"].append("correlation:CORRELATED_SAME_PLAYER")
         else:
             seen_validated_players.add(pkey)
+
+    # RULE-NFL-041: Same-team rushing overs cannibalization gate.
+    # At most 1 VALIDATED rushing yardage/attempt over per team per game.
+    seen_validated_team_rush: set[tuple[str, str]] = set()
+    for pick in picks:
+        if pick["verdict"] != VALIDATED:
+            continue
+        market = str(pick.get("market") or "").upper()
+        pos = str(pick.get("position") or "").upper()
+        if market in ("RUSH_YDS", "RUSH_ATT") and pos == "OVER":
+            tkey = (str(pick.get("event_id") or ""), str(pick.get("team") or "").upper())
+            if tkey in seen_validated_team_rush:
+                pick["verdict"] = PROVISIONAL
+                pick["stake_fraction"] = 0.0
+                pick["gaps"].append("correlation:CANNIBALIZED_SAME_TEAM_RUSH_OVER")
+            else:
+                seen_validated_team_rush.add(tkey)
+
+    # RULE-NFL-043: Heavy favorite spread exclusion filter (HFSEF).
+    # NFL spreads <= -8.5 on favorites fail to cover at high historical rates (42.1%).
+    # Quarantined to PROVISIONAL with 0 stake.
+    for pick in picks:
+        market = str(pick.get("market") or "").upper()
+        if market in ("SPREAD", "POINT_SPREAD"):
+            try:
+                line_val = float(pick.get("line") or 0.0)
+                if line_val <= -8.5:
+                    pick["verdict"] = PROVISIONAL
+                    pick["stake_fraction"] = 0.0
+                    if "market:HEAVY_FAVORITE_SPREAD_EXCLUDED" not in pick.get("gaps", []):
+                        pick.setdefault("gaps", []).append("market:HEAVY_FAVORITE_SPREAD_EXCLUDED")
+            except (ValueError, TypeError):
+                pass
 
     apply_publication_checks(picks, inputs)
     picks.sort(key=_rank_key)

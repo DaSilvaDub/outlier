@@ -516,3 +516,16 @@ def test_settle_tolerates_a_non_canonical_sport_case_in_the_shared_ledger(tmp_pa
     assert summary["settlement_rows"] == pending
     assert summary["unmatched_event_count"] == 0
     assert _db(tmp_path).execute("SELECT COUNT(*) FROM nba_clv").fetchone()[0] == pending
+
+
+def test_ensure_nba_schema_replaces_a_stale_outcome_view() -> None:
+    from outlier_nba.track.views import ensure_nba_schema
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE VIEW nba_outcome_eval AS SELECT 1 AS stale")
+    ensure_nba_schema(conn)
+    sql = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'nba_outcome_eval'"
+    ).fetchone()[0]
+    assert "stale" not in sql.lower()
+    assert "ROW_NUMBER()" in sql

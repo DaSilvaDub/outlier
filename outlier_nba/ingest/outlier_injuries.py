@@ -4,7 +4,9 @@ ESPN lists a fresh Out/Day-To-Day entry for nearly every team every night, with 
 the player is. Outlier's injuries payload ranks each player with ``priority`` (1 = star), which is
 the impact input F10 needs. This module only fetches and shapes that data; the gate lives in
 ``slate_report``. An Outlier failure never loosens F10: a team whose fetch fails keeps its ESPN
-listings, which carry no rank and therefore block as before.
+listings, which carry no rank and therefore block as before. A blocking status with no
+parseable timestamp is that same failure: the listing cannot be judged fresh, so it must not
+replace ESPN.
 """
 
 from __future__ import annotations
@@ -14,12 +16,16 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from outlier_nba.identity import resolve_team
-from outlier_nba.ingest.espn_slate import InjuryNote
+from outlier_nba.ingest.espn_slate import BLOCKING_STATUSES, InjuryNote
 from outlier_nba.outlier_feeds import OUT_STATUSES
 
 LEAGUE = "NBA"
 # Outlier spellings mapped onto the statuses F10 recognises.
-_STATUS_ALIASES = {"game time decision": "Questionable", "day to day": "Day-To-Day"}
+_STATUS_ALIASES = {
+    "game time decision": "Questionable",
+    "day to day": "Day-To-Day",
+    **{status.lower(): status for status in BLOCKING_STATUSES},
+}
 
 
 class InjuryClient(Protocol):
@@ -58,14 +64,17 @@ def _priority(raw: Any) -> int | None:
 
 
 class MalformedInjuries(ValueError):
-    """The response is not an explicit list of player mappings, so it proves nothing."""
+    """The response proves nothing, so the team keeps its ESPN listings."""
 
 
 def _parse_players(payload: Mapping[str, Any]) -> list[InjuryNote]:
     players = payload.get("players")
     if not isinstance(players, list) or not all(isinstance(p, Mapping) for p in players):
         raise MalformedInjuries("players is missing or not a list of objects")
-    return [_note(p) for p in players]
+    notes = [_note(p) for p in players]
+    if any(note.reported is None and note.status in BLOCKING_STATUSES for note in notes):
+        raise MalformedInjuries("blocking status without a parseable timestamp")
+    return notes
 
 
 def _note(player: Mapping[str, Any]) -> InjuryNote:

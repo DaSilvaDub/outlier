@@ -282,7 +282,6 @@ def build_alt_player_props_board(
 
         decimal_price = _american_to_decimal(best_odds)
         implied_p = (1.0 / decimal_price) if decimal_price and decimal_price > 0 else 0.5
-        # None until after ranking. The CSV column still displays a missing season as 0.0.
         season_pct = _number(rec.get("season_pct"))
         model_p = _calculate_alt_player_prop_probability(l10, season_pct, l5, implied_p)
         edge = round((model_p - implied_p) * 100.0, 2)
@@ -318,14 +317,11 @@ def build_alt_player_props_board(
         key=lambda row: (
             _floor_ladder_score(row),
             row["l10_pct"],
-            0.0 if row["season_pct"] is None else row["season_pct"],
+            float(row["season_pct"]) if isinstance(row["season_pct"], (int, float)) else 0.0,
             -float(row["best_odds"]),
         ),
         reverse=True,
     )
-    for row in eligible:
-        if row["season_pct"] is None:
-            row["season_pct"] = 0.0
     by_event: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in eligible:
         by_event[row["event_id"]].append(row)
@@ -450,11 +446,13 @@ def format_alt_player_props_md(
     for event_id, event_rows in by_event.items():
         lines.append(f"### Event: {event_id}")
         for row in event_rows:
+            season = row.get("season_pct")
+            season_text = f"{season:.0f}%" if isinstance(season, (int, float)) else "n/a"
             lines.append(
                 f"- **{row['player']}** ({row['position'][:1]} {row['line']} {row['market']}) "
                 f"at {_price_text(row['best_odds'])} {row['best_book']} "
                 f"[L5: {row['l5_pct']:.0f}% | L10: {row['l10_pct']:.0f}% | "
-                f"SZN: {row['season_pct']:.0f}%]"
+                f"SZN: {season_text}]"
             )
         lines.append("")
 

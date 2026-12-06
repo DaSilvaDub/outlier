@@ -69,6 +69,40 @@ GROUND_DOMINANCE_CLOCK_BLEED = 3.0
 # the underdog controls the ground game, dampening cover probability.
 HEAVY_FAVORITE_SPREAD = 7.0
 
+# 2nd-Half Monte Carlo Possession Modeling (R-TOT-01):
+# When |1H margin| >= 10.0 pts, the leading offense bleeds play-clock (-1.0 drive per team
+# in the 2nd half / -18% 2nd-half scoring haircut), preventing +4.2 pt FG over-projection.
+SECOND_HALF_CLOCK_BLEED_MARGIN = 10.0
+SECOND_HALF_CLOCK_BLEED_DRIVES = -1.0
+SECOND_HALF_CLOCK_BLEED_HAIRCUT = 0.18
+
+# Weather / Low-Total Under Exposure Rule (REMOVE #1):
+# Express low-total/high-wind unders via 1st-Half Unders (or cap total game-under exposure
+# at 1.0u split 75% 1H / 25% FG) to avoid 4th-quarter hurry-up + Overtime variance.
+WEATHER_UNDER_EXPOSURE_CAP_UNITS = 1.0
+FIRST_HALF_WEATHER_UNDER_SHARE = 0.75
+
+
+def apply_second_half_clock_bleed(
+    first_half_home: float,
+    first_half_away: float,
+    second_half_home: float,
+    second_half_away: float,
+) -> tuple[float, float, bool]:
+    """Apply R-TOT-01 2nd-half clock-bleed haircut when |1H margin| >= 10 points.
+
+    Returns ``(adjusted_2h_home, adjusted_2h_away, triggered)``.
+    """
+    margin_1h = abs(float(first_half_home) - float(first_half_away))
+    if margin_1h >= SECOND_HALF_CLOCK_BLEED_MARGIN:
+        factor = 1.0 - SECOND_HALF_CLOCK_BLEED_HAIRCUT
+        return (
+            round(float(second_half_home) * factor, 2),
+            round(float(second_half_away) * factor, 2),
+            True,
+        )
+    return float(second_half_home), float(second_half_away), False
+
 
 @dataclass(frozen=True)
 class PropSignal:
@@ -103,10 +137,12 @@ class MatchupScript:
     mismatches: tuple[str, ...]
     prop_signals: tuple[PropSignal, ...]
     notes: tuple[str, ...] = ()
-    # market = quoted line; default = synthetic 45.5 / 24 / 21 placeholder
+    # market = quoted line; default = synthetic 45.5 / 24 / 21 placeholder.
+    # A missing spread uses the same default flag. It is not a pick'em.
     total_source: str = "market"
     home_tt_source: str = "market"
     away_tt_source: str = "market"
+    spread_source: str = "market"
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -428,15 +464,20 @@ def _market_context(game_lines: Iterable[NflGameLine], home: str, away: str) -> 
         [g for g in lines if g.market == "SPREAD"], away, home
     )
     if primary_away is not None:
-        home_spread = -primary_away
+        home_spread = -float(primary_away)
+        if home_spread == 0:
+            home_spread = 0.0
+        spread_source = "market"
     elif home_spreads:
         best_spread = max(
             home_spreads,
             key=lambda x: (len(x.books or ()), -abs(x.best_odds - (-110) if x.best_odds else 999)),
         )
         home_spread = float(best_spread.line or 0.0)
+        spread_source = "market"
     else:
         home_spread = 0.0
+        spread_source = "default"
 
     game_totals = [
         g for g in lines
@@ -505,6 +546,7 @@ def _market_context(game_lines: Iterable[NflGameLine], home: str, away: str) -> 
         "total_source": total_source,
         "home_tt_source": home_tt_source,
         "away_tt_source": away_tt_source,
+        "spread_source": spread_source,
     }
 
 
@@ -919,6 +961,10 @@ def build_matchup_script(
     total_source = str(ctx.get("total_source") or "market")
     home_tt_source = str(ctx.get("home_tt_source") or "market")
     away_tt_source = str(ctx.get("away_tt_source") or "market")
+    spread_source = str(ctx.get("spread_source") or "market")
+    if spread_source == "default":
+        spread_lean = ""
+        notes.append("PLACEHOLDER spread (no quoted spread).")
     if total_source == "default":
         notes.append("PLACEHOLDER total 45.5 (no quoted game total).")
     if home_tt_source == "default" or away_tt_source == "default":
@@ -945,6 +991,7 @@ def build_matchup_script(
         total_source=total_source,
         home_tt_source=home_tt_source,
         away_tt_source=away_tt_source,
+        spread_source=spread_source,
     )
 
 
@@ -1192,6 +1239,8 @@ def render_matchup_markdown(
     ]
     if script:
         src_bits = []
+        if script.spread_source == "default":
+            src_bits.append("spread=default")
         if script.total_source == "default":
             src_bits.append("total=default")
         if script.home_tt_source == "default" or script.away_tt_source == "default":
@@ -1203,16 +1252,21 @@ def render_matchup_markdown(
             f"{src_note}"
         )
         spread_side, total_side = _checked_script_leans(script)
-        if spread_side == "HOLD":
+        if script.spread_source == "default":
+            # A missing quote is a placeholder, not a pick'em lean at +0.0.
+            lines.append("- **Spread:** placeholder (no quoted spread)")
+        elif spread_side == "HOLD":
             lines.append(
                 f"- **Spread lean:** HOLD ({home} {script.home_spread:+.1f}; "
                 "requires a verified cover and push distribution at this line)."
             )
         else:
+            # Name the backed side with its own line: "AWAY (ATL -1.5)", not "AWAY (+1.5 NO)".
             backed = (f"{away} {-script.home_spread:+.1f}" if spread_side == "AWAY"
                       else f"{home} {script.home_spread:+.1f}")
             lines.append(f"- **Spread lean:** {spread_side} ({backed})")
-        lines.append(f"- **Total lean:** {total_side} {script.total:.1f}")
+        total_tag = " (placeholder)" if script.total_source == "default" else ""
+        lines.append(f"- **Total lean:** {total_side} {script.total:.1f}{total_tag}")
         if script.mismatches:
             lines.append("- **Mismatches:**")
             for item in script.mismatches:
@@ -1221,9 +1275,9 @@ def render_matchup_markdown(
     total = env.get("primary_total_line")
     if spread is not None or total is not None:
         lines.extend(["", "## 2. Consensus market", ""])
-        if script is not None:
+        if script is not None and script.spread_source != "default":
             lines.append(f"- **Spread:** {home} {script.home_spread:+.1f}")
-        elif spread is not None:
+        elif script is None and spread is not None:
             lines.append(f"- **Spread:** {home} {float(spread):+.1f}")
         if script is not None and script.total_source != "default":
             lines.append(f"- **Total:** {script.total:.1f}")
@@ -1270,6 +1324,11 @@ def render_matchup_markdown(
             dog = away
             fav_score = script.home_score
             dog_score = script.away_score
+        # R-DATA-01: Ensure front-runner team in Scenario 1 always aligns with the projected winner
+        if script.away_score > script.home_score:
+            fav, dog, fav_score, dog_score = away, home, script.away_score, script.home_score
+        elif script.home_score > script.away_score:
+            fav, dog, fav_score, dog_score = home, away, script.home_score, script.away_score
         lines.extend(["", "## 5. Three canonical scripts", ""])
         lines.append(
             f"### Scenario 1: Front-runner grind ({'BASE' if script.script_type == 'FRONT_RUNNER_GRIND' else 'ALT'})"
@@ -1280,6 +1339,13 @@ def render_matchup_markdown(
         lines.append(
             f"- Watch {fav}'s lead-back carry volume if it establishes an early lead."
         )
+        if script.total_lean == "UNDER":
+            lines.append(
+                f"- Total execution rule: express low-total/weather unders via 1H UNDER "
+                f"(or cap total game-under exposure at {WEATHER_UNDER_EXPOSURE_CAP_UNITS:.1f}u "
+                f"split {FIRST_HALF_WEATHER_UNDER_SHARE:.0%} 1H / {1.0 - FIRST_HALF_WEATHER_UNDER_SHARE:.0%} FG; "
+                "never stack Full-Game Under + Team-Total Under on top of 1H Under)."
+            )
         lines.append("")
         lines.append(
             f"### Scenario 2: Competitive ({'BASE' if script.script_type == 'COMPETITIVE' else 'ALT'})"

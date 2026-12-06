@@ -239,6 +239,72 @@ def _by_line(*rows):
     return {prop_key(row) + (_f(row.get("line")),): row for row in rows}
 
 
+def test_pickem_book_does_not_outprice_the_regulated_book():
+    """Underdog -110 must not outrank DraftKings -250 on the validating slate.
+
+    Sleeper, Dabble and the display name "Underdog Fantasy" are the same hole:
+    the card was taking the pick'em price.
+    """
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    for book in ("Underdog", "Sleeper", "Dabble", "Underdog Fantasy"):
+        over = _prop(
+            odds=-110,
+            books=[
+                {"book": book, "odds": -110, "odds_raw": "-110"},
+                {"book": "DraftKings", "odds": -250, "odds_raw": "-250"},
+            ],
+        )
+        pillar = _price(over, 0.62, _by_line(over, under))
+        evidence = pillar.evidence
+        assert evidence["best_odds"] == -250, book
+        assert evidence["decimal"] == 1.4
+        assert evidence["implied"] == 0.7143
+        assert evidence["devig"] == "two_sided"
+        assert evidence["fair_p"] == 0.5769
+        assert evidence["edge"] == 0.0431
+        assert evidence["ev_per_unit"] == -0.132
+        assert evidence["stake_if_validated"] == 0.0
+        assert pillar.status == CONTRADICTS
+        assert _best_book(over) == "DraftKings"
+
+        pick = _pick(build_best_bets(_inputs(props=[over, under])))
+        assert pick["best_book"] == "DraftKings", book
+        assert pick["best_odds"] == -250
+        assert pick["edge"] == -0.0021
+        assert pick["ev_per_unit"] == -0.1952
+        assert pick["pillars"]["price"]["status"] == CONTRADICTS
+        assert pick["verdict"] == REJECTED
+        assert pick["stake_fraction"] == 0.0
+
+
+def test_underdog_fantasy_only_board_stays_under_the_dfs_cap():
+    """'Underdog Fantasy' is the same pick'em book as exact 'Underdog'.
+
+    The exact name is already PROVISIONAL. The display name must not validate
+    at stake 0.02 with no DFS note. The 0.02 cap itself stays put.
+    """
+    def board(book: str):
+        over = _prop(odds=-110, books=[{"book": book, "odds": -110, "odds_raw": "-110"}])
+        under = _prop(
+            "UNDER", odds=-110, books=[{"book": book, "odds": -110, "odds_raw": "-110"}],
+        )
+        return _pick(build_best_bets(_inputs(props=[over, under])))
+
+    alias = board("Underdog Fantasy")
+    exact = board("Underdog")
+    assert alias["verdict"] == PROVISIONAL
+    assert alias["stake_fraction"] == 0.0
+    assert alias["best_book"] == "Underdog Fantasy"
+    assert alias["best_odds"] == -110
+    assert alias["pillars"]["price"]["status"] == ESTIMATED
+    assert alias["pillars"]["price"]["evidence"]["stake_if_validated"] == 0.02
+    assert any("DFS pick'em" in note for note in alias["pillars"]["price"]["notes"])
+    assert exact["verdict"] == PROVISIONAL
+    assert exact["stake_fraction"] == 0.0
+    assert exact["pillars"]["price"]["status"] == ESTIMATED
+    assert any("DFS pick'em" in note for note in exact["pillars"]["price"]["notes"])
+
+
 def test_mixed_board_prices_stakes_and_grades_at_the_regulated_book():
     """PrizePicks -137 must not outrank DraftKings -250. Model 0.62, under -110."""
     over = _prop(
@@ -275,6 +341,42 @@ def test_mixed_board_prices_stakes_and_grades_at_the_regulated_book():
     assert pick["stake_fraction"] == 0.0
 
 
+def test_two_sided_devig_reads_both_sides_at_the_regulated_book():
+    """Our side off DraftKings and the other side off PrizePicks is not a devig.
+
+    PrizePicks tops both sides of this board. Taking the sportsbook price on the
+    priced side and the pick'em price on the other leaves the two implieds
+    summing to 1.000 -- a zero-vig two-way market, which no book quotes -- and
+    hands back our own implied as the fair price.
+    """
+    over = _prop(
+        odds=-110,
+        implied=52.381,
+        books=[
+            {"book": "PrizePicks", "odds": -110, "odds_raw": "-110"},
+            {"book": "DraftKings", "odds": -120, "odds_raw": "-120"},
+        ],
+    )
+    under = _prop(
+        "UNDER",
+        odds=120,
+        implied=45.4545,
+        books=[
+            {"book": "PrizePicks", "odds": 120, "odds_raw": "120"},
+            {"book": "DraftKings", "odds": 100, "odds_raw": "100"},
+        ],
+    )
+    pillar = _price(over, 0.62, _by_line(over, under))
+    evidence = pillar.evidence
+    assert evidence["best_odds"] == -120  # DraftKings, not the PrizePicks -110
+    assert evidence["implied"] == 0.5455
+    # DraftKings +100 on the other side, not the PrizePicks +120 (0.4545).
+    assert evidence["opposite_implied"] == 0.5
+    assert evidence["devig"] == "two_sided"
+    assert evidence["fair_p"] == 0.5217
+    assert evidence["edge"] == 0.0983
+
+
 def test_prizepicks_only_board_stays_estimated_under_the_dfs_cap():
     """No regulated quote: keep the PrizePicks price and the pick'em cap."""
     over = _prop(
@@ -291,6 +393,113 @@ def test_prizepicks_only_board_stays_estimated_under_the_dfs_cap():
     assert pillar.status == ESTIMATED
     assert any("DFS pick'em" in note for note in pillar.notes)
     assert _best_book(over) == "PrizePicks"
+
+
+def test_underdog_best_price_never_passes_as_a_regulated_quote():
+    """Underdog -115 beating DraftKings -140 must not price or label the pick.
+
+    ``sportsbook_best_american`` only drops PrizePicks, so a mixed board whose
+    best American price sat at a pick'em book graded VERIFIED off a flat payout:
+    no DFS cap, edge and stake computed at -115, ``best_book`` "Underdog".
+    """
+    over = _prop(
+        odds=-115,
+        implied=53.488,
+        books=[
+            {"book": "Underdog", "odds": -115, "odds_raw": "-115"},
+            {"book": "DraftKings", "odds": -140, "odds_raw": "-140"},
+        ],
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.62, _by_line(over, under))
+    assert pillar.evidence["best_odds"] == -140
+    assert pillar.evidence["devig"] == "two_sided"
+    assert pillar.evidence["implied"] == 0.5833
+    assert _best_book(over) == "DraftKings"
+
+    pick = _pick(build_best_bets(_inputs(props=[over, under])))
+    assert pick["best_odds"] == -140
+    assert pick["best_book"] == "DraftKings"
+    assert pick["pillars"]["price"]["evidence"]["best_odds"] == -140
+    assert not any("DFS pick'em" in note for note in pick["pillars"]["price"]["notes"])
+
+
+def test_a_spaced_pickem_book_name_still_earns_the_dfs_cap():
+    """A "Prize Picks" quote is PrizePicks: compare compact keys, not raw names."""
+    over = _prop(
+        odds=-137,
+        implied=57.806,
+        books=[{"book": "Prize Picks", "odds": -137, "odds_raw": "-137"}],
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.62, _by_line(over, under))
+    assert pillar.evidence["best_odds"] == -137
+    assert pillar.status == ESTIMATED
+    assert any("DFS pick'em" in note for note in pillar.notes)
+    assert _best_book(over) == "Prize Picks"
+
+
+def test_a_regulated_book_with_no_usable_odds_still_earns_the_dfs_cap():
+    """DraftKings quoted but priceless: the pick'em fallback must stay capped."""
+    over = _prop(
+        odds=-115,
+        implied=53.488,
+        books=[
+            {"book": "Underdog", "odds": -115, "odds_raw": "-115"},
+            {"book": "DraftKings", "odds": None, "odds_raw": ""},
+        ],
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.62, _by_line(over, under))
+    assert pillar.evidence["best_odds"] == -115
+    assert pillar.status == ESTIMATED
+    assert any("DFS pick'em" in note for note in pillar.notes)
+    assert _best_book(over) == "Underdog"
+
+
+def test_underdog_multiplier_never_becomes_the_priced_quote():
+    """``sportsbook_best_american`` excludes PrizePicks only.
+
+    A board quoting DraftKings, Underdog and PrizePicks must still be priced
+    and staked at the DraftKings quote; the Underdog multiplier is the highest
+    American number on it but is not a regulated price.
+    """
+    over = _prop(
+        odds=105,
+        implied=48.78,
+        books=[
+            {"book": "DraftKings", "odds": -115, "odds_raw": "-115"},
+            {"book": "Underdog", "odds": 105, "odds_raw": "+105"},
+            {"book": "PrizePicks", "odds": -100, "odds_raw": "-100"},
+        ],
+    )
+    under = _prop("UNDER", odds=-115, implied=53.488)
+    pillar = _price(over, 0.60, _by_line(over, under))
+    assert pillar.evidence["best_odds"] == -115
+    assert _best_book(over) == "DraftKings"
+    # Priced off a regulated quote, so the pick'em cap does not apply.
+    assert not any("DFS pick'em" in note for note in pillar.notes)
+
+
+def test_pickem_price_is_capped_even_when_a_regulated_book_is_quoted():
+    """The cap follows the quote that was used, not the board's book mix.
+
+    A regulated book with no parseable price leaves the pick'em multiplier
+    driving edge, EV and stake; that still has to carry the cap.
+    """
+    over = _prop(
+        odds=-100,
+        implied=50.0,
+        books=[
+            {"book": "DraftKings", "odds": None, "odds_raw": None},
+            {"book": "PrizePicks", "odds": -100, "odds_raw": "-100"},
+        ],
+    )
+    under = _prop("UNDER", odds=-110, implied=52.381)
+    pillar = _price(over, 0.62, _by_line(over, under))
+    assert pillar.evidence["best_odds"] == -100
+    assert pillar.status == ESTIMATED
+    assert any("DFS pick'em" in note for note in pillar.notes)
 
 
 def test_one_sided_price_is_estimated_not_verified():
@@ -725,6 +934,12 @@ def test_same_player_correlation_guard_caps_one_validated_pick_per_player():
     ]
     assert len(provisional_same) == 1
     assert "correlation:CORRELATED_SAME_PLAYER" in provisional_same[0]["gaps"]
+    # A correlation downgrade must clear BOTH stake fields. kelly_stake_fraction is
+    # the "what quarter-Kelly would have done" arm in outlier_nfl.trial_scorecard, and
+    # Kelly would have been held back by this same gate, so leaving it set would make
+    # the Kelly comparison count a pick nobody could bet.
+    assert provisional_same[0]["stake_fraction"] == 0.0
+    assert provisional_same[0]["kelly_stake_fraction"] == 0.0
     # The demoted pick was never sized, so neither stake survives the demotion.
     assert provisional_same[0]["stake_fraction"] == 0.0
     assert provisional_same[0]["kelly_stake_fraction"] == 0.0
@@ -982,3 +1197,224 @@ def test_publication_evidence_is_scoped_to_player_and_exact_price():
     assert _publication_evidence_holds(pick, evidence, decision) == "publication:EXACT_PRICE_UNVERIFIED"
     evidence["availability"].append({**active, "status": "inactive"})
     assert _publication_evidence_holds(pick, evidence, decision) == "publication:OFFICIAL_AVAILABILITY_UNVERIFIED"
+
+
+def test_same_team_rush_cannibalization_gate():
+    from outlier_nfl.snapshots import prop_key
+
+    rb1_over = _prop(player_name="RB One", player_id="p_rb1", team="PHI", market="RUSH_ATT", line=45.5, odds=-110, implied=52.381)
+    rb1_under = _prop("UNDER", player_name="RB One", player_id="p_rb1", team="PHI", market="RUSH_ATT", line=45.5, odds=-110, implied=52.381)
+    rb2_over = _prop(player_name="RB Two", player_id="p_rb2", team="PHI", market="RUSH_ATT", line=35.5, odds=-110, implied=52.381)
+    rb2_under = _prop("UNDER", player_name="RB Two", player_id="p_rb2", team="PHI", market="RUSH_ATT", line=35.5, odds=-110, implied=52.381)
+
+    ext = _external()
+    for e in ext:
+        if e.get("source") == "pbp":
+            e["rush_epa_per_play"] = 0.20 if e.get("team") == "DAL" else -0.10
+    for w in (1, 2, 3):
+        ext.append({"source": "ngs", "kind": "rushing", "week": w, "player": "RB One", "team": "PHI", "rush_attempts": 15})
+        ext.append({"source": "ngs", "kind": "rushing", "week": w, "player": "RB Two", "team": "PHI", "rush_attempts": 12})
+
+    usage = [
+        {"player": "RB One", "team": "PHI", "games": 3, "carry_share": 0.45, "carries_pg": 15.0, "target_share": 0.0, "targets_pg": 0.0},
+        {"player": "RB Two", "team": "PHI", "games": 3, "carry_share": 0.35, "carries_pg": 12.0, "target_share": 0.0, "targets_pg": 0.0},
+    ]
+
+    movement = {
+        prop_key(rb1_over): {
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 45.5,
+            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": 45.5, "last_odds": -110, "last_implied": 52.4,
+        },
+        prop_key(rb2_over): {
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": 35.5,
+            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": 35.5, "last_odds": -110, "last_implied": 52.4,
+        },
+    }
+
+    payload = build_best_bets(_inputs(props=[rb1_over, rb1_under, rb2_over, rb2_under], movement=movement, external_metrics=ext, usage_players=usage))
+    overs = [p for p in payload["picks"] if p["position"] == "OVER"]
+    validated = [p for p in overs if p["verdict"] == VALIDATED]
+    provisional = [p for p in overs if p["verdict"] == PROVISIONAL]
+
+    assert len(validated) == 1
+    assert len(provisional) == 1
+    assert "correlation:CANNIBALIZED_SAME_TEAM_RUSH_OVER" in provisional[0]["gaps"]
+    assert provisional[0]["stake_fraction"] == 0.0
+
+
+def test_heavy_favorite_spread_exclusion_filter_rule_043():
+    """RULE-NFL-043: Heavy favorite spreads <= -8.5 must be quarantined to PROVISIONAL."""
+    from outlier_nfl.best_bets import build_best_bets, PROVISIONAL, prop_key
+    
+    spread_pick = _prop(
+        player_name="Houston Texans",
+        market="SPREAD",
+        line=-10.5,
+        position="AWAY",
+        best_odds=-110,
+        team="HOU",
+        event_id="evt-hou-nyg",
+        l5=1.0,
+        l10=0.9,
+    )
+    opposite_pick = _prop(
+        player_name="Houston Texans",
+        market="SPREAD",
+        line=-10.5,
+        position="HOME",
+        best_odds=-110,
+        team="HOU",
+        event_id="evt-hou-nyg",
+        l5=0.0,
+        l10=0.1,
+    )
+    
+    movement = {
+        prop_key(spread_pick): {
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": -10.5,
+            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": -10.5, "last_odds": -110, "last_implied": 52.4,
+        },
+        prop_key(opposite_pick): {
+            "snapshots": 2, "open_taken_at": "2026-09-29T14:00:00Z", "open_line": -10.5,
+            "open_odds": -110, "open_implied": 52.4, "last_taken_at": "2026-10-04T14:30:00Z",
+            "last_line": -10.5, "last_odds": -110, "last_implied": 52.4,
+        },
+    }
+    
+    payload = build_best_bets(_inputs(props=[spread_pick, opposite_pick], movement=movement))
+    spreads = [p for p in payload["picks"] if str(p.get("market")).upper() == "SPREAD"]
+    assert len(spreads) >= 1
+    # Check that any -10.5 spread is never VALIDATED
+    for s in spreads:
+        if float(s.get("line") or 0) <= -8.5:
+            assert s["verdict"] == PROVISIONAL
+            assert s["stake_fraction"] == 0.0
+            assert "market:HEAVY_FAVORITE_SPREAD_EXCLUDED" in s["gaps"]
+
+
+def test_r_prop_01_bans_underdog_qb_pass_comp_and_att_under():
+    """R-PROP-01: Ban PASS_COMP UNDER and PASS_ATT UNDER on +6.0+ underdogs and in SHOOTOUT scripts."""
+    qb_comp_under = _prop(
+        "UNDER",
+        player_name="Aaron Rodgers",
+        player_id="p_ar",
+        team="PIT",
+        opponent="TB",
+        market="PASS_COMP",
+        line=20.5,
+        odds=-110,
+        implied=52.381,
+        l5_hit_rate=0.80,
+        l10_hit_rate=0.80,
+        season_hit_rate=0.75,
+    )
+    scripts = [{
+        "event_id": "E1",
+        "home_team": "TB",
+        "away_team": "PIT",
+        "home_spread": -7.5,  # PIT is +7.5 underdog (>= +6.0)
+        "total": 44.5,
+        "script_type": "COMPETITIVE",
+        "prop_signals": [],
+    }]
+    payload = build_best_bets(_inputs(props=[qb_comp_under], scripts=scripts))
+    pick = _pick(payload, "UNDER")
+    assert pick["pillars"]["matchup"]["status"] == CONTRADICTS
+    assert pick["pillars"]["matchup"]["evidence"]["underdog_pass_under_ban"] is True
+    assert pick["verdict"] == REJECTED
+
+
+def test_r_prop_02_requires_65_pct_carry_share_for_underdog_rb_rush_att_over():
+    """R-PROP-02: Require >= 65% carry share before recommending RUSH_ATT OVER on +4.5+ underdogs."""
+    rb_att_over = _prop(
+        "OVER",
+        player_name="Tony Pollard",
+        player_id="p_tp",
+        team="TEN",
+        opponent="IND",
+        market="RUSH_ATT",
+        line=14.5,
+        odds=-110,
+        implied=52.381,
+        l5_hit_rate=0.80,
+        l10_hit_rate=0.80,
+        season_hit_rate=0.75,
+    )
+    scripts = [{
+        "event_id": "E1",
+        "home_team": "IND",
+        "away_team": "TEN",
+        "home_spread": -6.5,  # TEN is +6.5 road underdog (>= +4.5)
+        "total": 43.5,
+        "script_type": "FRONT_RUNNER_GRIND",
+        "prop_signals": [],
+    }]
+    usage = [{
+        "player": "Tony Pollard",
+        "team": "TEN",
+        "games": 5,
+        "target_share": 0.10,
+        "carry_share": 0.54,  # < 0.65 threshold
+        "targets_pg": 3.5,
+        "carries_pg": 14.0,
+    }]
+    payload = build_best_bets(_inputs(props=[rb_att_over], scripts=scripts, usage_players=usage))
+    pick = _pick(payload, "OVER")
+    assert pick["pillars"]["opportunity"]["status"] == CONTRADICTS
+    assert pick["pillars"]["opportunity"]["evidence"]["underdog_rb_carry_share_gate"] == "REJECTED_COMMITTEE"
+    assert pick["verdict"] == REJECTED
+
+
+def test_r_prop_04_weather_wind_blocks_long_rec_over_despite_80_pct_hit_rate():
+    """R-PROP-04 / REMOVE #2: Never override active WEATHER_WIND with raw 80% L5/L10 hit rates."""
+    long_rec = _prop(
+        "OVER",
+        player_name="Ryan Flournoy",
+        player_id="p_rf",
+        team="DAL",
+        opponent="PHI",
+        market="LONG_REC",
+        line=16.5,
+        odds=-110,
+        implied=52.381,
+        l5_hit_rate=0.80,
+        l10_hit_rate=0.80,
+        season_hit_rate=0.75,
+    )
+    windy = [{
+        "event_id": "E1",
+        "venue": "outdoor",
+        "wind_mph": 15.0,
+        "pass_adjustment": -0.06,
+        "tags": ["WEATHER_WIND"],
+        "forecast_status": "ok",
+        "venue_source": "schedule",
+        "hours_in_window": 4,
+    }]
+    payload = build_best_bets(_inputs(props=[long_rec], weather=windy))
+    pick = _pick(payload, "OVER")
+    assert pick["pillars"]["injury_weather"]["status"] == CONTRADICTS
+    assert pick["pillars"]["injury_weather"]["evidence"]["injury_confidence_gate"] == "CONTRADICTS_WEATHER_WIND"
+    assert pick["verdict"] == REJECTED
+
+
+def test_r_prop_05_alpha_wr1_script_proof_requires_28_pct_target_share():
+    """R-PROP-05: Raise ALPHA_WR1_SCRIPT_PROOF threshold to >= 28% target share."""
+    # Default _inputs uses A.J. Brown with target_share=0.27 (< 0.28)
+    pick_27 = _pick(build_best_bets(_inputs()), "OVER")
+    assert pick_27["pillars"]["opportunity"]["evidence"]["alpha_wr1_script_proof"] is False
+
+    usage_30 = [{
+        "player": "A.J. Brown",
+        "team": "PHI",
+        "games": 3,
+        "target_share": 0.30,
+        "carry_share": 0.0,
+        "targets_pg": 9.5,
+        "carries_pg": 0.0,
+    }]
+    pick_30 = _pick(build_best_bets(_inputs(usage_players=usage_30)), "OVER")
+    assert pick_30["pillars"]["opportunity"]["evidence"]["alpha_wr1_script_proof"] is True

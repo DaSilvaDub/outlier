@@ -472,10 +472,10 @@ def test_two_rebuilds_of_the_same_slate_are_byte_identical(archived):
     manifest's artifact sha256s of the files that embed that id. With a real clock,
     created_utc, updated_at, timestamp_utc and run_started_utc differ too."""
     nfl, _ = archived
-    rb.rebuild_slate(nfl, SLATE, rebuild_id="r1", clock=lambda: NOW)
-    rb.rebuild_slate(nfl, SLATE, rebuild_id="r2", clock=lambda: NOW)
-    a = _normalized_tree(nfl / "versions" / "r1")
-    b = _normalized_tree(nfl / "versions" / "r2")
+    rb.rebuild_slate(nfl, SLATE, rebuild_id="rebuild-aaa", clock=lambda: NOW)
+    rb.rebuild_slate(nfl, SLATE, rebuild_id="rebuild-bbb", clock=lambda: NOW)
+    a = _normalized_tree(nfl / "versions" / "rebuild-aaa")
+    b = _normalized_tree(nfl / "versions" / "rebuild-bbb")
     assert a.keys() == b.keys()
     assert [k for k in a if a[k] != b[k]] == []
 
@@ -522,12 +522,12 @@ def _archived_tape(nfl: Path) -> Path:
 def test_archived_tape_with_mtime_reset_is_accepted_and_byte_identical(archived):
     nfl, _ = archived
     _set_mtime_now(_archived_tape(nfl))
-    m1 = rb.rebuild_slate(nfl, SLATE, rebuild_id="r1", clock=lambda: NOW)
+    m1 = rb.rebuild_slate(nfl, SLATE, rebuild_id="rebuild-aaa", clock=lambda: NOW)
     _set_mtime_now(_archived_tape(nfl))
-    m2 = rb.rebuild_slate(nfl, SLATE, rebuild_id="r2", clock=lambda: NOW)
+    m2 = rb.rebuild_slate(nfl, SLATE, rebuild_id="rebuild-bbb", clock=lambda: NOW)
     assert _tape_source(nfl, m1)["status"] == _tape_source(nfl, m2)["status"] == "AVAILABLE"
-    a = _normalized_tree(nfl / "versions" / "r1")
-    b = _normalized_tree(nfl / "versions" / "r2")
+    a = _normalized_tree(nfl / "versions" / "rebuild-aaa")
+    b = _normalized_tree(nfl / "versions" / "rebuild-bbb")
     assert [k for k in a if a[k] != b[k]] == []
 
 

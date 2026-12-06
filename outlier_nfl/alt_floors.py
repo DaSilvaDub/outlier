@@ -53,6 +53,11 @@ MAX_STRAIGHT_ODDS: int = -250
 PLAY_TYPE_STRAIGHT = "STRAIGHT"
 PLAY_TYPE_PARLAY = "PARLAY_ONLY"
 
+# Hard Rock Alternate Floor Filter (R-ALT-01): require L5 >= 80% and L10 >= 70%
+# minimum hit-rate convergence so 20%-60% L5 candidates are never ranked.
+MIN_FLOOR_L5_HIT_RATE: float = 0.80
+MIN_FLOOR_L10_HIT_RATE: float = 0.70
+
 DEFAULT_MIN_LINES: dict[str, float] = {
     "PASS_YDS": 149.5,
     "RUSH_YDS": 34.5,
@@ -193,6 +198,13 @@ def floor_inventory_reason(
     sportsbook, an event id plus a resolved team, a kickoff still ahead of
     ``as_of_utc``, and (when required) an admitted injury report that does not
     list the player.
+
+    The inactive join is keyed on ``tape_nflverse._name_key``, the same
+    normalizer every other inactive filter in the repo uses. ``inactive_by_team``
+    carries nflverse ``full_name`` (via ``tape.injury_report()``) while the prop
+    row carries the feed's spelling, and the two disagree on suffixes and
+    punctuation ("Kenneth Walker III" vs "Kenneth Walker"); a suffix-blind key
+    let a player ruled out stay executable.
     """
     if odds is None:
         return "no_quote"
@@ -215,6 +227,18 @@ def floor_inventory_reason(
     out = {_name_key(n) for n in (inactive_by_team or {}).get(team, [])}
     if _name_key(row.get("player_name")) in out:
         return "inactive_player"
+    l5_raw = row.get("l5_hit_rate")
+    l10_raw = row.get("l10_hit_rate")
+    if l5_raw is not None and l10_raw is not None:
+        try:
+            l5_val = float(l5_raw or 0.0)
+            l10_val = float(l10_raw or 0.0)
+        except (TypeError, ValueError):
+            return "insufficient_hit_rate"
+        l5_norm = l5_val / 100.0 if l5_val > 1.0 else l5_val
+        l10_norm = l10_val / 100.0 if l10_val > 1.0 else l10_val
+        if l5_norm < MIN_FLOOR_L5_HIT_RATE or l10_norm < MIN_FLOOR_L10_HIT_RATE:
+            return "insufficient_hit_rate"
     return None
 
 
@@ -273,7 +297,10 @@ def discover_alt_floor_candidates(
     thresholds = min_lines or DEFAULT_MIN_LINES
     # A supplied (even empty) starter set restricts PASS_YDS: no evidenced
     # starter means no QB floor (F18). None keeps the unrestricted default.
-    active_qbs = set(starting_qbs) if starting_qbs is not None else None
+    # Keyed on _name_key: the starter names come from the tape's depth-chart
+    # roles (nflverse), the prop names from the feed, and the two disagree on
+    # suffixes and punctuation ("Michael Penix" vs "Michael Penix Jr.").
+    active_qbs = {_name_key(q) for q in starting_qbs} if starting_qbs is not None else None
 
     # 1. Build consensus map if not passed
     # A supplied map is keyed (player_name, market); a built one by event+player.
@@ -307,7 +334,7 @@ def discover_alt_floor_candidates(
             continue
 
         # In PASS_YDS, restrict to starting QBs if index is provided
-        if mkt == "PASS_YDS" and active_qbs is not None and player not in active_qbs:
+        if mkt == "PASS_YDS" and active_qbs is not None and _name_key(player) not in active_qbs:
             continue
 
         try:
@@ -355,6 +382,15 @@ def discover_alt_floor_candidates(
         season = coerce_float(row.get("season_hit_rate"))
         if reason is None and (l5 is None or l10 is None or season is None):
             reason = "unknown_hit_rate"
+        l5_norm = l5 / 100.0 if l5 is not None and l5 > 1.0 else l5
+        l10_norm = l10 / 100.0 if l10 is not None and l10 > 1.0 else l10
+        if (
+            reason is None
+            and l5_norm is not None
+            and l10_norm is not None
+            and (l5_norm < MIN_FLOOR_L5_HIT_RATE or l10_norm < MIN_FLOOR_L10_HIT_RATE)
+        ):
+            reason = "insufficient_hit_rate"
         # No quote is no price evidence: never an invented 0.50 (F23).
         implied_pct = american_to_implied_probability(b_odds) if b_odds is not None else None
         implied_p = None if implied_pct is None else implied_pct / 100.0

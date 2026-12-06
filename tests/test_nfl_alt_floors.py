@@ -841,17 +841,16 @@ def test_one_missing_hit_rate_keeps_the_floor_out_of_the_pool(missing):
     assert master == [] and all(not rows for rows in top3.values())
 
 
-def test_explicit_zero_hit_rate_stays_ranked():
-    """A real 0.0 hit rate is known. It is not the same as an omitted rate."""
-    found, _top3, master, inventory = _kc_rush_scan(
+def test_explicit_zero_hit_rate_is_known_but_below_the_floor():
+    """A real 0.0 hit rate is known (kept as 0.0, never None); R-ALT-01 then keeps it unranked."""
+    found, top3, master, inventory = _kc_rush_scan(
         {"l5_hit_rate": 0.0, "l10_hit_rate": 0.0, "season_hit_rate": 0.0}
     )
-    assert found.actionable is True
-    assert found.inventory_reason is None
+    assert found.actionable is False
+    assert found.inventory_reason == "insufficient_hit_rate"
     assert (found.l5_hit_rate, found.l10_hit_rate, found.season_hit_rate) == (0.0, 0.0, 0.0)
-    assert found.confidence_score == 0.1009
-    assert [p.player_name for p in master] == ["Kenneth Walker III"]
-    assert inventory == []
+    assert master == [] and all(not rows for rows in top3.values())
+    assert [(i.player_name, i.actionable) for i in inventory] == [("Kenneth Walker III", False)]
 
 
 def test_alt_floor_implied_probability_is_stored_as_percent():
@@ -867,3 +866,88 @@ def test_alt_floor_implied_probability_is_stored_as_percent():
     assert f"Implied: {stored:.1f}%" in md
     expected = round(0.35 + 0.30 + 0.15 + (30 / 70.5) * 0.10 + (stored / 100.0) * 0.10, 4)
     assert found.confidence_score == expected
+
+
+# --- the inactive and starter joins key on the shared name normalizer ---
+
+
+def test_inactive_join_matches_across_a_name_suffix():
+    """``inactive_by_team`` is nflverse ``full_name``; the prop row is the feed's spelling.
+
+    The two disagree on suffixes ("Kenneth Walker III" vs "Kenneth Walker"), so a
+    suffix-blind key left a player ruled out executable and published him with a line.
+    """
+    props = _snap._floor_pair(player="Kenneth Walker", player_id="00-WALKER")
+    _top3, master, [inv] = _scan(props, inactive_by_team={"BAL": ["Kenneth Walker III"]})
+    assert master == []
+    assert (inv.player_name, inv.inventory_reason) == ("Kenneth Walker", "inactive_player")
+
+
+@pytest.mark.parametrize("feed,nflverse", [
+    ("Kenneth Walker", "Kenneth Walker III"),
+    ("Kenneth Walker III", "Kenneth Walker"),
+    ("Michael Penix", "Michael Penix Jr."),
+    ("AJ Brown", "A.J. Brown"),
+    ("Amon-Ra St. Brown", "Amon-Ra St Brown"),
+])
+def test_floor_inventory_reason_is_suffix_and_punctuation_insensitive(feed, nflverse):
+    from outlier_nfl.alt_floors import floor_inventory_reason
+
+    row = {"team": "BAL", "event_id": "e1", "player_name": feed}
+    assert floor_inventory_reason(
+        row, book="HARDROCK", odds=-400, target_book="HARDROCK",
+        inactive_by_team={"BAL": [nflverse]}, require_injury_evidence=True,
+    ) == "inactive_player"
+
+
+def test_an_active_namesake_is_not_dropped_by_the_normalized_join():
+    """Normalizing must not over-match: a different player stays executable."""
+    from outlier_nfl.alt_floors import floor_inventory_reason
+
+    row = {"team": "BAL", "event_id": "e1", "player_name": "Derrick Henry"}
+    assert floor_inventory_reason(
+        row, book="HARDROCK", odds=-400, target_book="HARDROCK",
+        inactive_by_team={"BAL": ["Kenneth Walker III"]}, require_injury_evidence=True,
+    ) is None
+
+
+def test_evidenced_starter_gate_matches_a_suffixed_qb_name():
+    """F18: the starter set comes from the tape's depth-chart roles (nflverse).
+
+    A raw-string gate dropped every PASS_YDS floor for a QB the feed spells
+    without the suffix the depth chart carries.
+    """
+    base = {"player_name": "Michael Penix", "team": "ATL", "opponent": "BAL",
+            "matchup": "BAL @ ATL", "market": "PASS_YDS", "position": "OVER",
+            "scope": "full_game", "l10_hit_rate": 0.9, "l5_hit_rate": 0.9,
+            "season_hit_rate": 0.9}
+    props = [{**base, "line": 250.5, "is_consensus_line": True,
+              "books": [{"book": "FANDUEL", "odds": -110}]},
+             {**base, "line": 200.5, "is_consensus_line": False,
+              "books": [{"book": "HARDROCK", "odds": -200}]}]
+    assert len(discover_alt_floor_candidates(
+        props, starting_qbs={"Michael Penix Jr."}).get("PASS_YDS", [])) == 1
+    # A genuinely benched QB is still excluded.
+    assert discover_alt_floor_candidates(
+        props, starting_qbs={"Kirk Cousins"}).get("PASS_YDS", []) == []
+
+
+def test_r_alt_01_rejects_low_l5_or_l10_hit_rate_from_actionable_ranking():
+    """R-ALT-01: enforce strict L5 >= 80% and L10 >= 70% minimum in alt_floors."""
+    low_l5_props = _snap._floor_pair()
+    low_l5_props[1]["l5_hit_rate"] = 0.40
+    top3, master, inventory = _scan(low_l5_props)
+    assert master == []
+    assert top3["RUSH_YDS"] == []
+    assert len(inventory) == 1
+    assert inventory[0].inventory_reason == "insufficient_hit_rate"
+    assert inventory[0].actionable is False
+
+    low_l10_props = _snap._floor_pair()
+    low_l10_props[1]["l10_hit_rate"] = 0.60
+    top3_b, master_b, inventory_b = _scan(low_l10_props)
+    assert master_b == []
+    assert top3_b["RUSH_YDS"] == []
+    assert len(inventory_b) == 1
+    assert inventory_b[0].inventory_reason == "insufficient_hit_rate"
+    assert inventory_b[0].actionable is False
