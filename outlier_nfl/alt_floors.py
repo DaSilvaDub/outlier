@@ -62,9 +62,9 @@ MIN_FLOOR_L5_HIT_RATE: float = 0.80
 MIN_FLOOR_L10_HIT_RATE: float = 0.70
 
 DEFAULT_MIN_LINES: dict[str, float] = {
-    "PASS_YDS": 149.5,
-    "RUSH_YDS": 34.5,
-    "REC_YDS": 34.5,
+    "PASS_YDS": 124.5,
+    "RUSH_YDS": 19.5,
+    "REC_YDS": 19.5,
 }
 
 MARKET_LABELS: dict[str, str] = {
@@ -202,7 +202,8 @@ def _extract_book_quote(
 
 
 RETAIL_PREFERRED = (
-    "DRAFTKINGS", "FANDUEL", "BETMGM", "CAESARS", "FANATICS", "ESPNBET", "HARDROCK_R",
+    "DRAFTKINGS", "FANDUEL", "BETMGM", "CAESARS", "FANATICS",
+    "THESCOREBET", "ESPNBET", "BETRIVERS", "HARDROCK_R",
 )
 RETAIL_BOOKS = frozenset(compact_book(b) for b in RETAIL_PREFERRED)
 
