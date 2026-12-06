@@ -150,3 +150,13 @@ def test_malformed_player_evidence_and_status_json_stand_down(tmp_path):
     source.with_suffix(".status.json").write_text("[]")
     assert flt.filter_csv(source, source, registry_path=reg, now=NOW) == (1, 0, [])
     assert json.loads(source.with_suffix(".status.json").read_text())["status"] == "awaiting_availability"
+
+
+def test_name_suffix_and_punctuation_do_not_hide_a_ruled_out_player(tmp_path):
+    """The pack spells "Jaren Jackson Jr", the roster "Jaren Jackson Jr.": same player."""
+    source, reg = tmp_path / "pack.csv", tmp_path / "reg.json"
+    pack(source, ["Jaren Jackson Jr", "Healthy"])
+    registry(reg, [{"name": "Jaren Jackson Jr.", "game_availability": [report("OUT")]},
+                   {"name": "Healthy", "game_availability": [report("ACTIVE")]}])
+    assert flt.filter_csv(source, source, registry_path=reg, slate_date=DATE, now=NOW) == (
+        2, 1, ["Jaren Jackson Jr"])

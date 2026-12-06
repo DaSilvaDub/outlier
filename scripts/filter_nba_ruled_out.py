@@ -20,6 +20,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from outlier_nba.identity import name_key  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY_PATH = REPO_ROOT / "resources" / "nba_roster_registry.json"
 OUT = {"OUT", "INACTIVE", "SUSPENDED", "IR"}
@@ -47,7 +50,8 @@ def _load_registry(path: Path) -> dict:
 
 
 def _name(value: Any) -> str:
-    return " ".join(str(value or "").casefold().split())
+    """Shared player key: "Jaren Jackson Jr." and "Jaren Jackson Jr" are one player."""
+    return name_key(value)
 
 
 def _matchup(value: Any) -> str:
