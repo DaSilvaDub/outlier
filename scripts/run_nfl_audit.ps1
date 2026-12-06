@@ -70,7 +70,7 @@ try {
         $agentApi = "C:\Users\dasil\.gemini\antigravity\bin\agentapi.bat"
         if (Test-Path $agentApi) {
             Write-Output "[$(Get-Date -Format 'o')] Spawning Antigravity chat for NFL Postgame Audit..."
-            $chatPrompt = "The automated NFL Postgame Audit has completed for $Date and auto-corrected model directives.`n`nPlease read the latest audit in reports/NFL/ and present the Scorecard, Playbook updates, and Hardwired Directives summary directly in this chat."
+            $chatPrompt = "The automated NFL Postgame Audit has completed for $Date and auto-corrected model directives.`n`nPlease read the latest audit in $env:OUTLIER_NFL_REPORTS_DIR (falling back to reports/NFL for older slates) and present the Scorecard, Playbook updates, and Hardwired Directives summary directly in this chat."
             & $agentApi new-conversation --title="NFL Postgame Audit & Auto-Correction - $Date" -- $chatPrompt
         }
     }
