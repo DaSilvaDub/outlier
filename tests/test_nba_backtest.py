@@ -348,3 +348,25 @@ def test_pace_component_is_not_counted_twice_in_the_simulated_total() -> None:
         tracker.sigma_p, tracker.sigma_e, tracker.rho, tracker.beta_pe
     ) == pytest.approx(total_sd(sp, se, 0.0, beta), rel=0.03)
     assert truth.std() > 0  # the generating process itself has the spread being matched
+
+
+def test_exported_rho_stays_inside_the_interval_simulate_accepts() -> None:
+    from outlier_nba.ratings.model import NoiseTracker
+    from outlier_nba.sim.engine import SimParams, simulate
+
+    empty = NoiseTracker()
+    assert empty.n == 0
+    assert empty.sigma_e == 0.0
+
+    opposed = NoiseTracker()
+    opposed.update(1.0, -1.0, 0.0, 0.0, 0.0, 0.0, False)
+    opposed.update(2.0, -2.0, 0.0, 0.0, 0.0, 0.0, False)
+    assert -0.999 <= opposed.rho <= 0.999 and abs(opposed.rho) < 1
+    simulate(
+        SimParams.single(
+            log_poss=np.log(99.0), sigma_p=0.05, e_home=114.0, e_away=112.0,
+            sigma_e=opposed.sigma_e, rho=opposed.rho, ot_ratio=1.0,
+        ),
+        100,
+        np.random.default_rng(0),
+    )  # fmt: skip
