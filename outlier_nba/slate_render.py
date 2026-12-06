@@ -268,7 +268,7 @@ def _section_e(r: SlateResult) -> list[str]:
         else:
             out.append(f"| {label} | no pre-tip line | — | — | — | no data |")
     out += [
-        "| Player props / alt ladders | **not modeled** | — | — | — | no data |\n",
+        "| Player props / alt ladders | research only | — | — | — | unpriced |\n",
     ]
     return out
 
@@ -386,6 +386,9 @@ def render_markdown(r: SlateResult) -> str:
         _section_i(r, bets),
     ):  # fmt: skip
         lines += part
+    from outlier_nba.player_model import render_players
+
+    lines.extend(render_players(r.player_report))
     return "\n".join(lines) + "\n"
 
 

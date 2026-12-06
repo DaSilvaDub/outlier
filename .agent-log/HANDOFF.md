@@ -9027,3 +9027,13 @@ this sandbox cannot import.
 - Files touched are outlier_nfl/best_bets.py and tests/test_nfl_best_bets.py.
 - Verified 106 focused tests, Ruff, and the December 3 Chiefs at Rams card re-render against the frozen manifest. The archived run shows zero validated picks and zero stake.
 - Next steps are PR review and merge. Independently confirm a game-day capture with both official availability attestations and exact sportsbook quote rechecks if validating publication coverage.
+
+# NBA player projection handoff
+
+Implementation commit d3c2498accd92b6fb0aba399c5c7834adc172b96.
+
+Changed NBA slate reporting, ESPN player history, CTG view ingestion, and focused tests. See docs/nba/ctg-views.md for rollout.
+
+After merge, backfill the scheduler's ESPN cache and refresh the CTG lineup export to populate current lineup coverage. The model stays in research mode.
+
+Draft PR https://github.com/DaSilvaDub/outlier/pull/470

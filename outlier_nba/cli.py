@@ -414,6 +414,16 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         or slate_teams <= set(injury_receipt["answered"]),
         ctg_impact=ctg_impact,
     )
+    from dataclasses import replace
+
+    from outlier_nba.player_model import build_player_report
+
+    try:
+        players = build_player_report(result, args.cache_dir or espn.default_cache_dir())
+    except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
+        print(f"Player projections unavailable: {exc}", file=sys.stderr)
+        players = {"status": "unavailable", "rows": [], "error": type(exc).__name__}
+    result = replace(result, player_report=players)
     report, data = slate_report.write_outputs(result, out_dir)
     for name, payload in (
         ("espn_scoreboard", board),

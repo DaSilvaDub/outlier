@@ -318,9 +318,10 @@ class EspnCache:
         return self._get("summary", game_id)
 
     def put_summary(self, game_id: str, payload: Mapping[str, Any]) -> None:
-        """Keep only the team box score: the full payload carries ~500 plays per game."""
+        """Retain team and individual boxes while dropping ~500 plays per game."""
+        box = payload.get("boxscore") or {}
         keep = {
-            "boxscore": {"teams": (payload.get("boxscore") or {}).get("teams") or []},
+            "boxscore": {"teams": box.get("teams") or [], "players": box.get("players") or []},
             "header": {"id": (payload.get("header") or {}).get("id")},
         }
         self._put("summary", game_id, keep)
