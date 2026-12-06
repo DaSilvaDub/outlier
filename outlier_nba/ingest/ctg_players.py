@@ -107,12 +107,15 @@ def _weight(row: PlayerRow) -> float:
     return row.usage * row.mpg / _FLOOR_MINUTES
 
 
-def usage_shift(rows: list[PlayerRow], absent: dict[str, float]) -> UsageShift:
+def usage_shift(rows: list[PlayerRow], absent: dict[str, float]) -> UsageShift | None:
     """Freed team possession share and how active players absorb it.
 
     ``absent`` maps a name key to the weight of his absence (1.0 ruled out, 0.5 doubtful-ish).
     The freed share is split among the *other* players in proportion to their own share.
+    ``None`` when every absent player is missing from the table.
     """
+    if absent and not any(r.key in absent for r in rows):
+        return None
     freed = sum(_weight(r) * absent[r.key] for r in rows if r.key in absent)
     active = [r for r in rows if r.key not in absent]
     total = sum(_weight(r) for r in active)
