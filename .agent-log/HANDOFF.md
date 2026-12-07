@@ -1,3 +1,18 @@
+# HANDOFF - 2026-12-06 (Gemini, NBA Bet Card & Huber IRLS Pace)
+
+1. **Last Commit SHA:** `e0d1e16` (branch `feat/nba-bet-card-analysis`, PR [#481](https://github.com/DaSilvaDub/outlier/pull/481))
+2. **Files Touched:**
+   - `outlier_nba/slate_render.py` (`_bet_card_rationale` in `_section_g` for Official NBA Daily Bet Card circumstantial analysis)
+   - `tests/test_nba_slate_report.py` (48 passed)
+   - `outlier_nba/pace.py` (Huber IRLS outlier downweighting in `fit_pace()`)
+   - `tests/test_nba_pace.py` (42 passed across pace/ratings/backtest)
+3. **Next Steps:**
+   - Review and merge PR #481 (`feat/nba-bet-card-analysis` -> `master`).
+   - Run `python -m outlier_nba.cli backtest --sbro --no-tune` against closing lines to evaluate Huber `k=2.0` vs `1.5`.
+   - Settle `2026-12-06` NBA results after `SAC@DEN` concludes.
+
+---
+
 # HANDOFF - 2026-12-06 (Claude, scheduled daily debug review)
 
 **Scope**: read-only code-health pass over the 75 commits that landed on `master` today

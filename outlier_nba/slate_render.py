@@ -289,6 +289,83 @@ def _section_f(r: SlateResult, bets: list[Candidate]) -> list[str]:
     return [*out, "\nFull per-outcome gate codes are in Section C.\n"]
 
 
+def _bet_card_rationale(r: SlateResult, b: Candidate, g: GameProjection) -> list[str]:
+    """Explain why a qualified Bet Card pick makes sense under current matchup circumstances."""
+    away_r = r.ratings.get(g.away, {})
+    home_r = r.ratings.get(g.home, {})
+    has_ratings = bool(away_r and home_r)
+    rating_note = (
+        f" Ratings context: {g.away} (Off {away_r['off_per100']:+.1f}, Def {away_r['def_per100']:+.1f}, "
+        f"Net {away_r['net_per100']:+.1f}, Elo {away_r['elo']:.0f}) vs {g.home} "
+        f"(Off {home_r['off_per100']:+.1f}, Def {home_r['def_per100']:+.1f}, "
+        f"Net {home_r['net_per100']:+.1f}, Elo {home_r['elo']:.0f}) across ~{g.poss:.1f} projected possessions."
+        if has_ratings
+        else f" Projected pace: ~{g.poss:.1f} possessions."
+    )
+
+    if b.market == "TEAM_TOTAL":
+        proj_team_pts = g.home_pts if b.team == g.home else g.away_pts
+        opp = g.away if b.team == g.home else g.home
+        line_val = b.line if b.line is not None else 0.0
+        gap_pts = proj_team_pts - line_val
+        dir_word = "above" if b.side == "OVER" else "below"
+        opp_def_note = ""
+        opp_r = r.ratings.get(opp, {})
+        team_r = r.ratings.get(b.team, {})
+        if opp_r and team_r:
+            opp_def_note = (
+                f" ({b.team} Off {team_r['off_per100']:+.1f} vs {opp} Def {opp_r['def_per100']:+.1f})"
+            )
+        thesis = (
+            f"Model projects {b.team} at {proj_team_pts:.1f} pts ({gap_pts:+.1f} pts vs the {line_val:g} "
+            f"line{opp_def_note}), supporting the {b.side} at {_pp(b.p_win)} win probability "
+            f"(fair {b.fair_odds} vs posted {b.odds:+d})."
+        )
+    elif b.market == "TOTAL":
+        line_val = b.line if b.line is not None else 0.0
+        gap_pts = g.total_mean - line_val
+        thesis = (
+            f"Combined projection is {g.total_mean:.1f} pts (80% range {g.total_p10:.0f}–{g.total_p90:.0f}, "
+            f"{gap_pts:+.1f} pts vs {line_val:g}), giving {b.side} {_pp(b.p_win)} win probability "
+            f"(fair {b.fair_odds} vs posted {b.odds:+d})."
+        )
+    elif b.market == "SPREAD":
+        line_val = b.line if b.line is not None else 0.0
+        spr_edge = g.margin_mean + line_val
+        thesis = (
+            f"Model projects {g.home} margin at {g.margin_mean:+.1f} ({spr_edge:+.1f} pts vs home line "
+            f"{line_val:+g}), backing {b.team} at {_pp(b.p_model)} non-push cover probability "
+            f"(fair {b.fair_odds} vs posted {b.odds:+d})."
+        )
+    else:  # ML
+        thesis = (
+            f"Model gives {b.team} {_pp(b.p_model)} win probability (projected {g.away} {g.away_pts:.1f} – "
+            f"{g.home} {g.home_pts:.1f}; OT {_pp(g.p_ot)}) vs market-implied {_pp(b.p_market)}, "
+            f"making {b.odds:+d} value against fair {b.fair_odds}."
+        )
+
+    inj = [*g.injuries_home, *g.injuries_away]
+    inj_note = (
+        "; ".join(f"{n.player} ({n.status})" for n in inj)
+        if inj
+        else ("none listed" if r.injuries_verified else "injury feed unavailable")
+    )
+    anchor_note = (
+        "Confirmed positive when market-anchored"
+        if b.edge_blend > 0
+        else f"Model-only edge ({_pct(b.edge)} raw, {_pct(b.edge_stress)} stressed); turns {_pct(b.edge_blend)} when market-anchored, so treat as a shadow lean"
+    )
+    kill_note = (
+        f" Kill line: {b.breakeven:+g}; pass worse than {b.fair_odds}."
+        if b.breakeven is not None
+        else f" Pass if price moves worse than {b.fair_odds}."
+    )
+    return [
+        f"- **{b.game} — {_sel(b)} ({b.odds:+d}, {b.units:.1f}u):** {thesis}{rating_note} "
+        f"Injuries: {inj_note}. {anchor_note}.{kill_note}"
+    ]
+
+
 def _section_g(r: SlateResult, bets: list[Candidate]) -> list[str]:
     games = {p.event_id: p for p in r.projections}
     out = ["## G. Official NBA Daily Bet Card\n"]
@@ -307,6 +384,9 @@ def _section_g(r: SlateResult, bets: list[Candidate]) -> list[str]:
             f"| {b.game} **{_sel(b)}** | {odds_cell} | {b.units:.1f}u | {_pct(b.edge)} | "
             f"{_pct(b.edge_blend)} | {status} |"
         )
+    out.append("\n### Why These Picks Make Sense (Circumstantial Analysis)\n")
+    for b in bets:
+        out.extend(_bet_card_rationale(r, b, games[b.event_id]))
     weak = [b for b in bets if b.edge_blend <= 0]
     if weak:
         out.append(
