@@ -419,7 +419,11 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     from outlier_nba.player_model import build_player_report
 
     try:
-        players = build_player_report(result, args.cache_dir or espn.default_cache_dir())
+        players = build_player_report(
+            result,
+            args.cache_dir or espn.default_cache_dir(),
+            outlier_props=price_audit,
+        )
     except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
         print(f"Player projections unavailable: {exc}", file=sys.stderr)
         players = {"status": "unavailable", "rows": [], "error": type(exc).__name__}
