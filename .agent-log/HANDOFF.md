@@ -1,3 +1,98 @@
+# HANDOFF - 2026-12-07 (Claude, scheduled daily debug review)
+
+**Scope**: code-health pass over everything that landed on `master` since the last review
+(`6cc1dd1..e98ea76`, 66 files, +10403/-161) - the NFL alternate-floor "quoted research"
+rework + shadow calibration (#478), the audit remediation/quarantine scripts, the new
+`pr-automerge` workflow (#480), and the NBA Bet Card / Huber IRLS / L5-CTG work (#481, #482).
+No reasoning models, desk runners or provider calls (house rule). Nothing written to
+`calibration/` or `data/`.
+
+1. **Checks run** (cloud sandbox; `structlog`, SQLAlchemy and the provider SDKs had to be
+   pip-installed into this container before collection would succeed):
+   - `pytest` on `e98ea76` - **4339 -> 4514 passed, 9 skipped** in 318s; after the fix below
+     **4515 passed, 9 skipped**. Tree clean afterwards.
+   - `pyright outlier_scrapers outlier_nfl outlier_nba` - **0 errors**, the 2 known
+     `reportMissingImports` warnings.
+   - `ruff` over the 37 changed `.py` files - 107 findings, all in the known repo-wide backlog
+     (ISC004/I001/BLE001/UP017). High-signal codes checked by hand; `best_bets._f`'s
+     `out == out` is the deliberate NaN idiom and the 3 `B023` in `quarantine_audit_outputs.walk`
+     are consumed inside the same loop iteration - both false positives here.
+
+2. **Fixed** (commit `5e2e537`, branch `claude/inspiring-fermat-w8vi4j`):
+   - `outlier_nba/player_model.py` `_l5_player_stats` printed the "Safest High-Prob Alt Combo"
+     line clamped up to 0.5 while always labelling it `(n/n L5)`. With a 0-production game in
+     the L5 window every candidate (`min - 0.5`) falls under 0.5, so the printed line sat
+     *above* the observed minimum and the report advertised `PRA 0.5+ (5/5 L5)` for a floor
+     only 4 of 5 games cleared. Now counts the games that actually clear the printed line;
+     regression test in `tests/test_nba_player_model.py`.
+   - `tests/test_nfl_matchup.py`: removed two byte-identical duplicate test definitions
+     (shadowing the originals at 797/811, ruff F811) and a duplicate `import pytest`.
+
+3. **Needs a human decision - the important one:**
+   **`pr-automerge` is live and its merges land on `master` with no CI.** PR #482 was merged by
+   `github-actions[bot]` at 05:41:28Z, so `vars.PR_AUTOMERGE_ENABLED` is `true` despite the
+   workflow comment saying it "Ships in DRY-RUN mode". Because the merge push is made with
+   `GITHUB_TOKEN`, GitHub does not trigger the `push`-triggered workflows: `e98ea76` (current
+   `master` HEAD) has **no** `Offline Pytest` and **no** `Static Type Checking` run, while every
+   human-merged commit before it (`cb4c718`, `58c2a52`, `f148383`, `96bfb04`, `094b541`,
+   `6cc1dd1`) has one. `scripts/pr_automerge.py` already documents this token behaviour for
+   branch *updates* but the same applies to the merge itself. Options: merge with
+   `AUTOMERGE_TOKEN`, or add a `workflow_dispatch`/`schedule` CI run against `master`.
+   (This review ran the full suite + pyright on `e98ea76` directly, so master is in fact
+   healthy today - the gap is structural.)
+
+   Two more in the same workflow:
+   - `pr-automerge.yml` `LIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.live || vars.PR_AUTOMERGE_ENABLED == 'true' }}`
+     - a `workflow_dispatch` with `live: false` yields `false || (vars == 'true')`, so an
+     explicit dry-run dispatch cannot override the repo variable.
+   - `load_prs` reads changed paths from `gh pr list --json files`, which GitHub caps at 100
+     files per PR. The protected-path gate (`calibration/`, `data/`, `.github/`) only sees
+     those first 100 entries, and this repo merges 142-file batches. Prefer
+     `gh api repos/{repo}/pulls/{n}/files --paginate`, or skip any PR whose file list hits the cap.
+
+4. **Open PR #483 is red**: `Static Type Checking` fails with 4 mypy `union-attr` errors in
+   `outlier_nba/surge_scanner.py:115,149,150,152`. These are narrowing limitations
+   (`item.get("player")` / `item.get("stats")` are called twice, so the `isinstance` guard does
+   not narrow the assigned value) rather than runtime bugs; assigning once into a local and
+   narrowing that will clear them. The automerge policy correctly refuses to merge it.
+
+5. **Carried over, still open**: `make typecheck` cannot run on Python >= 3.12 locally
+   (reconfirmed today: `numpy/__init__.pyi:737: Type statement is only supported in Python
+   3.12 and greater` against `[tool.mypy] python_version = "3.11"`); CI pins 3.11 and is fine.
+   The CRLF-vs-LF split in `outlier_nba/backtest_onoff.py`, `outlier_nba/cli.py` and 7 other
+   files is unchanged.
+
+6. **Low-severity, reported not fixed** (dead code the batch introduced):
+   `outlier_nfl/alt_floors.py` `_rate()` and `_hit_rate()` are now unreferenced;
+   `outlier_nba/slate_render.py:311` assigns `dir_word` and never uses it, so the TEAM_TOTAL
+   bet-card thesis lost its intended above/below wording; `outlier_nfl/matchup_rankings.py`
+   sets `self.defensive_out_by_team` twice (194 and 205); `outlier_nba/pace.py`'s Huber IRLS
+   evaluates `cutoff / resid` across the whole array inside `np.where`, so an exactly-zero
+   residual raises a numpy divide-by-zero RuntimeWarning (the value is discarded, output is
+   correct).
+
+7. **Reviewed, no defect found**: `outlier_nfl/floor_calibration.py` (provenance/seal checks,
+   whole-ISO-week chronological split with the holdout-capture boundary, the projected-Newton
+   penalised logistic fit - the Hessian is ridge + PSD so the determinant cannot vanish - and
+   `predict_shadow`'s out-of-support withholding); `floor_probability.py` (the `abs(odds) < 100`
+   rejection and the half-point/push guards); the `AltFloorProp.__post_init__`/`to_dict`
+   de-actionability rework and the `position`-keyed same-book devig (`position` *is* a dataclass
+   field and the candidate dict sets `"OVER"`, so the `conflicting_selected_quotes` guard is
+   reachable); `report_depth.american_to_implied` now raising on an invalid price (unreachable -
+   every call site is fed by `_offers()`, which already requires an int with `abs >= 100`);
+   `best_bets` R-PROP-02 (the new missing-evidence quarantine runs before the existing 65%
+   threshold gate, so both halves of the rule hold) and the `weather.get("venue") == "outdoor"`
+   wind guard (matches `weather.py`'s outdoor/indoor/retractable/neutral/unknown vocabulary);
+   `matchup_rankings._opp_defensive_inactives` now refusing raw cumulative injury rows;
+   `scripts/quarantine_audit_outputs.py` (reparse-point refusal, hash-verified rename, no
+   re-quarantining of `quarantine/<date>/`) and `scripts/retire_nba_early_look.py`
+   (manifest-verified backups before any tombstone); the `tests/conftest.py` artifact guard
+   widening (8 calibration JSONs / 36 KB, so the always-rehash is not a suite cost here);
+   `run_writer`'s `sealed_utc`; and the `alt_floor_capture` receipt in `pipeline.py`
+   (`calibration_count` really is returned by `generate_alt_floors_pipeline`).
+
+---
+
 # HANDOFF - 2026-12-06 (Gemini, NBA Bet Card & Huber IRLS Pace)
 
 1. **Last Commit SHA:** `e0d1e16` (branch `feat/nba-bet-card-analysis`, PR [#481](https://github.com/DaSilvaDub/outlier/pull/481))
