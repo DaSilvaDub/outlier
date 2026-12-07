@@ -82,3 +82,30 @@ def test_role_and_lineup_prior():
     assert set(report["ridge_features"]) == {"player.shooting.metric", "lineup.transition.pace"}
     profiles["ATL"]["a player0"].lineups["transition"]["pace"] = 200
     assert project(slate(), games, profiles)["rows"][0]["stats"] != report["rows"][0]["stats"]
+
+
+def test_l5_team_trends_and_alt_combo_floors():
+    # 8 games: first 3 low-scoring (10 pts), last 5 high-scoring (25 pts) -> scoring surge +15.0 PPG L5
+    hist = [
+        NS(
+            name="Star Guard",
+            player_id="sg1",
+            team="ATL",
+            game_id=f"g{d}",
+            game_date=f"2026-11-{10 + d:02d}",
+            minutes=32.0,
+            possessions=95.0,
+            pts=10 if d <= 3 else 25,
+            reb=5,
+            ast=6,
+            fg3m=2,
+        )
+        for d in range(1, 9)
+    ]
+    report = project(slate(pace=102.0), hist, {})
+    rendered = "\n".join(render_players(report))
+    assert "## Past 5 Games & CTG Assessment (Team & Player Trends)" in rendered
+    assert "## Top-Usage Players — Last 5 Games & Safe Alt Combo Floors" in rendered
+    assert "scoring surge" in rendered
+    assert "Pace shift" in rendered
+    assert "5/5 L5" in rendered
