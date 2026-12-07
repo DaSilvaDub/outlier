@@ -13,6 +13,7 @@ import numpy as np
 
 from outlier_nba.identity import name_key
 from outlier_nba.ingest.player_logs import PlayerGame
+from outlier_nba.surge_scanner import render_l3_surges, scan_player_surges
 
 MARKETS = ("PTS", "REB", "AST", "3PM")
 MIN_GAMES = 3
@@ -263,10 +264,11 @@ def _team_l5_trends(result, logs, rows) -> list[dict]:
     return out
 
 
-def project(result, logs, profiles):
+def project(result, logs, profiles, *, outlier_props=None):
     samples = _samples(logs, profiles, result.day)
     priors, columns = _priors(samples)
     rows = []
+    surge_histories = []
     for game in result.projections:
         if game.started:
             continue
@@ -323,16 +325,18 @@ def project(result, logs, profiles):
                         l5=_l5_player_stats(history, stats),
                     )
                 )
+                surge_histories.append(history)
     return {
         "status": "shadow" if rows else "no_eligible_players",
         "rows": rows,
         "team_l5_trends": _team_l5_trends(result, logs, rows),
+        "l3_surges": scan_player_surges(surge_histories, outlier_props=outlier_props),
         "ridge_features": columns,
         "log_rows": len(logs),
     }
 
 
-def build_player_report(result, cache_dir):
+def build_player_report(result, cache_dir, *, outlier_props=None):
     from outlier_nba.ingest import ctg_hub, ctg_views, player_logs
 
     logs = player_logs.load_player_logs(cache_dir, result.day)
@@ -344,7 +348,7 @@ def build_player_report(result, cache_dir):
         except (OSError, ValueError) as exc:
             logging.warning("CTG player views unavailable: %s", exc)
             warning = type(exc).__name__
-    report = project(result, logs, profiles)
+    report = project(result, logs, profiles, outlier_props=outlier_props)
     report["ctg_error"] = warning
     return report
 
@@ -425,5 +429,7 @@ def render_players(report):
                 f"{l5['proj_pra']:.1f} / {l5['proj_pr']:.1f} / {l5['proj_pa']:.1f} | "
                 f"{l5['safest_combo']} |"
             )
+
+    lines.extend(render_l3_surges(report.get("l3_surges") or []))
 
     return lines + [""]
