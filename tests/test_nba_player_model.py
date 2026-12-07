@@ -109,3 +109,21 @@ def test_l5_team_trends_and_alt_combo_floors():
     assert "scoring surge" in rendered
     assert "Pace shift" in rendered
     assert "5/5 L5" in rendered
+
+
+def test_alt_combo_floor_hit_rate_counts_games_that_clear_the_printed_line():
+    """A 0-production game cannot be counted as clearing the clamped 0.5 line."""
+    from outlier_nba.player_model import _l5_player_stats
+
+    def game(pts, reb, ast):
+        return NS(pts=pts, reb=reb, ast=ast, minutes=20.0, fg3m=0)
+
+    stats = {"PTS": {"mean": 11.0}, "REB": {"mean": 3.0}, "AST": {"mean": 2.0}}
+    # Every combo bottoms out at 0, so each candidate line falls below 0.5 and the
+    # printed line is clamped up to 0.5 -- which the 0-production game does not clear.
+    history = [game(0, 0, 0), game(12, 3, 2), game(14, 4, 3), game(10, 2, 1), game(11, 3, 2)]
+    assert _l5_player_stats(history, stats)["safest_combo"] == "PRA 0.5+ (4/5 L5)"
+
+    # Unclamped line sits below every L5 observation, so the label stays n/n.
+    steady = [game(20, 5, 6), game(21, 5, 6), game(22, 6, 5), game(25, 5, 6), game(23, 6, 5)]
+    assert _l5_player_stats(steady, stats)["safest_combo"].endswith("(5/5 L5)")
