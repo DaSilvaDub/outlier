@@ -404,6 +404,8 @@ def test_report_with_a_play_lists_it_on_the_card_with_its_anchored_ev(state) -> 
     text = sr.render_markdown(forced)
     card = text.split("## G.")[1].split("## H.")[0]
     assert "NYK@BOS" in card and "1.0u" in card and "-2.2%" in card
+    assert "Why These Picks Make Sense" in card
+    assert "Ratings context:" in card
     assert "market-anchored" in text.lower()
     assert "No plays" not in text
 

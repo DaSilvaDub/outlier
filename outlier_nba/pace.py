@@ -62,7 +62,10 @@ def fit_pace(
     lam_mu: float,
     lam_po: float,
     prior: PacePrior,
+    huber_k: float = 2.0,
+    irls_iters: int = 3,
 ) -> PaceFit:
+    """Fit team log-pace via time-decayed ridge with Huber IRLS outlier downweighting."""
     idx = np.flatnonzero(mask & ~np.isnan(ds.poss48))
     n = len(idx)
     if n == 0:
@@ -79,6 +82,15 @@ def fit_pace(
     pen[P_MU], pen[P_PO] = lam_mu, lam_po
     beta0 = np.concatenate([[prior.mu, prior.playoff], prior.team])
     beta = solve_weighted_ridge(x, y, w, pen, beta0)
+    if n >= 10 and huber_k > 0.0 and irls_iters > 0:
+        for _ in range(irls_iters):
+            resid = np.abs(y - x @ beta)
+            mad_sd = 1.4826 * float(np.median(resid))
+            if mad_sd <= 1e-9:
+                break
+            cutoff = huber_k * mad_sd
+            huber_w = np.where(resid <= cutoff, 1.0, cutoff / resid)
+            beta = solve_weighted_ridge(x, y, w * huber_w, pen, beta0)
     return PaceFit(float(beta[P_MU]), float(beta[P_PO]), beta[P_T:].copy(), n)
 
 
