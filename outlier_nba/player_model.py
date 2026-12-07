@@ -131,7 +131,13 @@ def _l5_player_stats(history: list[PlayerGame], stats: dict[str, dict[str, float
     ]
     valid = [c for c in candidates if c[1] >= 0.5]
     best = max(valid or candidates, key=lambda c: c[2] - c[1])
-    safest_combo = f"{best[0]} {max(best[1], 0.5):.1f}+ ({n}/{n} L5)"
+    # The printed line is clamped to 0.5, so it can sit above the L5 minimum when a
+    # game scored 0 in that combo. Count the games that actually clear the printed
+    # line instead of asserting n/n.
+    best_line = max(best[1], 0.5)
+    best_observed = {"PRA": pras, "PR": prs, "PA": pas}[best[0]]
+    best_hits = sum(1 for value in best_observed if value > best_line)
+    safest_combo = f"{best[0]} {best_line:.1f}+ ({best_hits}/{n} L5)"
 
     trends: list[str] = []
     prior = history[:-5]
