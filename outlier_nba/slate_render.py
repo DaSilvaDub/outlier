@@ -457,29 +457,11 @@ def _section_i(r: SlateResult, bets: list[Candidate]) -> list[str]:
     return [*out, ""]
 
 
-def _injury_alert_banner(r: SlateResult) -> list[str]:
-    if not r.injury_alerts:
-        return []
-    out = [
-        "## HIGH-PRIORITY INJURY & UNDER ESCALATION\n",
-        "| Team | Player | Change | Reason | Escalation |",
-        "|---|---|---|---|---|",
-    ]
-    for alert in r.injury_alerts:
-        team = alert.get("team", "")
-        player = alert.get("player", "")
-        change = f"{alert.get('prev_status', '')} -> {alert.get('new_status', '')}"
-        reason = alert.get("reason", "")
-        rec = alert.get("recommendation", "")
-        out.append(f"| {team} | {player} | {change} | {reason} | {rec} |")
-    return [*out, ""]
-
-
 def render_markdown(r: SlateResult) -> str:
     bets = [c for c in r.candidates if c.units > 0]
     lines: list[str] = []
     for part in (
-        _section_a(r, bets), _injury_alert_banner(r), _section_b(r), _section_c(r), _section_d(r, bets),
+        _section_a(r, bets), _section_b(r), _section_c(r), _section_d(r, bets),
         _section_e(r), _section_f(r, bets), _section_g(r, bets), _section_h(r, bets),
         _section_i(r, bets),
     ):  # fmt: skip
