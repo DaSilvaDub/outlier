@@ -276,3 +276,31 @@ def test_sync_from_hub_reports_imports_rejects_and_staleness(tmp_path: Path) -> 
     assert age is not None and 24 < age.total_seconds() / 3600 < 26
     again = cs.sync_from_hub(conn, tmp_path, now=now)
     assert again.counts == {"already_imported": 2, "rejected": 1}
+
+
+def test_a_file_the_store_rejects_does_not_abort_the_sync(tmp_path: Path) -> None:
+    """One email that breaks a store constraint must not cost every later file.
+
+    Two games with the same team pair in one file hit the ``cts_game`` primary key. The email
+    is rolled back and reported like a parse rejection; the files after it still import.
+    """
+    folder = tmp_path / cs.SUMMARY_DIR
+    folder.mkdir()
+    head = (
+        "Message-Id: dup\nDate: 2026-12-07T11:00:04Z\n"
+        "From: Cleaning the Glass <ben@sm.cleaningtheglass.com>\n"
+        "Subject: Game Summary: 12/6/26\n\n"
+    )
+    game = "ORL 118 @ CLE 105\nCLE was favored by 1.5 but lost by 13 (14.5 point difference)\n"
+    (folder / "a_dup.txt").write_text(f"{head}*Upsets*\n\n{game}\n{game}", encoding="utf-8")
+    (folder / "z_good.txt").write_text(FEB2.read_text(encoding="utf-8"), encoding="utf-8")
+    conn = sqlite3.connect(":memory:")
+    report = cs.sync_from_hub(conn, tmp_path, now=datetime(2026, 12, 8, 12, 0, tzinfo=UTC))
+    assert report.counts == {"rejected": 1, "imported": 1}
+    assert report.rejected[0]["file"] == "a_dup.txt"
+    # The rejected email left nothing behind, and the later file is fully stored.
+    stored = cs.games_asof(conn, datetime(2026, 12, 8, 12, 0, tzinfo=UTC))
+    assert {(g.away, g.home) for g in stored} == {
+        ("MIN", "MEM"), ("PHI", "LAC"), ("HOU", "IND"), ("NOP", "CHA"),
+    }  # fmt: skip
+    assert conn.execute("SELECT COUNT(*) FROM cts_email").fetchone()[0] == 1

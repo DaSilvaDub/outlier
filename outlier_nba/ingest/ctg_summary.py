@@ -482,7 +482,17 @@ def sync_from_hub(
             report.counts["rejected"] += 1
             report.rejected.append({"file": path.name, "reason": str(exc)})
             continue
-        inserted = import_summary(conn, email, source_path=path.name, now=now)
+        try:
+            inserted = import_summary(conn, email, source_path=path.name, now=now)
+        except sqlite3.IntegrityError as exc:
+            # The email parsed but breaks a store identity constraint -- two games with the same
+            # team pair in one file hit the cts_game primary key. ``import_summary`` runs inside
+            # ``with conn``, so the whole email was rolled back and the store is unchanged. Report
+            # it with the other rejections instead of aborting the sync and losing every later
+            # file. Operational errors (locked store, full disk) still propagate.
+            report.counts["rejected"] += 1
+            report.rejected.append({"file": path.name, "reason": f"store rejected it: {exc}"})
+            continue
         report.counts["imported" if inserted else "already_imported"] += 1
         if email.unparsed_lines:
             report.unparsed.append({"file": path.name, "lines": list(email.unparsed_lines)})
