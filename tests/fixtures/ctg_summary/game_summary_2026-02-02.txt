@@ -1,0 +1,57 @@
+Message-Id: 19c2328d94036d92
+Date: 2026-02-03T11:00:03Z
+From: Cleaning the Glass <ben@sm.cleaningtheglass.com>
+Subject: Game Summary: 2/2/26
+
+This automated Cleaning the Glass daily game summary email is designed to quickly show you the most surprising results and player performances from last night's games. Learn more about what it is [here](https://cleaningtheglass.com/introducing-the-game-summary-email/).
+
+Questions or ideas to make it better? Just hit reply. Don't want it? [Unsubscribe from this email](https://www.cleaningtheglass.com/stats/user/email).
+
+*Upsets*
+
+[MIN 128 @ MEM 137](https://cleaningtheglass.com/stats/game_detail?game=248466923)
+MIN was favored by 7.5 but lost by 9 (16.5 point difference)
+MIN is now 31-20, MEM is now 19-29
+
+*Better box score stats than their typical performance*
+- Jaden McDaniels (MIN): 29 pts (6/7 2p, 5/7 3p, 2/2 ft), 4 reb, 3 ast, 0 tov in 37 min
+- Donte DiVincenzo (MIN): 21 pts (2/2 2p, 5/7 3p, 2/4 ft), 3 reb, 4 ast, 1 tov, 2 stl in 34 min
+- Vince Williams Jr. (MEM): 16 pts (0/1 2p, 4/6 3p, 4/6 ft), 1 reb, 5 ast, 0 tov, 2 stl in 22 min
+- Ty Jerome (MEM): 19 pts (4/5 2p, 2/5 3p, 5/6 ft), 6 reb, 8 ast, 3 tov, 1 stl in 20 min
+- Jaren Jackson (MEM): 30 pts (5/11 2p, 3/6 3p, 11/11 ft), 6 reb, 2 ast, 1 tov, 1 blk in 31 min
+
+*Wins by Favored Teams*
+
+[PHI 128 @ LAC 113](https://cleaningtheglass.com/stats/game_detail?game=248466924)
+PHI was favored by 1.5 and won by 15 (13.5 point difference)
+PHI is now 28-21, LAC is now 23-26
+Stats filter out 3:17 of garbage time
+
+*Better box score stats than their typical performance*
+- Dominick Barlow (PHI): 26 pts (9/15 2p, 1/1 3p, 5/5 ft), 16 reb, 2 ast, 0 tov, 2 stl, 1 blk in 34 min
+- Jordan Miller (LAC): 17 pts (7/7 2p, 0/1 3p, 3/4 ft), 4 reb, 2 ast, 3 tov, 1 stl in 24 min
+- Kobe Sanders (LAC): 14 pts (4/5 2p, 2/3 3p), 3 reb, 2 ast, 1 tov in 31 min
+- Kawhi Leonard (LAC): 29 pts (10/16 2p, 2/5 3p, 3/5 ft), 4 reb, 6 ast, 2 tov, 3 stl in 31 min
+
+[HOU 118 @ IND 114](https://cleaningtheglass.com/stats/game_detail?game=248466922)
+HOU was favored by 6.5 and won by 4 (2.5 point difference)
+HOU is now 31-17, IND is now 13-37
+
+*Better box score stats than their typical performance*
+- Alperen Sengun (HOU): 39 pts (13/23 2p, 0/2 3p, 13/18 ft), 16 reb, 5 ast, 5 tov in 35 min
+- Bennedict Mathurin (IND): 25 pts (8/13 2p, 0/2 3p, 9/10 ft), 4 reb, 5 ast, 0 tov in 34 min
+
+[NOP 95 @ CHA 102](https://cleaningtheglass.com/stats/game_detail?game=248466921)
+CHA was favored by 6.5 and won by 7 (0.5 point difference)
+NOP is now 13-39, CHA is now 23-28
+
+*Better box score stats than their typical performance*
+- Grant Williams (CHA): 16 pts (3/3 2p, 2/4 3p, 4/4 ft), 9 reb, 1 ast, 1 tov in 20 min
+
+*Worse box score stats than their typical performance*
+- Saddiq Bey (NOP): 8 pts (1/6 2p, 1/6 3p, 3/4 ft), 3 reb, 5 ast, 0 tov, 1 stl in 35 min
+- Zion Williamson (NOP): 14 pts (5/13 2p, 4/9 ft), 11 reb, 4 ast, 1 tov in 31 min
+- Collin Sexton (CHA): 5 pts (1/1 2p, 1/3 3p), 0 reb, 0 ast, 1 tov in 12 min [much lower minutes than average]
+- Miles Bridges (CHA): 9 pts (3/7 2p, 0/4 3p, 3/4 ft), 4 reb, 1 ast, 2 tov in 31 min
+
+You're getting these emails because you're a Cleaning the Glass Stats subscriber.

@@ -1,3 +1,37 @@
+# HANDOFF - 2026-12-08 (Claude, CTG Game Summary emails - Phase 1)
+
+**Scope**: ingest Cleaning the Glass's daily "Game Summary" emails (`ben@sm.cleaningtheglass.com`,
+about 297 emails, NBA only) as a local, as-of-safe table. No reasoning models, desk runners or
+provider calls. Nothing written to `calibration/` or `data/`. Owner rulings (2026-12-08):
+private modeling use of the email content is fine; delivery is Gmail -> Apps Script -> Drive hub.
+
+1. **Added** (branch `claude/jolly-ramanujan-1yf7w4`):
+   - `outlier_nba/ingest/ctg_summary.py`: parser, SQLite store (`ctg_summary.sqlite3` beside the CTG
+     store), as-of reads on the email's received time, ESPN join (team pair, date +/- 1, both
+     scores; ESPN orientation), spread CSV export.
+   - `outlier_nba/ctg_summary_cli.py` + `cli.py`: `ctg-summary-sync`, `ctg-summary-closing`.
+   - `scripts/gas/ctg_game_summary_to_drive.gs`, `docs/nba/ctg-game-summary.md`.
+   - `tests/test_nba_ctg_summary.py` (20 tests) and two real emails as fixtures.
+2. **Checks**: new tests 20 passed; 129 passed across the CTG test files; pyright 0 errors; ruff
+   clean on the new files.
+3. **Next steps**:
+   - Owner: install the Apps Script, run `backfillAll` (loads the ~297 emails), then
+     `installDailyTrigger`. Then run `ctg-summary-sync` and **inspect `unparsed_lines`** on the
+     first real files; Gmail's plain-text body may differ from the fixtures' markdown-style text.
+   - Phase 2 (done, same branch): `ctg-summary-minutes` tags settled props with CTG minutes flags
+     (`outlier_nba/track/minutes_tags.py`, 5 tests). Ledger opened `mode=ro`; refuses output under
+     `calibration/` or `data/`. Diagnostic only: CTG lists outcome-selected players, so
+     `not_listed` is not "normal minutes".
+   - Phase 3 (done, same branch): `ctg-summary-blowout` (`track/blowout_calibration.py`, 9 tests):
+     walk-forward logistic of P(garbage time) on spread size with a pre-registered PASS/FAIL/
+     INSUFFICIENT gate (150 train, 200 test, t >= 2 on Brier). Report only; nothing wired. Run it
+     after the Apps Script backfill; confirm the "missing line = no garbage time" assumption by
+     comparing with `--drop-null-garbage`.
+   - CTG gives a spread only (no total, no moneyline; book and time unknown). The "better/worse
+     than typical" player lists are selected on the outcome: diagnostics only, never model inputs.
+
+---
+
 # HANDOFF - 2026-12-07 (Claude, scheduled daily debug review)
 
 **Scope**: code-health pass over everything that landed on `master` since the last review
