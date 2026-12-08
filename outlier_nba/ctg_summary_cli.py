@@ -115,6 +115,32 @@ def run_summary_minutes(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def run_summary_blowout(args: argparse.Namespace) -> int:
+    """Walk-forward test of blowout risk against the spread (report only; nothing is wired)."""
+    from outlier_nba.track import blowout_calibration
+
+    store = args.store or ctg_summary.default_summary_store()
+    if not Path(store).exists():
+        _emit(error=f"summary store not found: {store} (run ctg-summary-sync first)")
+        return EXIT_REFUSED
+    if args.out and (problem := _protected_output(args.out)):
+        _emit(error=problem)
+        return EXIT_REFUSED
+    conn = sqlite3.connect(store, timeout=30)
+    try:
+        ctg_summary.ensure_summary_schema(conn)
+        games = ctg_summary.games_asof(conn, datetime.now(UTC))
+    finally:
+        conn.close()
+    result = blowout_calibration.report(games, null_as_zero=not args.drop_null_garbage)
+    if args.out:
+        args.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
+        _emit(out=str(args.out), verdict=result["gate"]["verdict"])
+    else:
+        _emit(**result)
+    return EXIT_OK
+
+
 def run_summary_closing(args: argparse.Namespace) -> int:
     """Join stored summaries to ESPN games and write the spread CSV."""
     store = args.store or ctg_summary.default_summary_store()

@@ -59,7 +59,28 @@ far from typical, so `not_listed` means *not listed*, never *normal minutes*, an
 wins versus losses are biased. The tags exist only after the game: never feed them to a pack,
 price or desk prompt.
 
-## Not done yet
+## Phase 3: blowout risk versus the spread (gated)
 
-Phase 3: garbage-time / blowout calibration against the spread, behind a walk-forward test.
-Nothing here reaches pricing or the desk.
+```powershell
+python -m outlier_nba.cli ctg-summary-blowout --out blowout.json
+```
+
+Tests whether the quoted spread's size predicts that CTG filtered garbage time out of the game,
+better than the base rate, **out of sample**. Report only: nothing is wired to a minutes model,
+pack, price or the desk.
+
+* Target: `garbage_sec > 0`. A missing garbage-time line is read as *none* (counted under
+  `null_garbage_assumed_zero`); `--drop-null-garbage` drops those games instead. **Confirm the
+  assumption on real history first:** if CTG omits the line for other reasons too, the rate is
+  understated. The two modes disagreeing is the warning sign.
+* Model: one-feature logistic regression on the spread size, refit at most weekly, always on
+  strictly earlier game days.
+* Gate (pre-registered, constants at the top of `track/blowout_calibration.py`): at least 150
+  training games before the first prediction and 200 out-of-sample games, a better Brier score than
+  the base rate, and a paired improvement of at least 2 standard errors. `PASS` / `FAIL` /
+  `INSUFFICIENT`. In tests the gate passed on a real signal 30 of 30 times and on pure noise 0
+  of 30 times.
+* A `PASS` permits *studying* the curve inside a minutes model (with its own test). It does not
+  change any price. Spread is of unknown book and time.
+
+Expect `INSUFFICIENT` until the Apps Script backfill has loaded the history.

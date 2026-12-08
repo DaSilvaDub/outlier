@@ -949,6 +949,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     sm.add_argument("--ledger", type=Path, default=None, help="default: the feedback ledger")
     sm.add_argument("--since", default=None, help="YYYY-MM-DD, Eastern game date")
     sm.add_argument("--out", type=Path, default=None, help="JSON file (default: print)")
+    sb = sub.add_parser(
+        "ctg-summary-blowout",
+        help="walk-forward test: does the spread predict CTG garbage time? (report only)",
+    )
+    sb.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    sb.add_argument("--out", type=Path, default=None, help="JSON file (default: print)")
+    sb.add_argument(
+        "--drop-null-garbage",
+        action="store_true",
+        help="drop games with no garbage-time line instead of reading them as none",
+    )
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
@@ -971,14 +982,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         from outlier_nba import ctg_cli
 
         return ctg_cli.run_ctg_import(args)
-    if args.command in ("ctg-summary-sync", "ctg-summary-closing", "ctg-summary-minutes"):
+    summary_commands = {
+        "ctg-summary-sync": "run_summary_sync",
+        "ctg-summary-closing": "run_summary_closing",
+        "ctg-summary-minutes": "run_summary_minutes",
+        "ctg-summary-blowout": "run_summary_blowout",
+    }
+    if args.command in summary_commands:
         from outlier_nba import ctg_summary_cli
 
-        if args.command == "ctg-summary-sync":
-            return ctg_summary_cli.run_summary_sync(args)
-        if args.command == "ctg-summary-minutes":
-            return ctg_summary_cli.run_summary_minutes(args)
-        return ctg_summary_cli.run_summary_closing(args)
+        return int(getattr(ctg_summary_cli, summary_commands[args.command])(args))
     if args.command == "ratings":
         return run_ratings(args)
     if args.command == "slate":

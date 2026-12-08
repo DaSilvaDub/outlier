@@ -22,7 +22,11 @@ private modeling use of the email content is fine; delivery is Gmail -> Apps Scr
      (`outlier_nba/track/minutes_tags.py`, 5 tests). Ledger opened `mode=ro`; refuses output under
      `calibration/` or `data/`. Diagnostic only: CTG lists outcome-selected players, so
      `not_listed` is not "normal minutes".
-   - Phase 3: garbage-time / blowout calibration vs the spread, behind a walk-forward test.
+   - Phase 3 (done, same branch): `ctg-summary-blowout` (`track/blowout_calibration.py`, 9 tests):
+     walk-forward logistic of P(garbage time) on spread size with a pre-registered PASS/FAIL/
+     INSUFFICIENT gate (150 train, 200 test, t >= 2 on Brier). Report only; nothing wired. Run it
+     after the Apps Script backfill; confirm the "missing line = no garbage time" assumption by
+     comparing with `--drop-null-garbage`.
    - CTG gives a spread only (no total, no moneyline; book and time unknown). The "better/worse
      than typical" player lists are selected on the outcome: diagnostics only, never model inputs.
 
