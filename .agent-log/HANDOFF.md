@@ -18,7 +18,10 @@ private modeling use of the email content is fine; delivery is Gmail -> Apps Scr
    - Owner: install the Apps Script, run `backfillAll` (loads the ~297 emails), then
      `installDailyTrigger`. Then run `ctg-summary-sync` and **inspect `unparsed_lines`** on the
      first real files; Gmail's plain-text body may differ from the fixtures' markdown-style text.
-   - Phase 2: minutes-shock tags in post-settle diagnostics (read-only on the feedback ledger).
+   - Phase 2 (done, same branch): `ctg-summary-minutes` tags settled props with CTG minutes flags
+     (`outlier_nba/track/minutes_tags.py`, 5 tests). Ledger opened `mode=ro`; refuses output under
+     `calibration/` or `data/`. Diagnostic only: CTG lists outcome-selected players, so
+     `not_listed` is not "normal minutes".
    - Phase 3: garbage-time / blowout calibration vs the spread, behind a walk-forward test.
    - CTG gives a spread only (no total, no moneyline; book and time unknown). The "better/worse
      than typical" player lists are selected on the outcome: diagnostics only, never model inputs.

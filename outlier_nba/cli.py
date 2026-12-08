@@ -941,6 +941,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     sc.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
     sc.add_argument("--espn-store", type=Path, default=None, help="default: the slate games store")
     sc.add_argument("--as-of", default=None, help="aware ISO time; only emails received before it")
+    sm = sub.add_parser(
+        "ctg-summary-minutes",
+        help="tag settled NBA props with CTG minutes flags (read-only post-game diagnostic)",
+    )
+    sm.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    sm.add_argument("--ledger", type=Path, default=None, help="default: the feedback ledger")
+    sm.add_argument("--since", default=None, help="YYYY-MM-DD, Eastern game date")
+    sm.add_argument("--out", type=Path, default=None, help="JSON file (default: print)")
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
@@ -963,11 +971,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         from outlier_nba import ctg_cli
 
         return ctg_cli.run_ctg_import(args)
-    if args.command in ("ctg-summary-sync", "ctg-summary-closing"):
+    if args.command in ("ctg-summary-sync", "ctg-summary-closing", "ctg-summary-minutes"):
         from outlier_nba import ctg_summary_cli
 
         if args.command == "ctg-summary-sync":
             return ctg_summary_cli.run_summary_sync(args)
+        if args.command == "ctg-summary-minutes":
+            return ctg_summary_cli.run_summary_minutes(args)
         return ctg_summary_cli.run_summary_closing(args)
     if args.command == "ratings":
         return run_ratings(args)

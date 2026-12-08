@@ -76,6 +76,45 @@ def run_summary_sync(args: argparse.Namespace) -> int:
     return EXIT_OK  # rejections and suspect rows are data-quality findings, not failures
 
 
+def _protected_output(out: Path) -> str | None:
+    resolved = out.resolve()
+    for name in ("calibration", "data"):
+        if resolved.is_relative_to(_REPO_ROOT / name):
+            return f"refusing to write inside {name}/ (agents never write there): {out}"
+    return None
+
+
+def run_summary_minutes(args: argparse.Namespace) -> int:
+    """Tag settled NBA props with CTG minutes flags (read-only on the ledger)."""
+    from outlier_nba.track import minutes_tags
+    from outlier_scrapers import paths
+
+    store = args.store or ctg_summary.default_summary_store()
+    ledger = args.ledger or paths.FEEDBACK_DB_PATH
+    for label, path in (("summary store", store), ("feedback ledger", ledger)):
+        if not Path(path).exists():
+            _emit(error=f"{label} not found: {path}")
+            return EXIT_REFUSED
+    if args.out and (problem := _protected_output(args.out)):
+        _emit(error=problem)
+        return EXIT_REFUSED
+    since = datetime.fromisoformat(args.since).date() if args.since else None
+    props = minutes_tags.read_settled_props(Path(ledger), since)
+    conn = sqlite3.connect(store, timeout=30)
+    try:
+        ctg_summary.ensure_summary_schema(conn)
+        tagged = minutes_tags.tag_props(props, conn)
+    finally:
+        conn.close()
+    result = minutes_tags.report(tagged)
+    if args.out:
+        args.out.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+        _emit(out=str(args.out), settled_props=result["settled_props"])
+    else:
+        _emit(**result)
+    return EXIT_OK
+
+
 def run_summary_closing(args: argparse.Namespace) -> int:
     """Join stored summaries to ESPN games and write the spread CSV."""
     store = args.store or ctg_summary.default_summary_store()

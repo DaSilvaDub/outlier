@@ -41,8 +41,25 @@ gaps are normal.
 `closing.lines_from_csv` needs moneylines and ignores these rows by design; read them with
 `ctg_summary.spread_lines_from_csv`. Rows whose numbers disagree (`suspect`) are not exported.
 
+## Phase 2: post-settle minutes tags
+
+```powershell
+python -m outlier_nba.cli ctg-summary-minutes --since 2026-10-20 --out minutes_tags.json
+```
+
+Joins settled NBA player-prop decisions in the feedback ledger (opened `mode=ro`, never
+migrated or written) to the stored emails by Eastern game date and player name. Each prop gets
+`low_minutes`, `high_minutes`, `foul_trouble` (5+ fouls) and/or `garbage_time` (CTG filtered
+minutes out of that game), or `listed_no_flag` / `not_listed`. Output goes to stdout or a file
+you name; the command refuses a path under `calibration/` or `data/`. A name on two teams the same
+day is skipped, not guessed.
+
+Read the tags as a clue to why a bet missed, not a rate. CTG lists only players whose box score was
+far from typical, so `not_listed` means *not listed*, never *normal minutes*, and tag rates among
+wins versus losses are biased. The tags exist only after the game: never feed them to a pack,
+price or desk prompt.
+
 ## Not done yet
 
-Phase 2: minutes-shock tags in post-settle diagnostics (read-only on the feedback ledger).
 Phase 3: garbage-time / blowout calibration against the spread, behind a walk-forward test.
 Nothing here reaches pricing or the desk.
