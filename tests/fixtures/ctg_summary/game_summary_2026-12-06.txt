@@ -1,0 +1,101 @@
+Message-Id: 1a25029326693461
+Date: 2026-12-07T11:00:04Z
+From: Cleaning the Glass <ben@sm.cleaningtheglass.com>
+Subject: Game Summary: 12/6/26
+
+This automated Cleaning the Glass daily game summary email is designed to quickly show you the most surprising results and player performances from last night's games. Learn more about what it is [here](https://cleaningtheglass.com/introducing-the-game-summary-email/).
+
+Questions or ideas to make it better? Just hit reply. Don't want it? [Unsubscribe from this email](https://www.cleaningtheglass.com/stats/user/email).
+
+*Upsets*
+
+[ORL 118 @ CLE 105](https://cleaningtheglass.com/stats/game_detail?game=284312614)
+CLE was favored by 1.5 but lost by 13 (14.5 point difference)
+ORL is now 11-10, CLE is now 10-13
+Stats filter out 1:11 of garbage time
+
+*Better box score stats than their typical performance*
+- Franz Wagner (ORL): 37 pts (12/17 2p, 2/4 3p, 7/8 ft), 7 reb, 7 ast, 4 tov, 1 stl, 1 blk in 37 min
+
+*Worse box score stats than their typical performance*
+- Jaylon Tyson (CLE): 3 pts (0/1 2p, 1/3 3p), 1 reb, 0 ast, 5 tov, 1 stl in 24 min
+- James Harden (CLE): 12 pts (0/6 2p, 4/11 3p), 5 reb, 5 ast, 1 tov in 35 min
+- Nikola Vucevic (ORL): 0 pts (0/2 2p, 0/1 3p), 2 reb, 0 ast, 1 tov, 1 blk in 8 min [much lower minutes than average]
+
+[WAS 115 @ NYK 112](https://cleaningtheglass.com/stats/game_detail?game=284312613)
+NYK was favored by 9.5 but lost by 3 (12.5 point difference)
+WAS is now 8-15, NYK is now 12-11
+
+*Better box score stats than their typical performance*
+- Anthony Davis (WAS): 37 pts (14/22 2p, 0/1 3p, 9/13 ft), 16 reb, 4 ast, 0 tov, 1 stl, 1 blk in 40 min
+- Jalen Brunson (NYK): 37 pts (12/19 2p, 3/7 3p, 4/5 ft), 3 reb, 7 ast, 3 tov, 1 stl in 38 min
+
+*Worse box score stats than their typical performance*
+- Miles McBride (NYK): 3 pts (0/1 2p, 1/6 3p), 3 reb, 2 ast, 0 tov, 5 fouls in 19 min
+- Jose Alvarado (NYK): 0 pts (0/1 2p), 0 reb, 0 ast, 2 tov, 1 blk in 9 min [much lower minutes than average]
+- Alexandre Sarr (WAS): 2 pts (1/4 2p), 5 reb, 2 ast, 1 tov in 19 min
+- Tre Johnson (WAS): 0 pts (0/1 2p, 0/3 3p), 1 reb, 0 ast, 0 tov in 15 min
+
+[LAL 117 @ OKC 113](https://cleaningtheglass.com/stats/game_detail?game=284312615)
+OKC was favored by 1.5 but lost by 4 (5.5 point difference)
+LAL is now 18-5, OKC is now 11-12
+
+*Better box score stats than their typical performance*
+- Jared McCain (OKC): 21 pts (2/5 2p, 4/7 3p, 5/5 ft), 3 reb, 3 ast, 0 tov, 2 stl in 33 min
+- Ajay Mitchell (OKC): 17 pts (5/12 2p, 1/1 3p, 4/4 ft), 2 reb, 6 ast, 0 tov, 3 stl in 36 min
+- Ziaire Williams (LAL): 17 pts (1/2 2p, 5/7 3p), 3 reb, 2 ast, 0 tov, 1 blk in 26 min
+
+*Worse box score stats than their typical performance*
+- Collin Sexton (LAL): 7 pts (2/3 2p, 1/3 3p), 1 reb, 0 ast, 2 tov, 1 stl in 11 min [much lower minutes than average]
+
+*Wins by Favored Teams*
+
+[MIL 109 @ UTA 136](https://cleaningtheglass.com/stats/game_detail?game=284312612)
+UTA was favored by 2.5 and won by 27 (24.5 point difference)
+MIL is now 5-19, UTA is now 6-18
+Stats filter out 2:32 of garbage time
+
+*Better box score stats than their typical performance*
+- Ace Bailey (UTA): 23 pts (8/13 2p, 2/4 3p, 1/1 ft), 5 reb, 2 ast, 0 tov, 1 stl, 2 blk in 32 min
+- Jaxson Hayes (UTA): 18 pts (7/9 2p, 4/5 ft), 9 reb, 2 ast, 1 tov, 1 stl, 2 blk in 26 min
+- Darryn Peterson (UTA): 21 pts (6/9 2p, 2/4 3p, 3/3 ft), 1 reb, 5 ast, 1 tov, 2 stl, 1 blk, 5 fouls in 27 min
+
+*Worse box score stats than their typical performance*
+- Kyle Kuzma (MIL): 4 pts (1/2 2p, 0/2 3p, 2/2 ft), 0 reb, 0 ast, 1 tov, 1 blk in 16 min [much lower minutes than average]
+
+[LAC 104 @ MIN 105](https://cleaningtheglass.com/stats/game_detail?game=284312616)
+MIN was favored by 5.5 and won by 1 (4.5 point difference)
+LAC is now 5-17, MIN is now 18-6
+
+*Better box score stats than their typical performance*
+- Brandon Ingram (LAC): 35 pts (10/17 2p, 2/4 3p, 9/10 ft), 4 reb, 4 ast, 4 tov, 2 blk in 37 min
+- Nah'Shon Hyland (MIN): 17 pts (3/5 2p, 3/7 3p, 2/2 ft), 5 reb, 4 ast, 4 tov, 2 stl, 1 blk in 28 min
+- Terrence Shannon Jr. (MIN): 18 pts (4/9 2p, 2/6 3p, 4/6 ft), 2 reb, 5 ast, 3 tov, 3 stl in 36 min
+- Trey Lyles (MIN): 17 pts (4/8 2p, 3/6 3p), 10 reb, 0 ast, 1 tov in 36 min
+
+*Worse box score stats than their typical performance*
+- Ayo Dosunmu (MIN): 10 pts (1/5 2p, 2/4 3p, 2/2 ft), 2 reb, 3 ast, 4 tov in 34 min
+
+[SAC 102 @ DEN 115](https://cleaningtheglass.com/stats/game_detail?game=284312617)
+DEN was favored by 14.5 and won by 13 (1.5 point difference)
+SAC is now 2-20, DEN is now 12-9
+
+*Better box score stats than their typical performance*
+- DeAndre Hunter (SAC): 26 pts (6/8 2p, 3/9 3p, 5/6 ft), 10 reb, 4 ast, 2 tov, 1 stl, 1 blk in 37 min
+
+*Worse box score stats than their typical performance*
+- Domantas Sabonis (SAC): 8 pts (2/7 2p, 4/6 ft), 13 reb, 4 ast, 3 tov in 30 min
+
+[PHX 110 @ HOU 121](https://cleaningtheglass.com/stats/game_detail?game=284312611)
+HOU was favored by 9.5 and won by 11 (1.5 point difference)
+PHX is now 10-12, HOU is now 18-5
+Stats filter out 1:47 of garbage time
+
+*Better box score stats than their typical performance*
+- Reed Sheppard (HOU): 18 pts (3/3 2p, 4/4 3p), 2 reb, 3 ast, 1 tov, 3 stl in 22 min
+- Alperen Sengun (HOU): 35 pts (14/20 2p, 1/5 3p, 4/4 ft), 12 reb, 8 ast, 3 tov, 1 stl in 37 min
+
+*Worse box score stats than their typical performance*
+- Jordan Goodwin (PHX): 0 pts (0/3 2p, 0/1 3p), 4 reb, 1 ast, 0 tov in 16 min
+
+You're getting these emails because you're a Cleaning the Glass Stats subscriber.

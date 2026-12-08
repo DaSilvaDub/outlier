@@ -929,6 +929,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     ci.add_argument("--as-of", default=None, help="aware ISO time of download (default: mtime)")
     ci.add_argument("--team", default=None, help="the files are this team's JSON game logs")
     ci.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    ss = sub.add_parser(
+        "ctg-summary-sync", help="import CTG Game Summary emails from the NBA Drive hub (read-only)"
+    )
+    ss.add_argument("--nba-root", type=Path, default=None, help="default: NBA_ROOT env or Drive")
+    ss.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    sc = sub.add_parser(
+        "ctg-summary-closing", help="write CTG's quoted spreads for ESPN games to a CSV"
+    )
+    sc.add_argument("--out", type=Path, required=True)
+    sc.add_argument("--store", type=Path, default=None, help="default: %%LOCALAPPDATA%% cache")
+    sc.add_argument("--espn-store", type=Path, default=None, help="default: the slate games store")
+    sc.add_argument("--as-of", default=None, help="aware ISO time; only emails received before it")
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
@@ -951,6 +963,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         from outlier_nba import ctg_cli
 
         return ctg_cli.run_ctg_import(args)
+    if args.command in ("ctg-summary-sync", "ctg-summary-closing"):
+        from outlier_nba import ctg_summary_cli
+
+        if args.command == "ctg-summary-sync":
+            return ctg_summary_cli.run_summary_sync(args)
+        return ctg_summary_cli.run_summary_closing(args)
     if args.command == "ratings":
         return run_ratings(args)
     if args.command == "slate":

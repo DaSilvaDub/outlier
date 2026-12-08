@@ -1,3 +1,30 @@
+# HANDOFF - 2026-12-08 (Claude, CTG Game Summary emails - Phase 1)
+
+**Scope**: ingest Cleaning the Glass's daily "Game Summary" emails (`ben@sm.cleaningtheglass.com`,
+about 297 emails, NBA only) as a local, as-of-safe table. No reasoning models, desk runners or
+provider calls. Nothing written to `calibration/` or `data/`. Owner rulings (2026-12-08):
+private modeling use of the email content is fine; delivery is Gmail -> Apps Script -> Drive hub.
+
+1. **Added** (branch `claude/jolly-ramanujan-1yf7w4`):
+   - `outlier_nba/ingest/ctg_summary.py`: parser, SQLite store (`ctg_summary.sqlite3` beside the CTG
+     store), as-of reads on the email's received time, ESPN join (team pair, date +/- 1, both
+     scores; ESPN orientation), spread CSV export.
+   - `outlier_nba/ctg_summary_cli.py` + `cli.py`: `ctg-summary-sync`, `ctg-summary-closing`.
+   - `scripts/gas/ctg_game_summary_to_drive.gs`, `docs/nba/ctg-game-summary.md`.
+   - `tests/test_nba_ctg_summary.py` (20 tests) and two real emails as fixtures.
+2. **Checks**: new tests 20 passed; 129 passed across the CTG test files; pyright 0 errors; ruff
+   clean on the new files.
+3. **Next steps**:
+   - Owner: install the Apps Script, run `backfillAll` (loads the ~297 emails), then
+     `installDailyTrigger`. Then run `ctg-summary-sync` and **inspect `unparsed_lines`** on the
+     first real files; Gmail's plain-text body may differ from the fixtures' markdown-style text.
+   - Phase 2: minutes-shock tags in post-settle diagnostics (read-only on the feedback ledger).
+   - Phase 3: garbage-time / blowout calibration vs the spread, behind a walk-forward test.
+   - CTG gives a spread only (no total, no moneyline; book and time unknown). The "better/worse
+     than typical" player lists are selected on the outcome: diagnostics only, never model inputs.
+
+---
+
 # HANDOFF - 2026-12-07 (Claude, scheduled daily debug review)
 
 **Scope**: code-health pass over everything that landed on `master` since the last review
