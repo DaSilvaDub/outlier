@@ -1,3 +1,140 @@
+# HANDOFF - 2026-12-08 (Claude, scheduled daily debug review)
+
+**Scope**: code-health pass over everything that landed on `master` since the 2026-12-07
+review (`e98ea76..7a6e13d`, 16 files, +2351/-59) - the NBA CTG Game Summary work, PRs #484
+and #485: the email parser/store/ESPN join (`outlier_nba/ingest/ctg_summary.py`), the four
+`ctg-summary-*` CLI commands, the Phase 2 minutes tags and the Phase 3 gated blowout
+calibration. No reasoning models, desk runners or provider calls (house rule;
+`~/.claude/reasoning-guard.log` is empty for this session). Nothing written to `calibration/`
+or `data/`.
+
+Cloud STEP 0 done: tree clean, HEAD == `origin/master` (`7a6e13d`), all 5 upgrade markers
+present in `pack.py` / `daily_job.py`.
+
+1. **Checks run** (cloud sandbox). Note for the next cloud agent: the first full run was made
+   with `pip install <names>` and resolved **openai 3.66 / anthropic 2.18**, outside this
+   repo's `openai>=2.43,<3` / `anthropic>=0.112,<1` pins. Re-run with `pip install -e .` so the
+   resolution matches CI (openai 2.54 / anthropic 0.125). `httpx` is also needed before
+   collection succeeds (`tests/test_master_reasoning.py` imports it at module scope; it arrives
+   transitively from `openai` in CI).
+   - `pytest` on `7a6e13d` - **4549 passed, 9 skipped** in 322s; with the fix below
+     **4550 passed, 9 skipped** in 318s. Tree clean afterwards.
+   - `pyright outlier_scrapers outlier_nfl outlier_nba` - **0 errors**, the 2 known
+     `reportMissingImports` warnings.
+   - `ruff` on the 11 changed files - 9 findings, all pre-existing backlog
+     (BLE001/C408/LOG015/RUF028/I001). The new CTG files are **ruff-clean**. Repo-wide the
+     backlog is 634.
+   - `mypy` on the changed file - clean, but only with `--python-version 3.13`; the carried-over
+     local blocker (numpy stubs vs `python_version = "3.11"`) still reproduces.
+   - **End-to-end on the real fixtures**, which the unit tests do not cover: no test exercises
+     the argparse dispatch for the four new subcommands, so all four were run by hand.
+     `ctg-summary-sync` imported both fixture emails with **0 rejected, 0 unparsed lines,
+     0 suspect games**; `ctg-summary-closing` matched all 7 of the 2026-12-06 games against a
+     fabricated ESPN store and signed every spread correctly (CLE -1.5, NYK -9.5, OKC -1.5,
+     UTA -2.5, MIN -5.5, DEN -14.5, HOU -9.5); `ctg-summary-blowout` reported the expected
+     `INSUFFICIENT`; `ctg-summary-minutes` refused a missing ledger. The CLI wiring is sound -
+     the missing coverage is a test gap, not a defect.
+
+2. **Fixed** (commit `9ed8ea8`, branch `claude/inspiring-fermat-aihgca`):
+   `ctg_summary.sync_from_hub` contains per-file failures by design - an unreadable or
+   unparseable file is counted under `rejected` with a reason and the loop continues - but
+   `import_summary` sat **outside** that boundary. A `sqlite3.IntegrityError` while storing one
+   email escaped the loop, so every later file went unimported and `ctg-summary-sync` exited
+   with a traceback instead of a report. Reachable today: `cts_game`'s primary key is
+   `(email_id, away, home)`, so an email listing the same team pair twice raises on the second
+   game, while `cts_player` already used `INSERT OR IGNORE` for the same class of duplicate.
+   It matters most on the operator's **first** run, when `backfillAll` loads ~297 historical
+   emails at once and one odd file would cost all of them. Only `IntegrityError` is caught:
+   `import_summary` runs inside `with conn`, so the email is already rolled back and the store
+   is unchanged, and it joins the parse rejections in the report. Operational errors (locked
+   store, full disk) still propagate rather than being recorded as data quality. Regression
+   test `test_a_file_the_store_rejects_does_not_abort_the_sync` fails before the change
+   (`IntegrityError`) and passes after.
+
+3. **Reviewed, no defect found** (so the next agent does not redo it): the CTG parser against
+   both real emails line by line - the `_FAV_LINE` / `_GAME_LINE` / `_RECORD_LINE` /
+   `_GARBAGE_LINE` / `_PLAYER_LINE` chain, `_clean`'s markdown-link and game-id extraction,
+   `_player`'s shooting-split and count regexes (including the `5 fouls` and
+   `[much lower minutes than average]` cases), and `_validate`'s margin/point-difference
+   cross-check, which is arithmetically correct on all 11 fixture games; `games_asof`'s
+   lexicographic `received_utc` ordering (safe - `_iso` always normalises to `+00:00`);
+   `match_to_espn`'s orientation and `espn_not_in_email` accounting; `minutes_tags`'s ledger
+   SQL, which matches the real `feedback_db` schema, and `_result`, which is safe because
+   `_normal_result` normalises `win_loss_push` to exactly `W`/`L`/`PUSH` on write (no
+   `PENDING` can be mapped to `push`); `GameRow.home_pts` can never be `NULL`
+   (`INCOMPLETE_EVENT` rejects it and the column is `NOT NULL`), so the score join cannot
+   `TypeError`; the Apps Script's `Date:` header is ISO-8601-Z and therefore parseable;
+   `blowout_calibration`'s walk-forward (the weekly refit against a daily-updated base rate is
+   a conservative asymmetry, biased toward FAIL, not a bug); yesterday's
+   `_l5_player_stats` fix (labels are exactly PRA/PR/PA and `MIN_GAMES = 3` rules out the empty
+   `min()`); and the two `block-reasoning` hooks, whose deny patterns are still byte-identical.
+
+4. **Carried over from 2026-12-07, re-verified today, still unfixed.** The first is the one
+   that matters:
+   - **High, do not let this sit: `scripts/pr_automerge.py` `load_prs` reads changed paths from
+     `gh pr list --json files`, which GitHub caps at 100 files per PR.** `protected_files()`
+     therefore only inspects the first 100 paths, so a PR with more than 100 changed files that
+     touches `calibration/`, `data/`, `.github/`, `scripts/pr_automerge.py` or
+     `docs/remediation/publication_hold.json` **after** position 100 passes the gate and is
+     merged unattended - including a PR that edits the automation merging it. Latent rather
+     than active: the five most recent PRs were 2-13 files, but this repo has merged 66- and
+     142-file batches. Fix: `gh api repos/{repo}/pulls/{n}/files --paginate`, or refuse any PR
+     whose file list hits exactly 100. Not fixed here on purpose - the file is itself a
+     protected path the repo's own policy says needs a human.
+   - **Medium-Low (downgraded from yesterday's framing, with new evidence): automerge merges
+     land on `master` with no post-merge CI.** Re-confirmed: PR #485 was merged by
+     `github-actions[bot]` at 04:56:04Z and `7a6e13d` carries only an `automerge` check - no
+     `Offline Pytest`, no `Static Type Checking`, because the merge push is made with
+     `GITHUB_TOKEN`. **But** `decide()` only returns `MERGE` at `behind_by == 0`, so the merge
+     commit's tree is byte-identical to the validated PR head: `tree(7a6e13d) == tree(bb47073)`
+     (and `tree(26af746) == tree(5fc782e)` the day before), and that head was green on
+     core/typecheck/provider. So master's *content* is CI-validated; what is missing is a run
+     attributed to the merge commit. Yesterday's note read as "master is unvalidated", which
+     overstates it. Still worth closing (`AUTOMERGE_TOKEN`, or a scheduled CI run against
+     `master`), just not urgent.
+   - `pr-automerge.yml` `LIVE:` - `workflow_dispatch` with `live: false` still yields
+     `false || (vars == 'true')`, so an explicit dry-run dispatch cannot override the repo
+     variable. The header comment still claims "Ships in DRY-RUN mode" while the bot has now
+     merged on two consecutive days.
+   - **PR #483 is still red and now conflicted**: `typecheck` fails with the same 4 mypy
+     `union-attr` errors in `outlier_nba/surge_scanner.py:115,149,150,152`, and the branch is
+     `mergeable_state: dirty`, 7 commits behind, 2 ahead. `core` and `provider` are green.
+     Automerge correctly refuses it. It is the only open PR - the ~20-PR backlog earlier
+     reviews complained about is **drained**, which is the automerge workflow earning its keep.
+     Not touched here: not this session's PR.
+   - `.pytest_pr1_tmp/` (334 tracked files, 2.2 MB of pytest scratch, added 2026-10-06 in
+     `e9244b9`) is still committed and still not gitignored. Reported in at least five previous
+     handoffs and still awaiting a human call; `git rm -r --cached .pytest_pr1_tmp` plus a
+     `.gitignore` entry is the whole fix.
+   - `outlier_nba/slate_render.py:311` `dir_word` dead local; `make typecheck` still cannot run
+     on Python >= 3.12 locally; the CRLF/LF split in `backtest_onoff.py`, `cli.py` and 7 others.
+
+5. **New, low severity, reported not fixed** (not named in any previous handoff):
+   `outlier_scrapers/stake_calibration.py:120` reads
+   `return 0.0 if cal_k <= 0.0 else 0.0` - both branches return `0.0` (ruff RUF034). It is
+   **behaviourally inert**, and `0.0` is the conservative answer for `source_k <= 0` either way,
+   so there is no live bug; but it is stake-sizing code and the vestigial condition suggests an
+   unfinished thought. Deliberately left alone: collapsing it is cosmetic, and changing it to
+   anything else would alter stake math and needs an owner ruling. Present since `e9244b9`
+   (2026-10-06).
+
+6. **Next steps**:
+   (a) Land the `load_prs` pagination fix in 4 - it is the only finding here that can cause
+       unattended harm, and it needs a human because the file is protected.
+   (b) Decide PR #483: rebase onto `master`, then assign the mypy narrowing to one local and
+       narrow that (yesterday's diagnosis still holds - they are narrowing limitations, not
+       runtime bugs).
+   (c) Still waiting on the owner for the CTG Phase 1 rollout: install the Apps Script, run
+       `backfillAll`, then `installDailyTrigger`; then run `ctg-summary-sync` and **inspect
+       `unparsed_lines` on the first real files** - Gmail's plain-text body may differ from the
+       fixtures' markdown-style text. After the backfill, run `ctg-summary-blowout` both ways
+       and compare with `--drop-null-garbage` to test the "missing line = no garbage time"
+       assumption.
+   (d) Give the four `ctg-summary-*` subcommands an argparse-dispatch test; they are currently
+       covered only by direct handler calls.
+
+---
+
 # HANDOFF - 2026-12-08 (Claude, CTG Game Summary emails - Phase 1)
 
 **Scope**: ingest Cleaning the Glass's daily "Game Summary" emails (`ben@sm.cleaningtheglass.com`,
