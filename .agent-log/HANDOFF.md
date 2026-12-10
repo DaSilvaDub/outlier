@@ -55,7 +55,7 @@ closed, nothing else new.
      deliberate fall-through default; `outlier_nba/cli.py` (17) and
      `outlier_scrapers/feedback.py` (15) dispatch every one. No orphans.
 
-3. **Fixed** (branch `claude/inspiring-fermat-wz5l03`). Both were carried-over items, not new.
+3. **Fixed** (branch `claude/inspiring-fermat-wz5l03`, commits `017cb0e` + `72043b8`, **PR #488**, needs a human merge). Both were carried-over items, not new.
    - **`.github/workflows/pr-automerge.yml` - an explicit dry-run dispatch ran LIVE.**
      `LIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.live || vars.PR_AUTOMERGE_ENABLED == 'true' }}`.
      GitHub's `&&`/`||` return an *operand*, not a boolean, so the `cond && a || b` ternary
