@@ -1,7 +1,10 @@
 # Deterministic PR triage + auto-merge (scripts/pr_automerge.py). No model is called.
 #
-# Ships in DRY-RUN mode: the job only reports what it would do. To go live set the repository
-# variable PR_AUTOMERGE_ENABLED=true (Settings > Secrets and variables > Actions > Variables).
+# Dry run by default, but NOT necessarily now: the scheduled and workflow_run jobs merge for real
+# whenever the repository variable PR_AUTOMERGE_ENABLED=true (Settings > Secrets and variables >
+# Actions > Variables), so read that variable to know the mode this repo is actually in.
+# A manual run is the exception: workflow_dispatch always obeys its own `live` input (default
+# false) and ignores the variable, so a dispatch is a dry run unless you explicitly ask for live.
 #
 # Optional secret AUTOMERGE_TOKEN (a PAT or app token with contents + pull-requests write):
 # without it, PRs that fall behind master are reported but not refreshed, because a push made
@@ -48,7 +51,11 @@ jobs:
           GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN || github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           HAS_PAT: ${{ secrets.AUTOMERGE_TOKEN != '' }}
-          LIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.live || vars.PR_AUTOMERGE_ENABLED == 'true' }}
+          # Both halves test the event. GitHub's && / || yield an operand, not a boolean, so the
+          # usual `cond && a || b` ternary collapses to `b` whenever `a` is false -- here that
+          # turned an explicit dry-run dispatch (live: false) into `false || (vars == 'true')`,
+          # i.e. a LIVE run. Gating the fallback on "not a dispatch" keeps the input authoritative.
+          LIVE: ${{ (github.event_name == 'workflow_dispatch' && inputs.live) || (github.event_name != 'workflow_dispatch' && vars.PR_AUTOMERGE_ENABLED == 'true') }}
         run: |
           args=(--base "${{ github.event.repository.default_branch }}")
           [ "$LIVE" = "true" ] && args+=(--live)
