@@ -1,3 +1,128 @@
+# HANDOFF - 2026-12-10 (Claude, scheduled daily debug review)
+
+**Scope**: `master` is still `1436f03` - unchanged since the 2026-12-08 review. The 2026-12-09
+session's work never merged, so **its handoff is not in this file**: read it on
+`origin/claude/inspiring-fermat-6ik5pp` (PR #487). This run therefore re-ran the full check set
+against `1436f03`, ran four bug-class sweeps no previous review had done, and closed two
+carried-over items. No reasoning models, desk runners or provider calls (house rule). Nothing
+written to `calibration/` or `data/`.
+
+Cloud STEP 0 done: tree clean, HEAD == `origin/master` (`1436f03`), all 5 upgrade markers present
+in `pack.py` / `daily_job.py`.
+
+**Verdict: no new defect found in the codebase.** Two carried-over items fixed, one test gap
+closed, nothing else new.
+
+1. **Checks run** (cloud sandbox; `pip install -e .` as the last two handoffs advise - resolves
+   openai 2.54.0 / anthropic 0.125.0, inside the repo's pins, and pulls `httpx` transitively).
+   - `pytest` on `1436f03` - **4550 passed, 9 skipped** in 317s. Identical to the 12-09
+     baseline, so nothing regressed while master sat still.
+   - `pytest` with this session's change - **4556 passed, 9 skipped** (4550 + the 6 new tests).
+     Tree clean afterwards.
+   - `pyright outlier_scrapers outlier_nfl outlier_nba` - **0 errors**, the 2 known
+     `reportMissingImports` warnings.
+   - `mypy --python-version 3.13` on the changed test file - clean.
+   - `ruff` on the changed test file - the one finding (DTZ001 at line 181) is pre-existing and
+     deliberate (it is the naive-datetime input `games_asof` must reject).
+
+2. **Four bug-class sweeps, all clean.** Recording the method and the outcome so the next agent
+   does not repeat them. Previous reviews swept `F821,F811,F632,B006,B008,B023,B026,RUF034,PLE,
+   E711-E714,SIM222,SIM223`; these are the classes they did **not** cover.
+   - `ruff --select B905,B031,B035,B018,B017,PLW012*,PLW0133,PLR0133,PLR1704,F50*,F52*,F6*,
+     PLE12*,PLE13*,B032,B033,RUF017,RUF019` over `outlier_scrapers outlier_nba outlier_nfl
+     scripts mcps plugins`: **29 hits, all B905** (`zip()` without `strict=`), and every one was
+     run down by hand. All are **equal-length by construction** and therefore stylistic, not
+     bugs: pairwise `zip(xs, xs[1:])` (`ladders.monotonicity_violations`,
+     `official_availability`, `track/backtest` starts/ends); a list derived one-to-one from the
+     other operand (`floor_calibration` `_weights(rows)` / `_metrics`, `trial_scorecard`
+     `profits` from `graded`, `gate_backtest` `settle_picks(todo)`, `team_run` `usable` mask);
+     fixed-arity tuples (`enrich_close.identities_conflict` / `merge_identities`); and a numpy
+     boolean mask over the same axis (`player_model` `keep` vs `columns`). Do not "fix" these by
+     adding `strict=True` without reading each site - it buys nothing here.
+   - **SQL INSERT arity**: every `INSERT INTO t (cols) VALUES (placeholders)` in 262 files -
+     **0 mismatches**.
+   - **INSERT columns vs the committed schema**: indexed 18 `CREATE TABLE` bodies (plus
+     `ALTER TABLE ADD COLUMN`) and checked every INSERT column list against them. 7 were
+     flagged and **all 7 are artifacts of the crude regex**, not drift - e.g. `ctg_capture`'s
+     body contains an inline comment `(game logs)` whose `)` ends the match early, and the rest
+     are schemas built from concatenated string literals. The columns all exist.
+   - **Naive/aware datetime mixing**: every bare `datetime.now()` and `utcnow()` in
+     `outlier_scrapers outlier_nba outlier_nfl scripts`. 4 hits, all `.strftime()` formatting or
+     deliberately-local run-directory stamps; `boxscore_nflverse._utcnow` is aware. No finding.
+   - **CLI subcommand dispatch integrity**: checked all 8 files that call `add_parser`, that
+     every declared subcommand reaches a handler. `nfl_archive`, `nfl_rebuild` and
+     `ai_pr_review` use `set_defaults(func=/handler=)`; `nfl_snapshot_diff`'s `diff` is the
+     deliberate fall-through default; `outlier_nba/cli.py` (17) and
+     `outlier_scrapers/feedback.py` (15) dispatch every one. No orphans.
+
+3. **Fixed** (branch `claude/inspiring-fermat-wz5l03`). Both were carried-over items, not new.
+   - **`.github/workflows/pr-automerge.yml` - an explicit dry-run dispatch ran LIVE.**
+     `LIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.live || vars.PR_AUTOMERGE_ENABLED == 'true' }}`.
+     GitHub's `&&`/`||` return an *operand*, not a boolean, so the `cond && a || b` ternary
+     collapses to `b` whenever `a` is false: a dispatch with `live: false` became
+     `false || (vars == 'true')`, i.e. a live merging run. Verified by replaying GitHub's operand
+     semantics over all 7 event/input/variable combinations - the old expression is wrong in
+     **exactly one** case (dry-run dispatch while the variable is on) and the new one is right in
+     all 7. Fix: gate the fallback on `github.event_name != 'workflow_dispatch'`, so the input
+     stays authoritative for a manual run. The stale "Ships in DRY-RUN mode" header - which has
+     read as a statement of current state while the bot merged on four consecutive days - now
+     says the variable decides and a dispatch is the exception. Carried since 2026-12-07.
+   - **The four `ctg-summary-*` subcommands now have an argparse-dispatch test** (open since
+     2026-12-08; they were covered only by direct handler calls). They route through
+     `getattr(ctg_summary_cli, summary_commands[args.command])`, so a renamed handler or a
+     mistyped table entry is an `AttributeError` or a silent mis-route that only an operator
+     would hit. 6 tests: one parametrized case per subcommand asserting the *named* handler ran
+     and the namespace carries `--store` / `--out` / `--drop-null-garbage`; `ctg-summary-sync`
+     end-to-end through the parser against the real fixture email; and the
+     store-inside-the-repository refusal. **Both failure modes were confirmed to fail the test**
+     before it was accepted: a renamed handler (`AttributeError`) and a table entry pointing at
+     the wrong handler (the route assertion).
+
+4. **Carried over, re-verified today, still unfixed.** Nothing has moved since 12-09.
+   - **Merge PR #487 by hand** - the `load_prs` 100-file pagination fix from the 12-09 session.
+     Still open, `mergeable_state: clean`, 3 files. The automerge job cannot take it: it touches
+     `scripts/pr_automerge.py`, a protected path. **This session's PR has the same property**
+     (it touches `.github/`), so both need a human.
+   - Medium-Low: automerge merges land on `master` with no post-merge CI (the merge push uses
+     `GITHUB_TOKEN`). The 12-08 qualification still holds and is the point: `decide()` only
+     returns `MERGE` at `behind_by == 0`, so the merge commit's tree is byte-identical to the
+     CI-validated PR head. Master's *content* is validated; the missing thing is a run attributed
+     to the merge commit. Fix: `AUTOMERGE_TOKEN`, or scheduled CI on `master`.
+   - **PR #483 unchanged since 2026-12-07**: `typecheck` fails (4 mypy `union-attr` in
+     `outlier_nba/surge_scanner.py:115,149,150,152`), `mergeable_state: dirty`, 7 files. `core`
+     and `provider` green. Automerge correctly refuses it. Still the only other open PR.
+   - `.pytest_pr1_tmp/` - 334 tracked files of pytest scratch, still committed, still no
+     `.gitignore` entry. Seven handoffs now. `git rm -r --cached .pytest_pr1_tmp` plus a
+     `.gitignore` line is the whole fix, but removing 334 tracked files is a human's call.
+   - `outlier_scrapers/stake_calibration.py:120` `return 0.0 if cal_k <= 0.0 else 0.0` (RUF034) -
+     inert, conservative either way, stake-sizing code, needs an owner ruling. Left alone.
+   - `outlier_nba/slate_render.py:311` `dir_word` dead local (F841) - confirmed on 12-09 not to
+     hide missing text. Cosmetic.
+   - The CRLF/LF split in `backtest_onoff.py`, `cli.py` and 7 others.
+
+5. **Sandbox gotcha worth knowing** (cost this session a bad full-suite run). To prove a new test
+   can fail, I broke `outlier_nba/cli.py`'s dispatch table with `sed`, ran the test, then
+   restored with `git checkout --`. The full suite then failed that test anyway. Cause: the
+   broken and restored sources are **byte-identical in length** (`run_summary_minutes` and
+   `run_summary_blowout` are both 19 chars) and the restore landed in the **same mtime second**,
+   so CPython's size+second source check judged the `__pycache__/*.pyc` compiled from the broken
+   source still valid and kept using it. After `find . -name __pycache__ -prune -exec rm -rf`,
+   the suite is green. If you revert a same-length edit, clear `__pycache__` before re-running.
+
+6. **Next steps**:
+   (a) **Merge PR #487 and this session's PR by hand** - both touch protected paths on purpose,
+       so the automerge job will refuse them and say so.
+   (b) Decide on `AUTOMERGE_TOKEN` or scheduled CI on `master` (4).
+   (c) Decide PR #483: rebase onto `master`, then narrow the 4 mypy `union-attr`s (they are
+       narrowing limitations, not runtime bugs - the 2026-12-07 diagnosis still holds).
+   (d) Still waiting on the owner for the CTG Phase 1 rollout: install the Apps Script, run
+       `backfillAll`, then `installDailyTrigger`; then run `ctg-summary-sync` and **inspect
+       `unparsed_lines` on the first real files** - Gmail's plain-text body may differ from the
+       fixtures' markdown-style text. After the backfill, run `ctg-summary-blowout` both ways and
+       compare with `--drop-null-garbage` to test the "missing line = no garbage time" assumption.
+
+---
+
 # HANDOFF - 2026-12-08 (Claude, scheduled daily debug review)
 
 **Scope**: code-health pass over everything that landed on `master` since the 2026-12-07
