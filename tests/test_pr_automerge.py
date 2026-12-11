@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -93,3 +94,56 @@ def test_report_lists_every_pr_and_mode() -> None:
     text = am.render_report(decisions, live=False)
     assert "DRY RUN" in text and "#7" in text and "#8" in text
     assert "LIVE" in am.render_report(decisions, live=True)
+
+
+def test_truncated_file_list_never_merges() -> None:
+    """A PR whose changed paths could not all be read is a human's call, not automation's."""
+    decision = am.decide(_pr(files=("tests/test_x.py",), files_truncated=True))
+    assert decision.action is am.Action.SKIP
+    assert "truncated" in decision.reason
+
+
+def _paged_gh(pages: list[list[str]]):
+    """Stub `_gh` that serves `repos/.../files?...&page=N` from `pages`."""
+    calls: list[int] = []
+
+    def fake(*args: str, check: bool = True) -> str:
+        assert args[0] == "api" and "/files?" in args[1], args
+        page = int(args[1].rsplit("page=", 1)[1])
+        calls.append(page)
+        names = pages[page - 1] if page <= len(pages) else []
+        return json.dumps([{"filename": n} for n in names])
+
+    return fake, calls
+
+
+def test_changed_paths_reads_past_the_graphql_hundred_file_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 101 changed files with the protected one last: exactly the shape that slipped the gate
+    # when the list came from `gh pr list --json files` (capped at 100, unpaginated).
+    first = [f"outlier_nfl/mod_{i}.py" for i in range(am.FILES_PAGE_SIZE)]
+    fake, calls = _paged_gh([first, ["calibration/model.json"]])
+    monkeypatch.setattr(am, "_gh", fake)
+
+    paths, truncated = am.changed_paths("o/r", 1)
+
+    assert calls == [1, 2]
+    assert len(paths) == am.FILES_PAGE_SIZE + 1
+    assert not truncated
+    assert am.protected_files(paths) == ("calibration/model.json",)
+    assert am.decide(_pr(files=paths)).action is am.Action.SKIP
+
+
+def test_changed_paths_stops_at_the_rest_ceiling_and_reports_truncation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = [f"outlier_nfl/mod_{i}.py" for i in range(am.FILES_PAGE_SIZE)]
+    fake, calls = _paged_gh([list(full) for _ in range(am.FILES_MAX_PAGES + 2)])
+    monkeypatch.setattr(am, "_gh", fake)
+
+    paths, truncated = am.changed_paths("o/r", 1)
+
+    assert truncated
+    assert len(calls) == am.FILES_MAX_PAGES
+    assert len(paths) == am.FILES_MAX_PAGES * am.FILES_PAGE_SIZE

@@ -1,3 +1,108 @@
+# HANDOFF - 2026-12-09 (Claude, scheduled daily debug review)
+
+**Scope**: nothing new landed on `master` since the 2026-12-08 review - `7a6e13d..1436f03` is
+only that session's own merged PR #486 (the CTG sync fix + its handoff), already verified
+there. So this run re-ran the full check set against `1436f03` and spent the rest of its
+budget closing the top carried-over finding. No reasoning models, desk runners or provider
+calls (house rule). Nothing written to `calibration/` or `data/`.
+
+Cloud STEP 0 done: tree clean, HEAD == `origin/master` (`1436f03`), all 5 upgrade markers
+present in `pack.py` / `daily_job.py`.
+
+1. **Fixed - the carried-over High (commit `6cd6bea`, branch `claude/inspiring-fermat-6ik5pp`,
+   PR #487, needs a human merge).** `scripts/pr_automerge.py` `load_prs` read each PR's
+   changed paths from `gh pr list --json files`. **Verified, not inferred**: that field is
+   GitHub's GraphQL `files` connection and gh hardcodes it as `files(first: 100)` with no
+   pagination -
+   `strings "$(which gh)" | grep -o 'files(first: *[0-9]*'` -> `files(first: 100)` on
+   gh 2.89.0, the version on the runners. So `protected_files()` only ever inspected a PR's
+   first 100 paths, and a PR with >100 changed files touching `calibration/`, `data/`,
+   `.github/`, `scripts/pr_automerge.py` or `docs/remediation/publication_hold.json` **after**
+   position 100 cleared the gate and would merge unattended - including a PR editing the
+   automation itself. Reproduced on the pure policy function: the same PR is `MERGE` with the
+   list capped at 100 and `SKIP` with the full list.
+   Fix: new `changed_paths()` reads the REST file list, paged **explicitly** with
+   `per_page`/`page` (not `--paginate`, which can stop quietly) so a short page is the only
+   stop condition; `files` dropped from the GraphQL field list. REST's own 3000-file ceiling
+   now sets `files_truncated`, and `decide()` skips such a PR rather than clearing a check it
+   cannot perform - the gate fails closed. `decide()` stays pure. 3 regression tests.
+   Live-checked `changed_paths` against the real API: PR #479 returns all 56 paths and flags
+   `docs/remediation/publication_hold.json`; PR #486 returns 3 with no hit.
+   **The PR will be refused by the automerge job** (`touches protected paths; needs a human`)
+   - that refusal is the policy working. Merge it by hand.
+
+2. **Checks run** (cloud sandbox). Per yesterday's note, the container was set up with
+   `pip install -e .`, which resolves inside the repo's pins (openai 2.54.0,
+   anthropic 0.125.0) and pulls `httpx` transitively, so collection succeeds with no manual
+   package list. Use that, not `pip install <names>`.
+   - `pytest` on `1436f03` - **4550 passed, 9 skipped** in 377s; with the fix
+     **4553 passed, 9 skipped** in 353s. Tree clean afterwards.
+   - `pyright outlier_scrapers outlier_nfl outlier_nba` - **0 errors**, the 2 known
+     `reportMissingImports` warnings.
+   - `mypy --python-version 3.13 scripts/pr_automerge.py` - clean. The carried-over local
+     blocker (numpy stubs vs `python_version = "3.11"`) is unchanged.
+   - `ruff` - both changed files clean. Repo-wide is **1141** on the locked 0.16.5 and 1107 on
+     0.17.6; earlier handoffs' "634" was a narrower scope, so do not read the jump as a
+     regression. Pin matters: `requirements.lock` has `ruff==0.16.5`, `requirements.txt` only
+     `ruff>=0.5.0`.
+   - `python -m compileall` over the tree (minus `.pytest_pr1_tmp`) - no syntax errors.
+   - **High-signal bug-rule sweep** (`F821,F811,F632,B006,B008,B023,B026,RUF034,PLE,PLW012*,
+     E711-E714,SIM222,SIM223`) over `outlier_scrapers outlier_nba outlier_nfl scripts mcps
+     plugins`: 35 hits, **no undefined names and no redefinitions**, and every B023/B008 run
+     down by hand is a false positive - `drives.weights`, `portfolio.build_clusters`,
+     `tape_nflverse.healthy`/`best` and `quarantine_audit_outputs.walk` are all called inside
+     the same loop iteration, `gemini_research`'s lambda is invoked immediately by
+     `execute_with_retry`, and `slate_report.run_slate`'s `cfg: SlateConfig = SlateConfig()`
+     default is a **frozen** dataclass never mutated in the function. Recording this so the
+     next agent does not re-chase them.
+
+3. **Carried over, re-verified today, still unfixed.**
+   - **Medium-Low: automerge merges land on `master` with no post-merge CI**, because the merge
+     push uses `GITHUB_TOKEN`. Yesterday's qualification still holds and is the important part:
+     `decide()` only returns `MERGE` at `behind_by == 0`, so the merge commit's tree is
+     byte-identical to the validated PR head. Master's *content* is CI-validated; what is
+     missing is a run attributed to the merge commit. Fix: `AUTOMERGE_TOKEN`, or a scheduled CI
+     run against `master`.
+   - `pr-automerge.yml` `LIVE:` - `github.event_name == 'workflow_dispatch' && inputs.live ||
+     vars.PR_AUTOMERGE_ENABLED == 'true'`. GitHub's `&&`/`||` return operand values, so a
+     dispatch with `live: false` collapses to `false || (vars == 'true')` and an explicit
+     dry-run **cannot** override the repo variable. Also the header comment still claims "Ships
+     in DRY-RUN mode" while the bot has now merged on three consecutive days (#484, #485,
+     #486). Needs `|| (github.event_name != 'workflow_dispatch' && vars... == 'true')`.
+     `.github/` is a protected path - left for a human on purpose.
+   - **PR #483 unchanged since 2026-12-07**: `typecheck` still fails (4 mypy `union-attr` in
+     `outlier_nba/surge_scanner.py:115,149,150,152`), `mergeable_state: dirty`. `core` and
+     `provider` green. Automerge correctly refuses it. It is still the only other open PR.
+   - `.pytest_pr1_tmp/` - **334 tracked files** of pytest scratch, still committed, still no
+     `.gitignore` entry. Reported in six handoffs now; `git rm -r --cached .pytest_pr1_tmp`
+     plus a `.gitignore` line is the whole fix, but it is a human's call.
+   - `outlier_scrapers/stake_calibration.py:120` `return 0.0 if cal_k <= 0.0 else 0.0` -
+     both branches `0.0` (RUF034). Behaviourally inert and `0.0` is the conservative answer
+     either way, so no live bug; it is stake-sizing code, so changing it to anything else
+     needs an owner ruling. Left alone.
+   - `outlier_nba/slate_render.py:311` `dir_word` - confirmed dead (ruff F841). **Checked this
+     time whether it hides missing text: it does not.** The TEAM_TOTAL thesis already prints
+     `{gap_pts:+.1f} pts vs the {line_val:g} line` and `b.side`, and no sibling branch uses a
+     direction word, so the local is redundant, not an unfinished sentence. Cosmetic only.
+   - The CRLF/LF split in `backtest_onoff.py`, `cli.py` and 7 others.
+
+4. **Next steps**:
+   (a) **Merge PR #487 by hand** - the automerge job cannot, by its own policy.
+   (b) Fix the `LIVE:` expression and the stale "DRY-RUN" header comment in
+       `pr-automerge.yml`; decide on `AUTOMERGE_TOKEN` or scheduled CI on `master` (3).
+   (c) Decide PR #483: rebase onto `master`, then narrow the 4 mypy `union-attr`s (they are
+       narrowing limitations, not runtime bugs - diagnosis from 2026-12-07 still holds).
+   (d) Still waiting on the owner for the CTG Phase 1 rollout: install the Apps Script, run
+       `backfillAll`, then `installDailyTrigger`; then run `ctg-summary-sync` and **inspect
+       `unparsed_lines` on the first real files** - Gmail's plain-text body may differ from
+       the fixtures' markdown-style text. After the backfill, run `ctg-summary-blowout` both
+       ways and compare with `--drop-null-garbage` to test the "missing line = no garbage
+       time" assumption.
+   (e) Give the four `ctg-summary-*` subcommands an argparse-dispatch test (open since
+       2026-12-08); they are covered only by direct handler calls.
+
+---
+
 # HANDOFF - 2026-12-08 (Claude, scheduled daily debug review)
 
 **Scope**: code-health pass over everything that landed on `master` since the 2026-12-07
