@@ -852,8 +852,8 @@ def test_wnba_regular_season_row_repriced_in_the_postseason_window_is_not_playof
     assert record["distribution"]["mean"] == pytest.approx(32.0 * 0.65, abs=0.1)
 
 
-def test_wnba_row_without_an_event_date_still_reads_the_postseason_from_as_of():
-    """The as_of fallback stays: it is the only date some audit rows carry."""
+def test_wnba_row_without_a_game_date_is_not_playoffs():
+    """as_of is the run clock. No game date means no playoff minutes expansion."""
     row = {
         "sport": "WNBA",
         "market_type": "PTS",
@@ -868,7 +868,28 @@ def test_wnba_row_without_an_event_date_still_reads_the_postseason_from_as_of():
     record = wnba_projection_record(row, features=features)
 
     assert record is not None
-    assert record["distribution"]["mean"] == pytest.approx(35.2 * 0.65, abs=0.1)
+    # 32.0 min * 0.65 ppm. October as_of alone must not add the +10% expansion.
+    assert record["distribution"]["mean"] == pytest.approx(32.0 * 0.65, abs=0.1)
+
+
+def test_wnba_august_game_date_with_october_as_of_is_not_playoffs():
+    """An August game_date stays regular season when the run clock is October."""
+    row = {
+        "sport": "WNBA",
+        "market_type": "PTS",
+        "line": 19.5,
+        "selection": "Paige Bueckers - Points OVER 19.5",
+        "game_date": "2026-08-20",
+        "as_of": "2026-10-28T13:00:00Z",
+    }
+    features = {
+        "projected_minutes": 32.0,
+        "points_per_minute": 0.65,
+    }
+    record = wnba_projection_record(row, features=features)
+
+    assert record is not None
+    assert record["distribution"]["mean"] == pytest.approx(32.0 * 0.65, abs=0.1)
 
 
 def test_wnba_postgame_rebound_vacuum_multiplier():
