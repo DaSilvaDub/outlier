@@ -1,3 +1,135 @@
+# HANDOFF - 2026-12-11 (Claude, scheduled daily debug review)
+
+**Scope**: code-health pass over everything that landed on `master` since the 2026-12-08
+review (`7a6e13d..69f40ff`). Only one code commit is new to master: `c8c2131`
+(PR #490, Cursor/grok) "fix(nfl): read close implied probability as a percentage".
+`9ed8ea8` is the previous review's own fix. No reasoning models, desk runners or provider
+calls (house rule). Nothing written to `calibration/` or `data/`.
+
+Cloud STEP 0 done: tree clean, HEAD == `origin/master` (`69f40ff`), all 5 upgrade markers
+present in `pack.py` / `daily_job.py`.
+
+1. **Checks run** (cloud sandbox; `pip install -e .` + `pip install httpx`, which resolves
+   openai 2.54 / anthropic 0.125 as CI does - follow the 2026-12-08 note, not bare
+   `pip install <names>`).
+   - `pytest` - **4551 passed, 9 skipped** in 326s (4550 on 7a6e13d; `c8c2131` adds one).
+     Tree clean afterwards.
+   - `pyright outlier_scrapers outlier_nfl outlier_nba` - **0 errors**, the 2 known
+     `reportMissingImports` warnings.
+   - `mypy --python-version 3.13 outlier_nfl/settle.py` - clean (the numpy-stub blocker at
+     the configured `python_version = "3.11"` still reproduces locally).
+   - `ruff` on the 4 files `7a6e13d..69f40ff` touched - 9 findings, **byte-identical to the
+     same files at `7a6e13d`** (verified by re-running ruff on the pre-commit copies), so
+     `c8c2131` introduced no new lint. All are the known backlog (I001/UP035/TRY004/
+     ISC004/PERF102/UP017).
+   - Targeted bug-rule sweep (`ruff --select F,B,E7,PLE,PLR0133,PLR1704,PLW,RUF034,SIM2...`)
+     repo-wide: **no real defects.** All 19 `B023` sites (`drives.py`, `tape_nflverse.py`,
+     `portfolio.py`, `gemini_research.py`, `quarantine_audit_outputs.py`) define and consume
+     the closure inside the same loop iteration - false positives, confirmed by reading each.
+     `test_nfl_roster.py:390` `F811` is a redundant local re-import inside one test, not a
+     shadowed test function. The `stake_calibration.py:120` RUF034 from 2026-12-08 is
+     unchanged and still inert.
+
+2. **Reviewed `c8c2131` in full - correct, and the fix matters more than the commit message
+   says.** `close_implied` is a percentage everywhere it is written: `american_to_implied_
+   probability` returns 0-100 (`games.py:127`), `models.py:92` documents the field as such,
+   `enrich_close.py:340` copies `implied_probability` into it, `close_feed.py:144` adds
+   `implied_delta_pts` to it, and `fetch_odds_close.py:432` fills it from
+   `american_to_implied_probability`. `settle.py` was the **only** reader, so the change is
+   complete; `_prob_01(snap.model_p)` correctly stays on the fraction path
+   (`models.py` documents `model_p` as 0-1).
+   Severity note the PR body understates: CLV is not report-only. `trial_scorecard.
+   evaluate_stop_criteria` gates on `clv_mean_pts` vs `clv_mean_floor_pts`, and
+   `EARNED_TRUST` requires the CLV rule to be `ok` (`trial_scorecard.py:303-328`). Before
+   `c8c2131`, any bet whose price did not move but whose implied probability was under 1%
+   (longer than about +9900) scored ~+98 CLV points, so a handful of unchanged longshots
+   could carry the CLV gate on their own. **Any trial scorecard or settle report already
+   produced on the operator's box is overstated and should be regenerated.** Nothing is
+   persisted in the checkout (`calibration/` holds no CLV artifact) and CLV does not feed
+   `stake_calibration`, so no stored model input is affected.
+
+3. **Changed here** (branch `claude/inspiring-fermat-asxbzw`): documentation only.
+   `scripts/nfl_snapshot_diff.py`'s A16 harness still called `close_implied: 0.5455` the
+   `fraction_units` case and the module docstring still said A16 settles a close "in fraction
+   units" - the exact reading `c8c2131` removed. Renamed the case to
+   `close_under_one_percent` and said in the comment that 0.5455 is 0.5455 percent. No
+   behaviour change; `harness_case` appears in captures, so an A16 before/after diff across
+   this commit will show the case renamed once.
+
+4. **No new code defect found on master.** The ruff sweep, the unit audit of every
+   `implied_probability` / `implied_prob` site in `outlier_nfl`, `outlier_nba` and
+   `outlier_scrapers`, and the full suite all came back clean. One site was checked and
+   cleared rather than reported: `ultimate_alt._probability` has the same ambiguous
+   `> 1.0 -> /100` rule that bit `settle.py`, and `alt_bankroll_props.py:343` writes
+   `implied_prob` as a percentage while `sizing.py` writes it as a fraction - but the board
+   gate requires an L10 hit rate >= 80%, so a sub-1% price can never reach it, and every
+   `ultimate_alt` row is shadow-only (`actionable: "false"`, blank
+   `recommended_units_pre_news`). Not a credible bug; left alone.
+
+5. **NEEDS A HUMAN - the merge bot is fully stalled and master is carrying confirmed bugs.**
+   This is the one thing on this page that needs action. `pr-automerge` is LIVE and running
+   (`vars.PR_AUTOMERGE_ENABLED=true`; run 48757157615 at 09:45Z), but **all 12 open PRs are
+   skipped and nothing can merge**:
+   - **#492, #494, #495** are green on core/typecheck/provider and carry no hold label, and
+     are skipped only with "2 commit(s) behind base and no AUTOMERGE_TOKEN to refresh it".
+     `master` moved at 09:12Z (`c8c2131`), so every open PR went 2 behind at once and
+     `decide()` will never return MERGE for any of them again. Nothing drains without a human:
+     set the `AUTOMERGE_TOKEN` secret (then `--can-update-branch` is passed and the bot
+     refreshes branches itself) or press "Update branch" on each PR.
+   - **#487 "fix(automerge): read every changed path, not the first 100"** and
+     **#488 "fix(ci): an explicit dry-run automerge dispatch no longer runs live"** are both
+     green and clean and skipped as "touches protected paths; needs a human". These are the
+     two automation findings carried in every handoff since 2026-12-07, now fixed and waiting
+     on a merge. #487 closes the `gh pr list --json files` 100-path cap that let a >100-file
+     PR hide a protected path from `protected_files()`; I re-read `load_prs` and confirmed
+     master is still unfixed. Merging these two first is the highest-value action available,
+     because #487 hardens the bot that merges everything else.
+   - **Eight `[CARD-CHANGING]` / fix PRs are green with repro tests and are blocked**, so
+     master still has the bugs. Each body carries a failing-on-master repro: **#497** MLB
+     market identity fails open - `normalize_market("SO"/"R")` returns `None` so canonical
+     pitcher strikeouts and team runs are dropped at generation, while `Home Run` and
+     `Batting Walks` survive the whitelist; that is CLAUDE.md invariants 1, 2 and 9 violated
+     in both directions and the most serious of the set. **#493** non-positive possession rows
+     reach the NBA team fit (`log(poss48)` -> NaN pace, rating mean -371.9). **#489** NFL
+     consensus falls back outside the juice band so an alternate ladder becomes a candidate.
+     **#491** team-total bet cards print the moneyline paragraph. **#498 / #499** WNBA
+     playoff-haircut-from-`as_of` and shared-surname injury discount. **#492** empty companion
+     status / short-window L5 labels. **#494** `percent_number` leaves negative fractions
+     unscaled, so negative API EV/Kelly are 100x smaller than the local path.
+     The `hold` labels on the CARD-CHANGING ones look deliberate (they change published
+     cards) - they need an owner ruling, not automation.
+   - **#483** is still red (4 mypy `union-attr` in `outlier_nba/surge_scanner.py:115,149,150,
+     152`) and still `dirty`. Automerge correctly refuses it. Unchanged since 2026-12-07.
+
+6. **Recommended, not implemented** (no confirmed defect, so deliberately left alone):
+   `validate_close_feed_records` only counts whether `close_implied` is present, never checks
+   its scale, and `close_feed_blocker_message` tells operators to supply
+   `close_implied|implied_probability` without naming the units. After `c8c2131` a hand feed
+   written in fractions (0.55 meaning 55%) silently scores about -51 CLV points per row and
+   can trip the `clv` stop rule. It now fails closed rather than open, which is the right
+   direction, but it fails silently. A units-sanity count (e.g. flag a feed whose
+   `close_implied` are all <= 1 while the predictions' `implied_probability` are > 1) would
+   make it loud. Needs an owner call on whether the feed schema should accept both.
+
+7. **Carried over, re-verified today, still unfixed**: the `pr-automerge.yml`
+   `LIVE: ... && inputs.live || vars...` precedence (fixed in #488, unmerged);
+   `.pytest_pr1_tmp/` (334 tracked files, 2.2 MB) still committed and not gitignored -
+   reported in six handoffs now, `git rm -r --cached .pytest_pr1_tmp` plus a `.gitignore`
+   entry is the whole fix, still awaiting a human; `outlier_nba/slate_render.py:311`
+   `dir_word` dead local; `make typecheck` still cannot run on Python >= 3.12 locally;
+   automerge commits still land on master with no CI run attributed to the merge commit
+   (content is still CI-validated because `decide()` only merges at `behind_by == 0`).
+
+8. **Next steps**: (a) merge #487 then #488 by hand - they unblock and harden the bot;
+   (b) set `AUTOMERGE_TOKEN` (or update the branches) so #492/#494/#495 can land;
+   (c) rule on the eight `hold` CARD-CHANGING PRs, starting with #497; (d) regenerate any
+   saved NFL trial scorecard, whose CLV was overstated before `c8c2131`; (e) still open from
+   2026-12-08: CTG Phase 1 rollout (install the Apps Script, `backfillAll`,
+   `installDailyTrigger`, then inspect `unparsed_lines`) and an argparse-dispatch test for
+   the four `ctg-summary-*` subcommands.
+
+---
+
 # HANDOFF - 2026-12-08 (Claude, scheduled daily debug review)
 
 **Scope**: code-health pass over everything that landed on `master` since the 2026-12-07
