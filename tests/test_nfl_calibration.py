@@ -321,6 +321,25 @@ def test_consensus_is_empty_when_the_whole_market_is_unpriced():
     assert identify_consensus_lines_for_group(off_board_td) == set()
 
 
+def test_consensus_is_empty_when_no_pair_is_inside_the_juice_band():
+    """Book count must not crown a ladder when every pair is outside -220..+180.
+
+    60.5 at -225/+190 (5 books) is just outside the band. 40.5 at +750/-1200
+    (12 books) is an alternate. Neither is a two-way consensus line, so
+    best_bets.is_candidate stays false on both.
+    """
+    main_over = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 60.5, "OVER", best_odds=-225, books_count=5)
+    main_under = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 60.5, "UNDER", best_odds=190, books_count=5)
+    alt_over = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 40.5, "OVER", best_odds=750, books_count=12)
+    alt_under = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 40.5, "UNDER", best_odds=-1200, books_count=12)
+
+    group = [main_over, main_under, alt_over, alt_under]
+    assert identify_consensus_lines_for_group(group) == set()
+
+    annotated = select_consensus_player_props(group)
+    assert all(p.is_consensus_line is False for p in annotated)
+
+
 def test_generator_load_data_reads_pipeline_output(tmp_path):
     """load_data must pick up the normalized files a pipeline run writes."""
     pipeline = NflPipeline(data_dir=tmp_path)
