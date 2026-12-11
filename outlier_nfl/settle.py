@@ -536,7 +536,7 @@ def settle_predictions(
             line_move = float(snap.close_line) - float(snap.line)
             if line_move != 0.0:
                 line_moves.append(line_move)
-        close_p = _prob_01(snap.close_implied)
+        close_p = _prob_01(snap.close_implied, percent=True)
         if close_p is not None and market_prob is not None:
             # Price CLV only at the bet's own threshold; 87.5 vs 187.5 is not a price move.
             if snap.close_line is None:

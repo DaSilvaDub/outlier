@@ -125,9 +125,10 @@ def test_moved_line_gives_no_price_clv_and_reports_line_movement():
     assert report.clv["n_line_moved"] == 1 and report.clv["mean_line_move"] == 100.0
 
 
-def test_fraction_and_percent_close_units_compare_on_one_scale():
+def test_close_implied_at_or_below_one_stays_a_percent():
+    """0.5455 is 0.5455 percent, the same units as 55.56. A fraction read invents CLV."""
     report = _settle(_snap(65.5, 65.5, 0.5455), _snap(65.5, 65.5, 55.56))
-    assert [round(r["clv_implied_pts"], 2) for r in report.rows] == [2.17, 3.18]
+    assert [round(r["clv_implied_pts"], 2) for r in report.rows] == [-51.83, 3.18]
 
 
 def test_plus_10000_implied_percent_scores_near_one_percent():
@@ -148,6 +149,28 @@ def test_plus_10000_implied_percent_scores_near_one_percent():
     assert row["prob"] == pytest.approx(stored / 100.0)
     assert row["model_prob"] == pytest.approx(0.70)
     assert row["brier"] == pytest.approx((stored / 100.0) ** 2)
+
+
+def test_unchanged_plus_10000_close_has_zero_clv():
+    """close_implied is a percent. An unchanged +10000 price is CLV 0."""
+    from outlier_nfl.games import american_to_implied_probability
+
+    stored = american_to_implied_probability(10000)
+    assert stored == 0.99
+    snap = PredictionSnap(
+        source="t", event_id="e1", event_starts_at="2026-09-13T13:00:00-04:00",
+        slate_date="2026-09-13", matchup="BAL @ KC", team="BAL", opponent="KC",
+        player_name="Derrick Henry", player_id=None, market="RUSH_YDS", position="UNDER",
+        line=60.5, best_odds=10000, implied_probability=stored, confidence_tier=None,
+        calibration_tags=(), close_line=60.5, close_odds=10000, close_implied=stored,
+        close_source="book_close",
+    )
+    report = _settle(snap)
+    row = report.rows[0]
+    assert row["prob"] == pytest.approx(0.0099)
+    assert row["clv_implied_pts"] == pytest.approx(0.0)
+    assert report.clv["n"] == 1
+    assert report.clv["mean_clv_implied_pts"] == pytest.approx(0.0)
 
 
 def test_unknown_close_line_gives_no_price_clv():
