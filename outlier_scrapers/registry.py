@@ -323,11 +323,12 @@ MLB_MARKET_ALIASES = {
     "HITS": "H",
     "HIT": "H",
     "RUNS": "R",
+    "R": "R",
     "RBI": "RBI",
     "RBIS": "RBI",
     "HOMERUNS": "HR",
+    "HOMERUN": "HR",
     "HOME_RUNS": "HR",
-    "HOME_RUN": "HR",
     "STOLENBASES": "SB",
     "STOLEN_BASES": "SB",
     "SINGLES": "1B",
@@ -336,6 +337,9 @@ MLB_MARKET_ALIASES = {
     "STRIKEOUTS": "SO",
     "PITCHERSTRIKEOUTS": "SO",
     "PITCHER_STRIKEOUTS": "SO",
+    "SO": "SO",
+    # Pack rows already call pitcher strikeouts "K".
+    "K": "SO",
     "OUTS": "OUTS",
     "PITCHINGOUTS": "OUTS",
     "PITCHING_OUTS": "OUTS",
@@ -345,6 +349,7 @@ MLB_MARKET_ALIASES = {
     "HITSALLOWED": "HA",
     "HITS_ALLOWED": "HA",
     "WALKS": "BB",
+    "BATTINGWALKS": "BB",
     # Full-game additions confirmed from the live feed (2026-06-20). Scoped
     # variants (1st inning, etc.) are gated to market=None by the normalizer,
     # so these only apply to full-game markets.
