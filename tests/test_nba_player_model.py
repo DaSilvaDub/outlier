@@ -127,3 +127,7 @@ def test_alt_combo_floor_hit_rate_counts_games_that_clear_the_printed_line():
     # Unclamped line sits below every L5 observation, so the label stays n/n.
     steady = [game(20, 5, 6), game(21, 5, 6), game(22, 6, 5), game(25, 5, 6), game(23, 6, 5)]
     assert _l5_player_stats(steady, stats)["safest_combo"].endswith("(5/5 L5)")
+
+    # history[-5:] of a 3-game sample is the whole sample; the label uses that count.
+    short = [game(20, 5, 6), game(21, 5, 6), game(22, 6, 5)]
+    assert _l5_player_stats(short, stats)["safest_combo"].endswith("(3/3 L3)")
