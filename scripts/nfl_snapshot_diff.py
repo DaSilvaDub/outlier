@@ -54,7 +54,8 @@ the same game, a different game, and a different week, plus two same-name
 players in one game. A15 maps quotes with verified, early, after-kickoff and
 unknown timing, and enriches with supplied feeds labeled as snapshot,
 synthetic, unlabeled and book close. A16 settles closes at the bet's own line,
-at a moved line (87.5 vs 187.5), in fraction units, and with no close line.
+at a moved line (87.5 vs 187.5), at a close under one percent, and with no
+close line.
 A17 scans alt floors with missing odds, NaN odds, a quote for a game already
 kicked off, an inactive RB, one name in two events, only a DFS book, an
 unresolved team and no injury report. A18 runs the extra-pack export for a
@@ -460,7 +461,8 @@ _SETTLE_ROWS = {
         ("full_game_row", "Travis Kelce", "KC", "REC", "OVER", 4.5, {"scope": "full_game"}),
         ("no_scope_field", "Derrick Henry", "BAL", "RUSH_YDS", "OVER", 60.5, {}),
     ),
-    # A16 (F13): price CLV only at the bet's own line; units mixed on purpose.
+    # A16 (F13): price CLV only at the bet's own line. close_implied is always a
+    # percentage, so 0.5455 is 0.5455 percent, not a 54.55 percent fraction.
     "clv": (
         ("same_line_pct", "Travis Kelce", "KC", "REC_YDS", "OVER", 60.5,
          {"close_line": 60.5, "close_odds": -125, "close_implied": 55.56,
@@ -468,7 +470,7 @@ _SETTLE_ROWS = {
         ("moved_line_87_5_vs_187_5", "Derrick Henry", "BAL", "RUSH_YDS", "OVER", 87.5,
          {"close_line": 187.5, "close_odds": -150, "close_implied": 59.77,
           "close_source": "book_close"}),
-        ("fraction_units", "Lamar Jackson", "BAL", "PASS_YDS", "OVER", 200.5,
+        ("close_under_one_percent", "Lamar Jackson", "BAL", "PASS_YDS", "OVER", 200.5,
          {"close_line": 200.5, "close_odds": -120, "close_implied": 0.5455,
           "close_source": "book_close"}),
         ("close_line_unknown", "Patrick Mahomes", "KC", "PASS_YDS", "OVER", 250.5,
