@@ -303,8 +303,8 @@ def test_consensus_never_selects_an_unpriced_line():
 
     assert (87.5, "OVER") not in targets
     assert (87.5, "UNDER") not in targets
-    # No balanced line exists, so selection falls back to the most-quoted line.
-    assert targets == {(110.5, "OVER"), (110.5, "UNDER")}
+    # +450/-800 is outside -220..+180, so the most-quoted line is not consensus.
+    assert targets == set()
 
 
 def test_consensus_is_empty_when_the_whole_market_is_unpriced():
