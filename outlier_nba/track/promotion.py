@@ -34,7 +34,10 @@ from outlier_scrapers import paths
 
 logger = structlog.get_logger("outlier_nba.promotion")
 
-DEFAULT_PATH = paths.PROJECT_ROOT / "config" / "nba_promotion.json"
+DEFAULT_PATH = Path(
+    os.environ.get("OUTLIER_NBA_PROMOTION_FILE")
+    or (paths.PROJECT_ROOT / "config" / "nba_promotion.json")
+)
 TEAM_FAMILIES = (
     "team.ML",
     "team.SPREAD",

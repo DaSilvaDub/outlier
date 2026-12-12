@@ -168,13 +168,26 @@ def audit(day, roots, feed=fetch):
     return len(final)
 
 
+def default_roots():
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from outlier_scrapers.publication_hold import DEFAULT_EXTRA_PATHS, publication_hold_active
+
+    cfb_hold = Path(r"C:\Users\dasil\Dev\GitHub\cfb-analytics\docs\remediation\publication_hold.json")
+    if publication_hold_active(repo_root, extra_paths=(*DEFAULT_EXTRA_PATHS, cfb_hold)):
+        return (DESKTOP_TODAY,)
+    return (DESKTOP_TODAY, DRIVE_TODAY)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--date", required=True)
     parser.add_argument("--stage", nargs=2, type=Path)
     args = parser.parse_args()
     try:
-        print(f"Completed audit of {audit(args.date, args.stage or (DESKTOP_TODAY, DRIVE_TODAY))} finals.")
+        roots = tuple(args.stage) if args.stage else default_roots()
+        print(f"Completed audit of {audit(args.date, roots)} finals.")
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(3, f"NBA audit incomplete: {exc}\n")
 

@@ -137,6 +137,19 @@ if (-not $SkipPipeline) {
         Write-Output "Running cfb_analytics daily with props..."
         Invoke-CheckedPython -Arguments @("-m", "cfb_analytics.cli", "daily", "--with-props")
 
+        $dbPath = Join-Path $cfbRepo "data\cfb.sqlite3"
+        if (Test-Path -LiteralPath $dbPath) {
+            try {
+                $countOut = & $python -c "import sqlite3, sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT COUNT(*) FROM games WHERE football_date=?', (sys.argv[2],)).fetchone()[0])" $dbPath $Date 2>$null
+                if ($LASTEXITCODE -eq 0 -and ($countOut | Out-String).Trim() -eq "0") {
+                    $nextDate = [DateTime]::ParseExact($Date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
+                    Write-Output "No CFB games scheduled for $Date; falling back to next day's slate ($nextDate)."
+                    $Date = $nextDate
+                }
+            }
+            catch {}
+        }
+
         $reportDir = Join-Path $cfbRepo "data\reports\$Date"
         if (-not (Test-Path -LiteralPath $reportDir)) {
             New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
@@ -182,7 +195,7 @@ if ($exportRows -eq 0) {
     $nextCsv = Join-Path $exportDir "ncaafb_only_${nextDate}.csv"
     $nextRows = Invoke-FreshExport -SlateDate $nextDate -OutCsv $nextCsv
     if ($nextRows -gt 0) {
-        Write-Output "Found $nextRows props for $nextDate; publishing them under $nextDate."
+        Write-Output "Found $nextRows props for $nextDate; using their actual slate date."
         $publishDate = $nextDate
         $publishCsv = $nextCsv
         $exportRows = $nextRows
@@ -207,6 +220,9 @@ if ($ScratchOut) {
 }
 
 $shouldPublish = -not $SkipDrive
+if ($shouldPublish -and (Test-ScheduledPublicationHold -RepoRoot $repoRoot -Sport NCAA)) {
+    $shouldPublish = $false
+}
 if ($ScratchOut -and -not $ForceDrive) {
     $shouldPublish = $false
     Write-Output "ScratchOut set without -ForceDrive; skipping Drive publish."
@@ -214,7 +230,7 @@ if ($ScratchOut -and -not $ForceDrive) {
 
 # Local Desktop staging runs before the Drive publish so an active publication
 # hold (which throws below) never blocks local staging.
-$organizerScript = Join-Path $repoRoot "scripts\organize_desktop_today.py"
+$organizerScript = Join-Path $PSScriptRoot "organize_desktop_today.py"
 Assert-RequiredFile $organizerScript
 Write-Output "Organizing Desktop Today folders for NCAA (local only)..."
 Invoke-CheckedPython -Arguments @($organizerScript, "--sport", "NCAA", "--date", $publishDate, "--skip-drive")
