@@ -39,7 +39,7 @@ if ($Install) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew `
         -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 10) `
-        -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+        -ExecutionTimeLimit (New-TimeSpan -Hours 3)
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) `
         -LogonType Interactive -RunLevel Limited
     foreach ($task in $tasks) {
