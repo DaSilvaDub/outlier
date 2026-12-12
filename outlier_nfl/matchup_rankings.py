@@ -925,7 +925,7 @@ def render_positional_markdown(
         md.append(f"| **Probability Exceeding Avg** | **{p.prob_pct}%** | Calibrated tail probability P(X > Season Avg) |")
         md.append(f"| **Confidence Tier** | **{p.confidence_tier}** | Model conviction tier |")
         md.append(f"| **Consensus Betting Line** | **{line_str}** | Market line & best odds |")
-        md.append(f"| **Market Implied Probability** | **{implied_str}** | Devigged retail expectation |\n")
+        md.append(f"| **Market Implied Probability** | **{implied_str}** | Retail implied (includes vig) |\n")
 
         md.append("### Secondary Advantages")
         for sec in p.secondary_advantages:
@@ -992,7 +992,7 @@ def render_top_10_overall_markdown(
             f"- **Primary Advantage Stat:** **{p.primary_stat}** (Season Avg: `{p.season_avg}` → "
             f"Proj: `{p.matchup_proj}`, **{p.boost_pct:+}%**, P(Above): **{p.prob_pct}%**)"
         )
-        md.append(f"- **Consensus Line:** {line_str} | **Market Implied:** `{implied_str}`")
+        md.append(f"- **Consensus Line:** {line_str} | **Retail implied (includes vig):** `{implied_str}`")
         md.append(f"- **Defensive Vulnerability:** {t.get('def_vuln', 'N/A')}")
         md.append(f"- **Tactical Breakdown:** {t.get('personnel', 'N/A')} {t.get('injuries', 'N/A')}")
         md.append(f"- **Game Script & Weather:** {t.get('game_script', 'N/A')} {t.get('weather', 'N/A')}\n")
