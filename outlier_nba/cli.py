@@ -423,8 +423,12 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
         print(f"Player projections unavailable: {exc}", file=sys.stderr)
         players = {"status": "unavailable", "rows": [], "error": type(exc).__name__}
-    result = replace(result, player_report=players)
+    alerts = tuple(getattr(args, "injury_alerts", ()) or ())
+    result = replace(result, player_report=players, injury_alerts=alerts)
     report, data = slate_report.write_outputs(result, out_dir)
+    if getattr(args, "_last_outputs", None) is not None:
+        args._last_outputs["report"] = report
+        args._last_outputs["data"] = data
     for name, payload in (
         ("espn_scoreboard", board),
         ("espn_injuries", injuries_raw),
@@ -434,6 +438,72 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         raw = out_dir / f"{name}_{day}_{slate_report.run_stamp(result)}.json"
         raw.write_text(json.dumps(payload), encoding="utf-8")
     print(_slate_summary(result, report, data))
+    return EXIT_OK
+
+
+def run_watch_injuries_cmd(args: argparse.Namespace) -> int:
+    """Poll ESPN injuries, auto-refresh the slate on material scratches, and notify via Toast."""
+    from zoneinfo import ZoneInfo
+
+    from outlier_nba import injury_watch
+    from outlier_nba.ingest import espn_slate
+
+    day = args.date or _utc_now().astimezone(ZoneInfo("America/New_York")).date().isoformat()
+    out_dir = args.out_dir or data_dirs.reports_dir()
+
+    def _fetch_injuries() -> dict[str, list[espn_slate.InjuryNote]]:
+        raw = espn_slate.fetch_injuries()
+        return espn_slate.parse_injuries(raw)
+
+    def _refresh_slate(alerts: tuple[dict[str, Any], ...]) -> tuple[Path, Path]:
+        outputs: dict[str, Path] = {}
+        slate_args = argparse.Namespace(
+            date=day,
+            draws=args.draws,
+            no_refresh=False,
+            store=args.store,
+            cache_dir=args.cache_dir,
+            out_dir=out_dir,
+            injury_alerts=alerts,
+            _last_outputs=outputs,
+        )
+        code = run_slate_cmd(slate_args)
+        if code != EXIT_OK or "report" not in outputs:
+            raise RuntimeError(f"slate refresh failed with exit code {code}")
+        return outputs["report"], outputs["data"]
+
+    watch_res = injury_watch.run_injury_watch(
+        day,
+        reports_dir=out_dir,
+        fetch_injuries_fn=_fetch_injuries,
+        refresh_slate_fn=_refresh_slate,
+        enable_toast=not args.no_toast,
+    )
+    if watch_res.triggered:
+        import subprocess
+
+        pregame_script = (
+            Path.home()
+            / ".gemini"
+            / "config"
+            / "skills"
+            / "nba-master-betting-pipeline"
+            / "scripts"
+            / "generate_scheduled_pregame.py"
+        )
+        if pregame_script.is_file():
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(pregame_script),
+                    "--date",
+                    day,
+                    "--draws",
+                    str(args.draws),
+                ],
+                check=False,
+            )
+    print(json.dumps(dataclasses.asdict(watch_res), sort_keys=True, default=str))
     return EXIT_OK
 
 
@@ -876,6 +946,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     sl.add_argument("--store", type=Path, default=None, help="default: <data dir>/store")
     sl.add_argument("--cache-dir", type=Path, default=None, help="default: <data dir>/cache")
     sl.add_argument("--out-dir", type=Path, default=None, help="default: <data dir>/reports")
+    wi = sub.add_parser(
+        "watch-injuries",
+        help="poll injuries for material scratches, auto-refresh slate, and send Toast alert",
+    )
+    wi.add_argument("--date", default=None, help="slate date YYYY-MM-DD (default: today, ET)")
+    wi.add_argument("--draws", type=int, default=50_000, help="simulations per game")
+    wi.add_argument("--store", type=Path, default=None, help="default: <data dir>/store")
+    wi.add_argument("--cache-dir", type=Path, default=None, help="default: <data dir>/cache")
+    wi.add_argument("--out-dir", type=Path, default=None, help="default: <data dir>/reports")
+    wi.add_argument("--no-toast", action="store_true", help="skip Windows Toast notification")
     pm = sub.add_parser("promote", help="build promotion evidence from settled shadow outcomes")
     pm.add_argument("--db", type=Path, default=paths.FEEDBACK_DB_PATH)
     pm.add_argument("--apply", action="store_true", help="let the evaluator write the decision")
@@ -961,6 +1041,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"refused: {exc}")
             return 2
         return run_slate_cmd(args)
+    if args.command == "watch-injuries":
+        try:
+            args.store = args.store or data_dirs.store_path()
+            args.cache_dir = args.cache_dir or data_dirs.espn_cache_dir()
+        except data_dirs.NonDurableLocationError as exc:
+            print(f"refused: {exc}")
+            return 2
+        return run_watch_injuries_cmd(args)
     if args.command == "run":
         if args.fixture and not args.no_ledger and args.db == paths.FEEDBACK_DB_PATH:
             print("--fixture requires an explicit non-default --db (or --no-ledger)")

@@ -3,7 +3,7 @@
   One NBA shadow day: refresh ratings, capture the market, price it with the team model, settle prior nights.
 
 .DESCRIPTION
-  ratings -> capture -> run -> settle, against a dedicated local ledger (default
+  ratings -> settle -> apply promotion evidence -> capture -> run, against a dedicated local ledger (default
   <DataDir>\ledger\feedback.sqlite3), NOT the shared calibration ledger: that file is large, sits behind
   a sync filter and has corrupted before. Everything is SHADOW (units 0). Nothing here sizes a bet and no
   reasoning model is called.
@@ -84,14 +84,21 @@ try {
     if ($Date) { $ratings += @('--date', $Date) }
     Invoke-Step 'ratings (refresh results, fit as of today)' $ratings
   }
+  Invoke-Step 'settle (prior nights)' @('settle', '--db', $Ledger)
+  if (-not $CaptureOnly) {
+    # Keep machine-specific evidence outside the checkout. Start with a fresh
+    # template each day, so a missing ledger cannot carry yesterday's approval.
+    $promotionFile = Join-Path (Split-Path -Parent $Ledger) 'nba_promotion.json'
+    $env:OUTLIER_NBA_PROMOTION_FILE = $promotionFile
+    Copy-Item -LiteralPath (Join-Path $repo 'config\nba_promotion.json') -Destination $promotionFile -Force
+    Invoke-Step 'evaluate and apply settled evidence' @('promote', '--db', $Ledger, '--config', $promotionFile, '--apply')
+  }
   Invoke-Step 'capture (market snapshots into the ledger)' @('capture', '--db', $Ledger)
   if (-not $CaptureOnly) {
     $run = @('run', '--db', $Ledger, '--store', $store, '--draws', $Draws)
     if ($Date) { $run += @('--date', $Date) }
     Invoke-Step 'run (price the slate, record model probabilities)' $run
   }
-  Invoke-Step 'settle (prior nights)' @('settle', '--db', $Ledger)
-  if (-not $CaptureOnly) { Invoke-Step 'promote (preview only; writes nothing)' @('promote', '--db', $Ledger) }
 } finally {
   if ($madeLink) { [System.IO.Directory]::Delete($link) }   # removes the junction only, never the target
 }
