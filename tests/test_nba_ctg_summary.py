@@ -120,6 +120,67 @@ def test_game_id_on_its_own_line_is_kept() -> None:
     assert _game(cs.parse_summary(text), "ORL", "CLE").ctg_game_id == "284312614"
 
 
+GMAIL_PLAIN = """Message-Id: abc123
+Date: 2026-12-05T11:00:04Z
+From: Cleaning the Glass <ben@sm.cleaningtheglass.com>
+Subject: Game Summary: 12/4/26
+
+This automated Cleaning the Glass daily game summary email is designed to
+quickly show you the most surprising results and player performances from
+last night's games. Learn more about what it is here
+<https://cleaningtheglass.com/introducing-the-game-summary-email/>.
+
+Questions or ideas to make it better? Just hit reply. Don't want it? Unsubscribe
+from this email <https://www.cleaningtheglass.com/stats/user/email>.
+
+*Wins by Favored Teams*
+
+ORL 89 @ BOS 120
+<https://cleaningtheglass.com/stats/game_detail?game=248231154>
+BOS was favored by 11.5 and won by 31 (19.5 point difference)
+Stats filter out 3:49 of garbage time
+
+*Better box score stats than their typical performance*
+- Jayson Tatum (BOS): 35 pts (6/11 2p, 4/5 3p, 11/11 ft), 8 reb, 10 ast, 2
+tov, 1 stl in 34 min
+
+*Worse box score stats than their typical performance*
+- Goga Bitadze (ORL): 0 pts (0/0 2p), 0 reb, 0 ast, 0 tov in 2 min [much
+lower minutes than average]
+
+MIL 118 @ IND 119 (OT)
+<https://cleaningtheglass.com/stats/game_detail?game=248231195>
+IND was favored by 8 and won by 1 (7.0 point difference)
+
+*Better box score stats than their typical performance*
+- Gary Trent Jr. (MIL): 33 pts (4/8 2p, 8/17 3p, 1/2 ft), 5 reb, 2 ast, 2
+tov, 5 stl in 48 min
+
+You're getting these emails because you're a Cleaning the Glass Stats
+subscriber.
+"""
+
+
+def test_overtime_game_gets_its_own_record_and_does_not_corrupt_the_previous_one() -> None:
+    email = cs.parse_summary(GMAIL_PLAIN)
+    assert [(g.away, g.home) for g in email.games] == [("ORL", "BOS"), ("MIL", "IND")]
+    bos, ind = _game(email, "ORL", "BOS"), _game(email, "MIL", "IND")
+    assert bos.suspect == [] and ind.suspect == []
+    assert (ind.fav, ind.fav_won, ind.fav_margin) == ("IND", True, 1)
+    assert bos.garbage_sec == 3 * 60 + 49 and ind.garbage_sec is None
+    assert ind.ctg_game_id == "248231195"
+
+
+def test_player_lines_wrapped_by_gmail_are_rejoined() -> None:
+    email = cs.parse_summary(GMAIL_PLAIN)
+    assert email.unparsed_lines == ()
+    tatum = _game(email, "ORL", "BOS").players[0]
+    assert (tatum.minutes, tatum.direction) == (34, "better")
+    bitadze = _game(email, "ORL", "BOS").players[1]
+    assert bitadze.low_minutes and bitadze.direction == "worse"
+    assert len(_game(email, "MIL", "IND").players) == 1
+
+
 def test_inconsistent_numbers_are_flagged_not_trusted() -> None:
     text = DEC6.read_text(encoding="utf-8").replace("lost by 13 (14.5", "lost by 12 (13.5")
     game = _game(cs.parse_summary(text), "ORL", "CLE")

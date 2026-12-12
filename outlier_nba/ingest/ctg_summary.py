@@ -126,7 +126,9 @@ _SECTION = {"upsets": "upset", "wins by favored teams": "favored_win"}
 _DIRECTION = re.compile(
     r"^(Better|Worse) box score stats than their typical performance$", re.IGNORECASE
 )
-_GAME_LINE = re.compile(rf"^({_TEAM}) (\d+) @ ({_TEAM}) (\d+)$")
+# Overtime games carry a ``(OT)`` / ``(2OT)`` suffix. Without it the line is not a game start, so
+# the game is dropped and its favourite line lands on the previous game.
+_GAME_LINE = re.compile(rf"^({_TEAM}) (\d+) @ ({_TEAM}) (\d+)(?: \(\d?OT\))?$")
 _FAV_LINE = re.compile(
     rf"^({_TEAM}) was favored by (\d+(?:\.\d+)?) (but lost|and won) by (\d+) "
     r"\((\d+(?:\.\d+)?) point difference\)$"
@@ -152,6 +154,28 @@ def _clean(line: str) -> tuple[str, str]:
     game_id = hit[1] if hit and not game_id else game_id
     text = _URL.sub("", text).replace("<>", "").replace("()", "")
     return text.strip().strip("*").strip(), game_id
+
+
+def _unfold(body: str) -> list[str]:
+    """Body lines with Gmail's 78-column soft wraps re-joined.
+
+    Only player bullets and the intro boilerplate wrap in practice; their continuation lines run
+    until a blank line, the next bullet or a ``*`` heading. Game and favourite lines never wrap, so
+    they are left alone.
+    """
+    out: list[str] = []
+    wrapping = False
+    for raw in body.splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            wrapping = False
+            out.append(raw)
+        elif wrapping and not stripped.startswith(("- ", "*")):
+            out[-1] = f"{out[-1].rstrip()} {stripped}"
+        else:
+            wrapping = stripped.startswith("- ") or stripped.lower().startswith(_BOILERPLATE)
+            out.append(raw)
+    return out
 
 
 def _split_header(text: str) -> tuple[dict[str, str], str]:
@@ -247,7 +271,7 @@ def parse_summary(text: str) -> SummaryEmail:
     unparsed: list[str] = []
     section, direction = "", ""
     current: SummaryGame | None = None
-    for raw in body.splitlines():
+    for raw in _unfold(body):
         line, game_id = _clean(raw)
         low = line.lower()
         if not line:  # blank, or a bare link line: keep a game id it carries
