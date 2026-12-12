@@ -1,0 +1,215 @@
+Message-Id: 19a1acfb1a918dc5
+Date: 2025-10-25T10:00:08Z
+From: Cleaning the Glass <ben@sm.cleaningtheglass.com>
+Subject: Game Summary: 10/24/25
+
+This automated Cleaning the Glass daily game summary email is designed to 
+quickly show you the most surprising results and player performances from 
+last night's games. Learn more about what it is here 
+<https://cleaningtheglass.com/introducing-the-game-summary-email/>.
+
+Questions or ideas to make it better? Just hit reply. Don't want it? Unsubscribe 
+from this email <https://www.cleaningtheglass.com/stats/user/email>.
+
+*Upsets*
+
+MIA 146 @ MEM 114 
+<https://cleaningtheglass.com/stats/game_detail?game=248466231>
+MEM was favored by 3.5 but lost by 32 (35.5 point difference)
+Stats filter out 12:00 of garbage time
+
+*Better box score stats than their typical performance*
+- Jaime Jaquez Jr. (MIA): 14 pts (7/10 2p, 0/1 3p), 10 reb, 5 ast, 2 tov, 2 
+stl in 23 min
+- Simone Fontecchio (MIA): 14 pts (1/1 2p, 4/6 3p), 4 reb, 1 ast, 0 tov, 1 
+stl in 11 min
+- Nikola Jovic (MIA): 15 pts (2/2 2p, 2/3 3p, 5/5 ft), 3 reb, 2 ast, 0 tov, 
+1 stl, 1 blk in 15 min
+
+*Worse box score stats than their typical performance*
+- Ja Morant (MEM): 12 pts (4/12 2p, 0/4 3p, 4/4 ft), 2 reb, 6 ast, 3 tov in 
+22 min
+
+GSW 119 @ POR 139 
+<https://cleaningtheglass.com/stats/game_detail?game=248466236>
+GSW was favored by 2.5 but lost by 20 (22.5 point difference)
+Stats filter out 5:55 of garbage time
+
+*Better box score stats than their typical performance*
+- Toumani Camara (POR): 19 pts (4/6 2p, 3/7 3p, 2/2 ft), 7 reb, 2 ast, 1 
+tov, 3 stl in 32 min
+
+MIN 110 @ LAL 128 
+<https://cleaningtheglass.com/stats/game_detail?game=248466235>
+MIN was favored by 1.5 but lost by 18 (19.5 point difference)
+Stats filter out 3:14 of garbage time
+
+*Better box score stats than their typical performance*
+- Luka Doncic (LAL): 48 pts (9/11 2p, 5/12 3p, 15/17 ft), 11 reb, 8 ast, 3 
+tov in 35 min
+- Austin Reaves (LAL): 25 pts (7/10 2p, 2/5 3p, 5/5 ft), 7 reb, 11 ast, 1 
+tov in 37 min
+- Julius Randle (MIN): 26 pts (5/8 2p, 4/8 3p, 4/5 ft), 9 reb, 5 ast, 3 tov 
+in 30 min
+- Rui Hachimura (LAL): 23 pts (8/9 2p, 2/4 3p, 1/2 ft), 2 reb, 0 ast, 0 tov 
+in 32 min
+
+*Worse box score stats than their typical performance*
+- Rudy Gobert (MIN): 2 pts (1/2 2p), 7 reb, 2 ast, 1 tov in 28 min
+- Mike Conley (MIN): 0 pts (0/2 2p, 0/1 3p), 2 reb, 1 ast, 2 tov in 9 min 
+[much lower minutes than average]
+
+WAS 117 @ DAL 107 
+<https://cleaningtheglass.com/stats/game_detail?game=248466233>
+DAL was favored by 8.5 but lost by 10 (18.5 point difference)
+
+*Better box score stats than their typical performance*
+- Kyshawn George (WAS): 31 pts (4/6 2p, 6/8 3p, 5/5 ft), 11 reb, 4 ast, 5 
+tov, 2 stl, 3 blk, 5 fouls in 35 min
+
+*Worse box score stats than their typical performance*
+- D'Angelo Russell (DAL): 1 pts (0/2 2p, 0/1 3p, 1/2 ft), 2 reb, 3 ast, 0 
+tov in 8 min [much lower minutes than average]
+- CJ McCollum (WAS): 6 pts (1/4 2p, 1/4 3p, 1/2 ft), 2 reb, 5 ast, 2 tov, 1 
+stl in 33 min
+
+DET 115 @ HOU 111 
+<https://cleaningtheglass.com/stats/game_detail?game=248466232>
+HOU was favored by 6.5 but lost by 4 (10.5 point difference)
+
+*Better box score stats than their typical performance*
+- Kevin Durant (HOU): 37 pts (6/15 2p, 3/3 3p, 16/18 ft), 3 reb, 1 ast, 0 
+tov, 3 stl, 1 blk in 37 min
+- Steven Adams (HOU): 11 pts (4/4 2p, 3/4 ft), 10 reb, 0 ast, 1 tov, 3 stl 
+in 25 min
+- Duncan Robinson (DET): 17 pts (1/1 2p, 4/8 3p, 3/3 ft), 3 reb, 2 ast, 0 
+tov, 3 blk in 38 min
+- Paul Reed (DET): 13 pts (5/9 2p, 1/1 3p), 9 reb, 1 ast, 2 tov, 2 blk in 
+19 min
+
+*Worse box score stats than their typical performance*
+- Cade Cunningham (DET): 21 pts (4/8 2p, 3/8 3p, 4/5 ft), 7 reb, 9 ast, 8 
+tov, 1 blk in 39 min
+- Amen Thompson (HOU): 10 pts (2/7 2p, 0/1 3p, 6/10 ft), 4 reb, 1 ast, 2 
+tov, 5 fouls in 30 min
+
+ATL 111 @ ORL 107 
+<https://cleaningtheglass.com/stats/game_detail?game=248466226>
+ORL was favored by 5.5 but lost by 4 (9.5 point difference)
+
+*Better box score stats than their typical performance*
+- Tristan daSilva (ORL): 15 pts (3/6 2p, 2/4 3p, 3/4 ft), 6 reb, 3 ast, 1 
+tov, 3 stl in 24 min
+
+*Worse box score stats than their typical performance*
+- Jalen Johnson (ATL): 12 pts (5/10 2p, 2/2 ft), 8 reb, 1 ast, 3 tov, 1 
+stl, 5 fouls in 26 min [much lower minutes than average]
+- Paolo Banchero (ORL): 11 pts (4/10 2p, 0/5 3p, 3/5 ft), 6 reb, 1 ast, 3 
+tov in 36 min
+
+MIL 122 @ TOR 116 
+<https://cleaningtheglass.com/stats/game_detail?game=248466228>
+TOR was favored by 2.5 but lost by 6 (8.5 point difference)
+
+*Better box score stats than their typical performance*
+- Cole Anthony (MIL): 23 pts (7/9 2p, 2/5 3p, 3/7 ft), 4 reb, 7 ast, 1 tov, 
+2 stl in 27 min
+
+*Worse box score stats than their typical performance*
+- Amir Coffey (MIL): 0 pts (0/1 2p), 0 reb, 0 ast, 1 tov in 3 min [much 
+lower minutes than average]
+- Jakob Poeltl (TOR): 6 pts (3/5 2p, 0/2 ft), 5 reb, 2 ast, 1 tov, 5 fouls 
+in 27 min
+- Myles Turner (MIL): 4 pts (2/5 2p, 0/3 3p), 5 reb, 2 ast, 3 tov, 1 stl, 2 
+blk in 28 min
+
+*Wins by Favored Teams*
+
+PHX 102 @ LAC 129 
+<https://cleaningtheglass.com/stats/game_detail?game=248466237>
+LAC was favored by 10.5 and won by 27 (16.5 point difference)
+Stats filter out 8:33 of garbage time
+
+*Better box score stats than their typical performance*
+- James Harden (LAC): 30 pts (3/5 2p, 5/7 3p, 9/9 ft), 7 reb, 7 ast, 4 tov, 
+1 blk in 28 min
+- Derrick Jones Jr. (LAC): 17 pts (1/1 2p, 5/5 3p), 3 reb, 1 ast, 0 tov, 1 
+blk in 22 min
+
+*Worse box score stats than their typical performance*
+- Nick Richards (PHX): 0 pts (0/1 2p), 1 reb, 0 ast, 1 tov in 5 min [much 
+lower minutes than average]
+- Bradley Beal (LAC): 6 pts (2/4 2p, 2/2 ft), 1 reb, 2 ast, 1 tov in 20 min 
+[much lower minutes than average]
+- Ivica Zubac (LAC): 8 pts (3/5 2p, 2/3 ft), 5 reb, 4 ast, 3 tov in 25 min
+- Mark Williams (PHX): 2 pts (1/5 2p), 6 reb, 0 ast, 0 tov in 14 min [much 
+lower minutes than average]
+
+BOS 95 @ NYK 105 
+<https://cleaningtheglass.com/stats/game_detail?game=248466229>
+NYK was favored by 3.5 and won by 10 (6.5 point difference)
+
+*Better box score stats than their typical performance*
+- Sam Hauser (BOS): 18 pts (0/0 2p, 6/10 3p), 3 reb, 0 ast, 1 tov, 1 stl, 1 
+blk in 28 min
+
+*Worse box score stats than their typical performance*
+- Jaylen Brown (BOS): 23 pts (6/11 2p, 3/7 3p, 2/4 ft), 4 reb, 3 ast, 7 
+tov, 1 stl, 5 fouls in 35 min
+- Jordan Clarkson (NYK): 6 pts (0/1 2p, 2/4 3p), 3 reb, 0 ast, 1 tov, 1 blk 
+in 16 min [much lower minutes than average]
+- Josh Hart (NYK): 2 pts (1/5 2p, 0/3 3p), 14 reb, 3 ast, 0 tov in 19 min 
+[much lower minutes than average]
+
+CLE 131 @ BKN 124 
+<https://cleaningtheglass.com/stats/game_detail?game=248466227>
+CLE was favored by 11.5 and won by 7 (4.5 point difference)
+
+*Better box score stats than their typical performance*
+- Craig Porter (CLE): 14 pts (4/4 2p, 2/2 3p), 2 reb, 2 ast, 0 tov, 1 stl 
+in 14 min
+- Ziaire Williams (BKN): 25 pts (3/4 2p, 6/9 3p, 1/1 ft), 2 reb, 0 ast, 0 
+tov, 2 stl in 27 min
+- Donovan Mitchell (CLE): 35 pts (4/5 2p, 6/10 3p, 9/12 ft), 2 reb, 5 ast, 
+3 tov, 3 stl in 35 min
+- Sam Merrill (CLE): 22 pts (0/1 2p, 6/10 3p, 4/4 ft), 1 reb, 5 ast, 4 tov, 
+1 stl, 1 blk in 26 min
+- Michael Porter (BKN): 31 pts (8/12 2p, 5/10 3p), 8 reb, 3 ast, 2 tov, 1 
+stl in 36 min
+- Jaylon Tyson (CLE): 8 pts (1/1 2p, 2/3 3p), 4 reb, 1 ast, 1 tov, 3 stl, 1 
+blk in 22 min
+
+UTA 104 @ SAC 105 
+<https://cleaningtheglass.com/stats/game_detail?game=248466234>
+SAC was favored by 5.5 and won by 1 (4.5 point difference)
+
+*Better box score stats than their typical performance*
+- Lauri Markkanen (UTA): 33 pts (8/10 2p, 4/13 3p, 5/6 ft), 4 reb, 1 ast, 1 
+tov in 36 min
+
+*Worse box score stats than their typical performance*
+- DeMar DeRozan (SAC): 7 pts (3/9 2p, 1/1 ft), 3 reb, 6 ast, 1 tov, 2 stl 
+in 37 min
+- Domantas Sabonis (SAC): 12 pts (6/8 2p, 0/1 3p, 0/1 ft), 12 reb, 1 ast, 2 
+tov in 37 min
+- Walker Kessler (UTA): 3 pts (1/1 2p, 1/2 ft), 9 reb, 2 ast, 6 tov, 3 stl 
+in 30 min
+
+SAS 120 @ NOP 116 (OT) 
+<https://cleaningtheglass.com/stats/game_detail?game=248466230>
+SAS was favored by 3.5 and won by 4 (0.5 point difference)
+
+*Better box score stats than their typical performance*
+- Luke Kornet (SAS): 14 pts (6/9 2p, 2/4 ft), 12 reb, 4 ast, 0 tov, 1 blk 
+in 35 min
+- Victor Wembanyama (SAS): 29 pts (13/20 2p, 0/3 3p, 3/4 ft), 11 reb, 2 
+ast, 0 tov, 1 stl, 9 blk, 6 fouls in 32 min
+
+*Worse box score stats than their typical performance*
+- Herbert Jones (NOP): 0 pts (0/3 2p, 0/5 3p), 7 reb, 2 ast, 2 tov, 1 stl, 
+5 fouls in 28 min
+
+
+
+You're getting these emails because you're a Cleaning the Glass Stats 
+subscriber. 

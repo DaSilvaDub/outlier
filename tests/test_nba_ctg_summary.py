@@ -120,6 +120,47 @@ def test_game_id_on_its_own_line_is_kept() -> None:
     assert _game(cs.parse_summary(text), "ORL", "CLE").ctg_game_id == "284312614"
 
 
+APPS = FIX / "appsscript_2026-12-06.txt"  # real Apps Script output: wrapped at ~78 columns
+APPS_SMALL = FIX / "appsscript_2025-06-08.txt"
+
+
+def _shape(email: cs.SummaryEmail) -> list[tuple]:
+    return [
+        (g.away, g.home, g.away_pts, g.home_pts, g.ctg_game_id, g.section, g.fav, g.fav_by,
+         g.garbage_sec, g.records,
+         [(p.key, p.team, p.direction, p.pts, p.minutes, p.fouls, p.low_minutes) for p in g.players])
+        for g in email.games
+    ]  # fmt: skip
+
+
+def test_real_wrapped_apps_script_text_parses_exactly_like_the_unwrapped_text() -> None:
+    wrapped = cs.parse_summary(APPS.read_text(encoding="utf-8"))
+    assert wrapped.unparsed_lines == ()
+    assert _shape(wrapped) == _shape(_dec6())
+
+
+def test_a_player_line_wrapped_mid_stat_is_rejoined() -> None:
+    email = cs.parse_summary(APPS_SMALL.read_text(encoding="utf-8"))
+    (game,) = email.games
+    assert (game.away, game.home, game.fav, game.garbage_sec) == ("IND", "OKC", "OKC", 162)
+    (caruso,) = game.players  # "... 1 tov " / "in 26 min" was two physical lines
+    assert (caruso.key, caruso.pts, caruso.minutes) == ("alex caruso", 20, 26)
+    assert email.unparsed_lines == ()
+
+
+def test_overtime_game_headers_parse_and_are_not_suspect() -> None:
+    email = cs.parse_summary((FIX / "appsscript_ot.txt").read_text(encoding="utf-8"))
+    sas = _game(email, "SAS", "NOP")  # header reads "SAS 120 @ NOP 116 (OT)"
+    assert (sas.away_pts, sas.home_pts) == (120, 116)
+    assert not sas.suspect
+    assert any(p.key == "victor wembanyama" for p in sas.players)
+    assert email.unparsed_lines == ()
+
+
+def test_unwrap_never_joins_across_a_blank_line() -> None:
+    assert cs._unwrap("a b \nc d\n\ne f \n\ng") == "a b c d\n\ne f \n\ng"
+
+
 def test_inconsistent_numbers_are_flagged_not_trusted() -> None:
     text = DEC6.read_text(encoding="utf-8").replace("lost by 13 (14.5", "lost by 12 (13.5")
     game = _game(cs.parse_summary(text), "ORL", "CLE")

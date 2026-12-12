@@ -126,7 +126,7 @@ _SECTION = {"upsets": "upset", "wins by favored teams": "favored_win"}
 _DIRECTION = re.compile(
     r"^(Better|Worse) box score stats than their typical performance$", re.IGNORECASE
 )
-_GAME_LINE = re.compile(rf"^({_TEAM}) (\d+) @ ({_TEAM}) (\d+)$")
+_GAME_LINE = re.compile(rf"^({_TEAM}) (\d+) @ ({_TEAM}) (\d+)(?: \(\d*OT\))?$")
 _FAV_LINE = re.compile(
     rf"^({_TEAM}) was favored by (\d+(?:\.\d+)?) (but lost|and won) by (\d+) "
     r"\((\d+(?:\.\d+)?) point difference\)$"
@@ -152,6 +152,28 @@ def _clean(line: str) -> tuple[str, str]:
     game_id = hit[1] if hit and not game_id else game_id
     text = _URL.sub("", text).replace("<>", "").replace("()", "")
     return text.strip().strip("*").strip(), game_id
+
+
+def _unwrap(body: str) -> str:
+    """Join soft-wrapped lines. Gmail's plain-text body (as the Apps Script saves it) is wrapped
+    near 78 columns with a trailing space on every soft break, so ``... 1 tov `` / ``in 26 min``
+    is one logical line. A blank line always ends a paragraph, so nothing joins across one."""
+    out: list[str] = []
+    carry = ""
+    for raw in body.splitlines():
+        line = raw.rstrip("\r")
+        if carry and line.strip():
+            line = carry + line
+        elif carry:
+            out.append(carry)  # a trailing space before a blank line: flush, do not join
+        carry = ""
+        if line.strip() and line.endswith(" "):
+            carry = line
+        else:
+            out.append(line)
+    if carry:
+        out.append(carry)
+    return "\n".join(out)
 
 
 def _split_header(text: str) -> tuple[dict[str, str], str]:
@@ -247,7 +269,7 @@ def parse_summary(text: str) -> SummaryEmail:
     unparsed: list[str] = []
     section, direction = "", ""
     current: SummaryGame | None = None
-    for raw in body.splitlines():
+    for raw in _unwrap(body).splitlines():
         line, game_id = _clean(raw)
         low = line.lower()
         if not line:  # blank, or a bare link line: keep a game id it carries
