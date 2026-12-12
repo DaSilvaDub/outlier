@@ -1,5 +1,7 @@
 # HANDOFF - 2026-12-12 (Claude, scheduled daily debug review)
 
+**This run**: commit `a89fbcf`, PR https://github.com/DaSilvaDub/outlier/pull/502.
+
 **Scope**: nothing new landed on `master` since the 2026-12-11 review - the only commits
 are that review's own (`1e7e977`, merged as #500). So this pass was a high-risk-area audit
 instead of a diff review. No reasoning models, desk runners or provider calls (house rule).
