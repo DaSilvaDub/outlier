@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][ValidateSet("capture", "settle")][string]$Mode,
-    # Write the shared feedback ledger instead of the local trial ledger. Leave off until
+    # Write the shared feedback ledger instead of the daily model ledger. Leave off until
     # a trial settle has graded real box scores correctly.
     [switch]$SharedLedger
 )
@@ -12,14 +12,19 @@ $ErrorActionPreference = "Stop"
 #            capture in its 60-min verified-close window (or the slate is >12h stale), so a
 #            tick is cheap and a real capture (~2 min, ~175 MB) runs only when CLV needs it.
 #   settle : once a morning, grades every unsettled tip that has already started.
-# Ledger and run bundles live under %LOCALAPPDATA%\Outlier, off the cloud-filtered
+# Run bundles live under %LOCALAPPDATA%\Outlier, off the cloud-filtered
 # checkout (see calibration corruption history) and out of %TEMP% (wiped daily at 03:00).
 # Install: scripts\install_nba_shadow_tasks.ps1
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $localRoot = Join-Path $env:LOCALAPPDATA "Outlier"
 $nbaDir = Join-Path $localRoot "NBA"
-$trialLedger = Join-Path $localRoot "nba_trial_ledger.sqlite3"
+# Match nba_shadow_daily.ps1 so pre-tip quotes and decisions can be joined.
+$dataDir = if ($env:OUTLIER_NBA_DATA_DIR) { $env:OUTLIER_NBA_DATA_DIR } else { Join-Path $env:USERPROFILE 'outlier_nba_data' }
+$modelLedger = Join-Path $dataDir 'ledger\feedback.sqlite3'
+if (-not $SharedLedger -and -not (Test-Path -LiteralPath $modelLedger -PathType Leaf)) {
+    throw "NBA daily ledger missing: $modelLedger. Run the daily model before scheduled capture."
+}
 $logDir = Join-Path $localRoot "logs"
 $statusPath = Join-Path $logDir "nba_${Mode}_status.json"
 $logPath = Join-Path $logDir ("nba_shadow_{0}.log" -f (Get-Date -Format "yyyy-MM"))
@@ -33,7 +38,7 @@ function Write-Status {
         status = $Status
         exit_code = $ExitCode
         timestamp_utc = [DateTime]::UtcNow.ToString("o")
-        ledger = $(if ($SharedLedger) { "shared" } else { $trialLedger })
+        ledger = $(if ($SharedLedger) { "shared" } else { $modelLedger })
         summary = $Summary
     }
     $temporary = "$statusPath.tmp"
@@ -42,7 +47,7 @@ function Write-Status {
 }
 
 $arguments = @("-m", "outlier_nba.cli", $Mode)
-if (-not $SharedLedger) { $arguments += @("--db", $trialLedger) }
+if (-not $SharedLedger) { $arguments += @("--db", $modelLedger) }
 if ($Mode -eq "capture") { $arguments += @("--nba-dir", $nbaDir, "--only-if-due") }
 
 $exitCode = 1
@@ -75,5 +80,61 @@ if ($status -eq "skipped") {
 }
 else {
     Write-Status -Status $status -ExitCode $exitCode -Summary $summary
+}
+
+if ($Mode -eq "capture") {
+    $python = (Get-Command python -ErrorAction Stop).Source
+    if ($status -eq "ok") {
+        try {
+            Set-Location -LiteralPath $repoRoot
+            $ErrorActionPreference = "Continue"
+            $slateOut = & $python -m outlier_nba.cli slate 2>&1 | ForEach-Object { "$_" }
+            $slateExit = $LASTEXITCODE
+            $ErrorActionPreference = "Stop"
+            Add-Content -LiteralPath $logPath -Encoding UTF8 -Value @(
+                "=== $(Get-Date -Format o) pre-tip slate exit=$slateExit ==="
+                $slateOut
+            )
+        }
+        catch {
+            Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "=== $(Get-Date -Format o) pre-tip slate error: $_"
+        }
+    }
+    try {
+        Set-Location -LiteralPath $repoRoot
+        $ErrorActionPreference = "Continue"
+        $watchOut = & $python -m outlier_nba.cli watch-injuries 2>&1 | ForEach-Object { "$_" }
+        $watchExit = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        Add-Content -LiteralPath $logPath -Encoding UTF8 -Value @(
+            "=== $(Get-Date -Format o) watch-injuries exit=$watchExit ==="
+            $watchOut
+        )
+    }
+    catch {
+        Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "=== $(Get-Date -Format o) watch-injuries error: $_"
+    }
+}
+elseif ($Mode -eq "settle") {
+    $python = (Get-Command python -ErrorAction Stop).Source
+    foreach ($step in @(
+        @{ Name = "backfill"; Args = @("-m", "outlier_nba.cli", "backfill", "--stage", "all", "--seasons", "2026-27:2026-27") },
+        @{ Name = "bet-card-audit"; Args = @("scripts\audit_nba_bet_card.py") }
+    )) {
+        try {
+            Set-Location -LiteralPath $repoRoot
+            $ErrorActionPreference = "Continue"
+            $stepOut = & $python @($step.Args) 2>&1 | ForEach-Object { "$_" }
+            $stepExit = $LASTEXITCODE
+            $ErrorActionPreference = "Stop"
+            Add-Content -LiteralPath $logPath -Encoding UTF8 -Value @(
+                "=== $(Get-Date -Format o) $($step.Name) exit=$stepExit ==="
+                $stepOut
+            )
+        }
+        catch {
+            Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "=== $(Get-Date -Format o) $($step.Name) error: $_"
+        }
+    }
 }
 exit $exitCode

@@ -308,7 +308,6 @@ def _bet_card_rationale(r: SlateResult, b: Candidate, g: GameProjection) -> list
         opp = g.away if b.team == g.home else g.home
         line_val = b.line if b.line is not None else 0.0
         gap_pts = proj_team_pts - line_val
-        dir_word = "above" if b.side == "OVER" else "below"
         opp_def_note = ""
         opp_r = r.ratings.get(opp, {})
         team_r = r.ratings.get(b.team, {})
@@ -457,11 +456,32 @@ def _section_i(r: SlateResult, bets: list[Candidate]) -> list[str]:
     return [*out, ""]
 
 
+def _injury_alert_banner(r: SlateResult) -> list[str]:
+    alerts = getattr(r, "injury_alerts", ()) or ()
+    if not alerts:
+        return []
+    out = ["## HIGH-PRIORITY INJURY & UNDER ESCALATION\n"]
+    for a in alerts:
+        team = a.get("team", "")
+        player = a.get("player", "")
+        prev_s = a.get("prev_status", "")
+        new_s = a.get("new_status", "")
+        reason = a.get("reason", "")
+        rec = a.get("recommendation", "")
+        parts = [f"**{team} · {player}** ({prev_s} -> {new_s})"]
+        if reason:
+            parts.append(str(reason))
+        if rec:
+            parts.append(f"**{rec}**")
+        out.append("- " + " — ".join(parts))
+    return [*out, ""]
+
+
 def render_markdown(r: SlateResult) -> str:
     bets = [c for c in r.candidates if c.units > 0]
     lines: list[str] = []
     for part in (
-        _section_a(r, bets), _section_b(r), _section_c(r), _section_d(r, bets),
+        _section_a(r, bets), _injury_alert_banner(r), _section_b(r), _section_c(r), _section_d(r, bets),
         _section_e(r), _section_f(r, bets), _section_g(r, bets), _section_h(r, bets),
         _section_i(r, bets),
     ):  # fmt: skip

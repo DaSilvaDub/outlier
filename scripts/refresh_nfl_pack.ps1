@@ -33,6 +33,7 @@
 [CmdletBinding()]
 param(
     [string]$Date = "",
+    [string]$DriveRoot = "",
     [switch]$SkipPipeline,
     [switch]$SkipDrive,
     [string]$ScratchOut = "",
@@ -47,7 +48,8 @@ $repoRoot = "C:\Users\dasil\Dev\GitHub\outlier"
 # Scheduled runs publish NFL reports to an untracked folder so they never dirty the canonical checkout.
 if (-not $env:OUTLIER_NFL_REPORTS_DIR) { $env:OUTLIER_NFL_REPORTS_DIR = Join-Path $repoRoot "reports\NFL_generated" }
 $nflReportsDir = $env:OUTLIER_NFL_REPORTS_DIR
-$driveToday = "G:\My Drive\today"
+if (-not $DriveRoot) { $DriveRoot = "G:\My Drive" }
+$driveToday = Join-Path $DriveRoot "today"
 $python = "python"
 
 function Get-EasternDateString {
@@ -102,8 +104,27 @@ function Copy-FileSafe {
     return $true
 }
 
+function Get-NflSlateGameCount {
+    param([Parameter(Mandatory = $true)][string]$SlateDate)
+    try {
+        $compact = $SlateDate.Replace("-", "")
+        $out = & $python -c "import json, sys, urllib.request; d=json.loads(urllib.request.urlopen('https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?dates=' + sys.argv[1], timeout=10).read()); print(len(d.get('events', [])))" $compact 2>$null
+        if ($LASTEXITCODE -eq 0 -and ($out | Out-String).Trim() -match '^\d+$') {
+            return [int](($out | Out-String).Trim())
+        }
+    }
+    catch {}
+    return -1
+}
+
 if (-not $Date) {
     $Date = Get-EasternDateString
+    $todayCount = Get-NflSlateGameCount -SlateDate $Date
+    if ($todayCount -eq 0) {
+        $nextDate = [DateTime]::ParseExact($Date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
+        Write-Output "[$(Get-Date -Format 'o')] No NFL games scheduled for $Date; falling back to next day's slate ($nextDate)."
+        $Date = $nextDate
+    }
 }
 
 Set-Location -LiteralPath $repoRoot
@@ -229,13 +250,16 @@ if ($ScratchOut -and -not $ForceDrive) {
 
 # Local Desktop staging runs before the Drive publish so an active publication
 # hold (which throws below) never blocks local staging.
-$organizerScript = Join-Path $repoRoot "scripts\organize_desktop_today.py"
+$organizerScript = Join-Path $PSScriptRoot "organize_desktop_today.py"
 if (-not (Test-Path -LiteralPath $organizerScript -PathType Leaf)) { throw "Required file missing: $organizerScript" }
 Write-Output "Organizing Desktop Today folders for NFL (local only)..."
 Invoke-CheckedPython -Arguments @($organizerScript, "--sport", "NFL", "--date", $Date, "--skip-drive")
 
 if ($shouldPublish) {
     Assert-PublicationHold $repoRoot
+    if (Test-ScheduledPublicationHold -RepoRoot $repoRoot -Sport NFL) {
+        throw "Publication became held before the Drive copy."
+    }
     $datedDir = Join-Path $driveToday "extra_packs_${Date}_latest"
     $rollingDir = Join-Path $driveToday "extra_packs"
 
