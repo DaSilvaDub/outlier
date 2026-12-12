@@ -1399,13 +1399,10 @@ def _shooting_hand_injury(injury_flags: object, player: object) -> bool:
 def _is_wnba_playoff_row(row: Mapping[str, object]) -> bool:
     """Whether the row's own game date falls inside the postseason window.
 
-    The first date the row actually carries decides, with ``as_of`` -- the run
-    clock -- read last, the way ``slate_quality._row_slate_date`` already
-    resolves a slate date. Testing every field for a postseason date instead
-    falls through to ``as_of``, so a July game repriced during an October run
-    read as postseason and took the playoff minutes expansion.
+    ``as_of`` is the run clock, not a game date. A row that carries no game
+    date is not postseason, including one stamped during an October run.
     """
-    for key in ("_event_starts_at", "event_starts_at", "game_date", "date", "as_of"):
+    for key in ("_event_starts_at", "event_starts_at", "game_date", "date"):
         val = str(row.get(key) or "").strip()
         if len(val) < 10 or not val[:4].isdigit():
             continue
