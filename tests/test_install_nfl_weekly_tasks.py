@@ -23,6 +23,13 @@ def test_nfl_weekly_tasks_catch_up_and_run_on_battery():
         assert setting in script
 
 
+def test_nfl_weekly_time_limit_covers_every_retry_attempt():
+    script = _read("run_nfl_weekly_snapshots.ps1")
+    # Three attempts plus two 120s waits must fit inside the task's execution limit.
+    assert "-ExecutionTimeLimit (New-TimeSpan -Hours 3)" in script
+    assert "$maxAttempts = 3" in script
+
+
 def test_nfl_weekly_tasks_keep_their_names_and_times():
     script = _read("run_nfl_weekly_snapshots.ps1")
     for name, day, time in [
