@@ -91,3 +91,14 @@ Expect `INSUFFICIENT` until the Apps Script backfill has loaded the history.
 - `getPlainBody()` hard-wraps at about 78 columns and leaves a trailing space at each soft break; links sit on their own `<url>` lines. The parser joins soft-wrapped lines first (`_unwrap`); a blank line always ends a paragraph.
 - Overtime games read `AWAY 124 @ HOME 125 (OT)` or `(2OT)`. The suffix is accepted and discarded.
 - Sample result: 20 files, 0 unparsed lines, 0 suspect games. This is a sample, so run the full sync locally and check `unparsed_lines`, `rejected` and `suspect_games`.
+
+## Null audit (is a missing garbage-time line really "none"?)
+
+```bash
+python -m outlier_nba.cli ctg-summary-blowout --null-audit
+```
+
+- Descriptive only, not a gate. Prints null rate by spread bucket and by month, and how many null games have final margins as large as games that did print garbage time (p10 margin).
+- Nulls look like real zeros if the null rate rises as spreads shrink, is steady across months, and few null games have blowout-sized margins.
+- A step change in `by_month` is a format artifact: rerun the gate from after the step.
+- `--drop-null-garbage` conditions on the outcome (only games with a printed line stay), so a FAIL there is not clean evidence either.

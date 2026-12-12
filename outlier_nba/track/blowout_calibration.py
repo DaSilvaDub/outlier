@@ -222,3 +222,54 @@ def report(games: Sequence[StoredGame], *, null_as_zero: bool = True) -> dict[st
             "note": "fit on all data for inspection; only the walk-forward gate counts as evidence",
         }
     return out
+
+
+def _rate(k: int, n: int) -> float | None:
+    return round(k / n, 4) if n else None
+
+
+def null_audit(games: Sequence[StoredGame]) -> dict[str, Any]:
+    """Is a missing garbage-time line really "none"? Descriptive only; nothing here is a gate.
+
+    Three reads: null rate by spread bucket (should fall as spreads shrink if nulls are real
+    zeros), null rate by month (a step change means a format artifact), and null games whose
+    final margin is as large as margins that do carry garbage time (contradicting "none").
+    """
+    usable = [g for g in games if not g.suspect and g.fav_by is not None]
+    margin = {id(g): abs(g.home_pts - g.away_pts) for g in usable}
+    nulls = [g for g in usable if g.garbage_sec is None]
+    with_gt = sorted(margin[id(g)] for g in usable if (g.garbage_sec or 0) >= MIN_GARBAGE_SEC)
+
+    by_bucket = []
+    for lo, hi in BUCKETS:
+        chunk = [g for g in usable if lo <= (g.fav_by or 0.0) < hi]
+        if chunk:
+            k = sum(g.garbage_sec is None for g in chunk)
+            by_bucket.append({"spread": f"{lo:g}-{hi:g}" if hi < 99 else f"{lo:g}+", "n": len(chunk),
+                              "null_rate": _rate(k, len(chunk))})  # fmt: skip
+
+    months: dict[str, list[int]] = {}
+    for g in usable:
+        m = months.setdefault(g.game_date.strftime("%Y-%m"), [0, 0])
+        m[0] += 1
+        m[1] += g.garbage_sec is None
+    by_month = [{"month": k, "n": v[0], "null_rate": _rate(v[1], v[0])} for k, v in sorted(months.items())]  # fmt: skip
+
+    # 10th percentile final margin among games that did print >= MIN_GARBAGE_SEC of garbage time
+    p10 = with_gt[len(with_gt) // 10] if with_gt else None
+    contradicting = [g for g in nulls if p10 is not None and margin[id(g)] >= p10]
+    return {
+        "n_usable": len(usable),
+        "n_null": len(nulls),
+        "null_rate": _rate(len(nulls), len(usable)),
+        "by_spread_bucket": by_bucket,
+        "by_month": by_month,
+        "p10_margin_of_games_with_garbage": p10,
+        "null_games_with_margin_at_least_p10": len(contradicting),
+        "null_games_contradicting_none_share": _rate(len(contradicting), len(nulls)),
+        "read_me": (
+            "Nulls look like real zeros if null_rate rises as the spread shrinks, is steady "
+            "across months, and few null games have blowout-sized margins. A step change in "
+            "by_month is a format artifact: rerun the gate from after the step."
+        ),
+    }

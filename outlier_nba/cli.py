@@ -1041,6 +1041,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="drop games with no garbage-time line instead of reading them as none",
     )
+    sb.add_argument(
+        "--null-audit",
+        action="store_true",
+        help="instead of the gate: test whether a missing garbage-time line really means none",
+    )
     bk.add_argument("--write-config", action="store_true", help="save tuned params to config/")
     bk.add_argument("--draws", type=int, default=4000)
     bk.add_argument("--store", type=Path, default=DEFAULT_STORE_PATH)
