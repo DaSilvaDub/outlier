@@ -69,7 +69,8 @@ Tests whether the quoted spread's size predicts that CTG filtered garbage time o
 better than the base rate, **out of sample**. Report only: nothing is wired to a minutes model,
 pack, price or the desk.
 
-* Target: `garbage_sec > 0`. A missing garbage-time line is read as *none* (counted under
+* Target: at least **two minutes** of filtered garbage time (`MIN_GARBAGE_SEC = 120`; a real
+  email shows `0:15 of garbage time`, a tail and not a blowout). A missing garbage-time line is read as *none* (counted under
   `null_garbage_assumed_zero`); `--drop-null-garbage` drops those games instead. **Confirm the
   assumption on real history first:** if CTG omits the line for other reasons too, the rate is
   understated. The two modes disagreeing is the warning sign.
