@@ -4,9 +4,9 @@
   pipeline, export ncaafb_only.csv, stage Desktop Today locally, then (unless held or
   -SkipDrive) publish to Google Drive dated + rolling folders and BETTING REPORTS\NCAA.
 
-  Fails closed: every pipeline stage, the export, and the freshness/empty-slate gates
-  exit nonzero instead of warning, so a stale CSV can never be published under a
-  new date. No injury filter exists for NCAA yet; rows are published as exported.
+  Fails closed: every pipeline stage, the export, and the freshness gate exit nonzero
+  instead of warning, so a stale CSV can never be published under a new date. An empty
+  slate exits 4 (NCAA-NO-SLATE): nothing is staged or published, and it is not an error. No injury filter exists for NCAA yet; rows are published as exported.
 
 .PARAMETER Date
   Slate date YYYY-MM-DD (default: current America/New_York calendar date).
@@ -190,8 +190,11 @@ if ($exportRows -eq 0) {
 }
 
 if ($exportRows -eq 0) {
-    [Console]::Error.WriteLine("ncaafb_only.csv is empty for $Date and the next slate. Refusing to stage or publish an empty pack.")
-    exit 2
+    # An empty slate (late-season off days, a lone game with no props) is expected, not a
+    # failure: nothing is staged or published, and exit 4 tells the wrappers to stop without
+    # raising a task error. Exit 2 stays reserved for the disk-space violation.
+    Write-Output "NCAA-NO-SLATE: ncaafb_only.csv is empty for $Date and the next slate. Not staging or publishing an empty pack."
+    exit 4
 }
 
 if ($ScratchOut) {
