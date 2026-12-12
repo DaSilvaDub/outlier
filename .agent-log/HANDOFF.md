@@ -1,3 +1,72 @@
+# HANDOFF - 2026-12-12 (Claude, scheduled daily debug review)
+
+**This run**: commit `a89fbcf`, PR https://github.com/DaSilvaDub/outlier/pull/502.
+
+**Scope**: nothing new landed on `master` since the 2026-12-11 review - the only commits
+are that review's own (`1e7e977`, merged as #500). So this pass was a high-risk-area audit
+instead of a diff review. No reasoning models, desk runners or provider calls (house rule).
+Nothing written to `calibration/` or `data/`. Cloud STEP 0 done: tree clean, HEAD ==
+`origin/master` (`aed3d8e`), all 5 upgrade markers present.
+
+1. **Checks**: `pytest` 4551 passed / 9 skipped on `aed3d8e`, and 4552 / 9 with this
+   branch's new test. `pyright outlier_scrapers outlier_nfl outlier_nba` 0 errors (the 2
+   known `reportMissingImports` warnings). `mypy --python-version 3.13` clean on both files
+   I touched. `ruff` on the 4 files I touched: 9 findings, all pre-existing backlog
+   (UP035/PYI041/PLR0124/DTZ007/PIE810/SIM102/I001/UP017); none on an added line.
+
+2. **Fixed (new defect, found this run): the singular "Home Run" label resolved to nothing,
+   so the house-rule hard ban had a hole.** `registry._compact` strips every
+   non-alphanumeric character before the alias lookup, so an alias key only matches through
+   its separator-free spelling. `MLB_MARKET_ALIASES` lists both spellings for every market
+   (`HOMERUNS`/`HOME_RUNS`, `STOLENBASES`/`STOLEN_BASES`, ...) except the singular home run:
+   `HOME_RUN` was there, `HOMERUN` was not. Measured on `aed3d8e`:
+   `normalize_market(MLB, "Home Run") is None` while `"Home Runs"` -> `HR`, and
+   `is_excluded_market("Home Run", None) is False` while `"Home Runs"` -> `True`.
+   Consequences: `pack_selection._mlb_player_prop_off_whitelist` had nothing to reject
+   (fails open) and the `EXCLUDED_MARKETS` ban (CLAUDE.md invariant 3) missed the token.
+   The normalizer's own MLB gate fails closed on `market=None`, so no pack produced from
+   the normalizer could carry such a row - this was the second and third belt, not the
+   first, hence Low severity. Fix: add `"HOMERUN": "HR"` and `EXCLUDED_MARKETS += {"HOMERUN"}`,
+   plus regression tests for all six spellings in `test_registry_paths.py` and
+   `test_pack_integrity.py`. Strictly tightening: it can only ever drop an HR row.
+   Not changed: the other 24 underscored alias keys are also unreachable, but each has a
+   reachable twin with the same value, so they are dead text, not a behaviour gap.
+   Recommended (needs an owner call): compact the alias keys where `SPORTS` is built, so a
+   future `"TOTAL_BASES"`-style addition cannot go dead silently. Verified no collisions.
+
+3. **NEEDS A HUMAN - the merge bot is still fully stalled, and it got worse.** 13 open PRs,
+   nothing merged in 24h (automerge run 48964488073, 10:41Z, LIVE, every PR skipped).
+   New today: **#483, #487 and #488 are now `mergeable_state=dirty`, and the only conflicted
+   file in all three is `.agent-log/HANDOFF.md`** (confirmed with `git merge-tree`). Their
+   code changes do not conflict, and #487/#488 are green on core/typecheck/provider.
+   The conflict was introduced by the 2026-12-11 review's own 132-line handoff entry
+   (`1e7e977`). Every daily review's handoff commit conflicts every pending agent PR that
+   carries one, so the two PRs that fix the merge bot are now blocked by a docs file.
+   Recommended (owner call, not done here): give each run its own
+   `.agent-log/handoff/<date>-<agent>.md` and keep `HANDOFF.md` as an index. My entry here
+   is deliberately short for the same reason.
+   Everything else from the 2026-12-11 handoff is unchanged and still stands: no
+   `AUTOMERGE_TOKEN` (so #492/#494/#495 are now 4 behind and can never reach MERGE), eight
+   `hold`-labelled CARD-CHANGING fix PRs awaiting an owner ruling (#489/#491/#493/#497/
+   #498/#499 plus #501, new today and already held), #483 still red on 4 mypy `union-attr`.
+
+4. **Re-verified rather than re-reported**: #493's `log(poss48)` claim is real on master
+   (`pace.fit_pace` filters only NaN, so a zero-stat box score gives `log(0)` and a NaN
+   fit); #497's `normalize_market("SO") is None` is real but `pack_selection` has a
+   canonical-code fallback that catches it, so the "canonical SO is dropped" reading holds
+   only for the normalizer path. Cleared, not bugs: `edge_pct` is a fraction everywhere
+   (`sizing.py:113`), `precip_prob` is a percent everywhere, `NoiseTracker.sigma_p/
+   sigma_margin/sigma_total` divide by `n` with no guard but every caller is behind the
+   `ready` (n_obs >= 300) or n_obs >= 30 gate. No naive-datetime comparisons in the
+   three packages.
+
+5. **Next steps**: (a) resolve the `HANDOFF.md` conflict on #487 and #488 and merge them by
+   hand - they unblock and harden the bot; (b) set `AUTOMERGE_TOKEN`; (c) rule on the eight
+   held CARD-CHANGING PRs, starting with #497; (d) still open: regenerate any saved NFL
+   trial scorecard (CLV was overstated before `c8c2131`); CTG Phase 1 rollout; the
+   `.pytest_pr1_tmp/` 334 tracked files still need `git rm -r --cached` plus a `.gitignore`
+   entry (seventh handoff in a row).
+
 # HANDOFF - 2026-12-11 (Claude, scheduled daily debug review)
 
 **Scope**: code-health pass over everything that landed on `master` since the 2026-12-08

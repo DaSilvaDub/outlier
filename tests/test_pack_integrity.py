@@ -20,6 +20,9 @@ def test_audit_prohibited_markets_exclusion():
     """Gate 1: Ensure all prohibited market tokens are recognized by exclusion filter."""
     prohibited_tokens = [
         "HR", "HOME_RUNS",
+        # Singular label spellings: the matcher strips separators, so each of these
+        # collapses to "HOMERUN" and must still be banned.
+        "Home Run", "HOMERUN", "HOME_RUN", "home-run", "Home Runs",
         "WALKS_ALLOWED", "WALKSALLOWED", "PITCHER_WALKS", "PITCHING_WALKS", "WALKS ALLOWED"
     ]
     for token in prohibited_tokens:
