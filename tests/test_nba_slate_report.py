@@ -600,3 +600,45 @@ def test_team_totals_are_priced_gated_and_rendered(draws, state) -> None:
     res = sr.run_slate(state, [game], {}, now=NOW, day="2026-10-21", cfg=CFG)
     text = sr.render_markdown(res)
     assert "| Team totals | " in text and "outside this report" not in text
+
+
+def test_team_total_card_explains_projected_points_not_the_moneyline(state) -> None:
+    """A HOME_TOTAL / AWAY_TOTAL card uses the points thesis, not the ML win paragraph."""
+    res = sr.run_slate(state, _slate(), {}, now=NOW, day="2026-10-21", cfg=CFG)
+    home = _cand(
+        event_id="g1", game="NYK@BOS", market="HOME_TOTAL", side="OVER", line=110.5,
+        team="BOS", units=1.0, p_model=0.56,
+    )
+    away = _cand(
+        event_id="g2", game="GSW@LAL", market="AWAY_TOTAL", side="UNDER", line=107.5,
+        team="GSW", units=0.5, p_model=0.56,
+    )
+    plays = [home, away]
+    forced = replace(
+        res,
+        candidates=tuple(plays),
+        portfolio=sr.portfolio_stats(plays, {"g1": _draws(), "g2": _draws()}),
+    )
+    card = sr.render_markdown(forced).split("## G.")[1].split("## H.")[0]
+    by_id = {p.event_id: p for p in res.projections}
+
+    def bullet(label: str) -> str:
+        return next(ln for ln in card.splitlines() if ln.startswith("- **") and label in ln)
+
+    bos = bullet("BOS TT Over 110.5")
+    g1 = by_id["g1"]
+    bos_gap = g1.home_pts - 110.5
+    assert (
+        f"Model projects BOS at {g1.home_pts:.1f} pts ({bos_gap:+.1f} pts vs the 110.5 line" in bos
+    ), bos
+    assert "Model gives BOS" not in bos
+    gsw = bullet("GSW TT Under 107.5")
+    g2 = by_id["g2"]
+    gsw_gap = g2.away_pts - 107.5
+    assert (
+        f"Model projects GSW at {g2.away_pts:.1f} pts ({gsw_gap:+.1f} pts vs the 107.5 line"
+        in gsw
+    ), gsw
+    assert "Model gives GSW" not in gsw
+    assert "| NYK@BOS **BOS TT Over 110.5** | -110 | 1.0u |" in card
+    assert "| GSW@LAL **GSW TT Under 107.5** | -110 | 0.5u |" in card

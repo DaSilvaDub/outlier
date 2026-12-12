@@ -303,7 +303,7 @@ def _bet_card_rationale(r: SlateResult, b: Candidate, g: GameProjection) -> list
         else f" Projected pace: ~{g.poss:.1f} possessions."
     )
 
-    if b.market == "TEAM_TOTAL":
+    if b.market in ("HOME_TOTAL", "AWAY_TOTAL"):
         proj_team_pts = g.home_pts if b.team == g.home else g.away_pts
         opp = g.away if b.team == g.home else g.home
         line_val = b.line if b.line is not None else 0.0
