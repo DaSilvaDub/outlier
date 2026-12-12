@@ -7,6 +7,7 @@ from outlier_nfl.matchup_rankings import (
     calc_advantage_score,
     calc_prob_exceeds,
     generate_matchup_rankings_pipeline,
+    MatchupAdvantageCandidate,
     MatchupRankingsEngine,
     norm_cdf,
     render_positional_markdown,
@@ -513,6 +514,59 @@ def test_negative_boosts_render_with_their_own_sign():
     up = [c for c in qbs if c.player == "Sam Darnold"]
     assert up and up[0].boost_pct > 0.0
     assert f"**+{up[0].boost_pct}%**" in positional
+
+
+def _vigged_implied_candidate(prop_implied: float) -> MatchupAdvantageCandidate:
+    """One ranked player whose book price still includes the vig."""
+    return MatchupAdvantageCandidate(
+        player="Sam Darnold",
+        team="SEA",
+        position="QB",
+        opponent="SF",
+        is_home=False,
+        primary_stat="Passing Yards",
+        primary_market="PASS_YDS",
+        season_avg=215.0,
+        neutral_proj=220.0,
+        matchup_proj=230.0,
+        expected_increase=15.0,
+        boost_pct=7.0,
+        matchup_specific_boost=10.0,
+        prob_exceeds=0.62,
+        prob_pct=62.0,
+        advantage_score=71.0,
+        confidence_tier="TIER_2_STRONG",
+        volume_score=80.0,
+        def_vuln_score=70.0,
+        tactical_drivers={
+            "def_vuln": "n/a",
+            "personnel": "n/a",
+            "injuries": "n/a",
+            "game_script": "n/a",
+            "weather": "n/a",
+            "role": "n/a",
+        },
+        prop_line=230.5,
+        prop_odds=-110,
+        prop_implied=prop_implied,
+    )
+
+
+def test_rendered_matchup_markdown_does_not_call_vigged_implied_devigged():
+    """prop_implied is the raw book price. -110 is 52.381% (prints 52.4%), not a fair 50%."""
+    candidate = _vigged_implied_candidate(52.381)
+    positional = render_positional_markdown(
+        "TOP 5 QUARTERBACK MATCHUP BOOSTS", [candidate], "2026-10-19"
+    )
+    overall = render_top_10_overall_markdown([candidate], "2026-10-19")
+
+    assert "Devigged" not in positional
+    assert "Devigged" not in overall
+    assert (
+        "| **Market Implied Probability** | **52.4%** | Retail implied (includes vig) |"
+        in positional
+    )
+    assert "**Retail implied (includes vig):** `52.4%`" in overall
 
 
 def test_r_data_01_raw_injury_feed_rows_never_print_as_designated_inactives():
