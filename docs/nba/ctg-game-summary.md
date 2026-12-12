@@ -85,3 +85,9 @@ pack, price or the desk.
   change any price. Spread is of unknown book and time.
 
 Expect `INSUFFICIENT` until the Apps Script backfill has loaded the history.
+
+## Real Apps Script text format (verified against 20 sampled Drive files)
+
+- `getPlainBody()` hard-wraps at about 78 columns and leaves a trailing space at each soft break; links sit on their own `<url>` lines. The parser joins soft-wrapped lines first (`_unwrap`); a blank line always ends a paragraph.
+- Overtime games read `AWAY 124 @ HOME 125 (OT)` or `(2OT)`. The suffix is accepted and discarded.
+- Sample result: 20 files, 0 unparsed lines, 0 suspect games. This is a sample, so run the full sync locally and check `unparsed_lines`, `rejected` and `suspect_games`.
