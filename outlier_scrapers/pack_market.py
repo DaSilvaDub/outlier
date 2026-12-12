@@ -26,6 +26,9 @@ NO_PUSH_MARKETS = {"MONEYLINE", "ML", "ML_3WAY", "MONEYLINE_3WAY"}
 EXCLUDED_MARKETS = {
     "HR",
     "HOME_RUNS",
+    # Separator-free form: ``is_excluded_market`` strips separators from the token it
+    # is given, so this is the entry that catches the singular "Home Run" label.
+    "HOMERUN",
     "WALKS_ALLOWED",
     "WALKSALLOWED",
     "PITCHER_WALKS",
