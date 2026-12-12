@@ -1356,22 +1356,39 @@ _INJURY_STATUS_PAREN_RE = re.compile(r"\((?P<status>[^)]*)\)")
 _SHOOTING_HAND_RE = re.compile(r"\b(?:hand|wrist|finger|thumb)s?\b", re.IGNORECASE)
 
 
-def _same_person(name: str, target: str) -> bool:
+def _same_person(
+    name: str, target: str, slate_players: Sequence[str] | None = None
+) -> bool:
     """True when two normalized names are one person, comparing whole name tokens.
 
-    An injury report may list only a surname ("Gray") where the row carries the
-    full name, so a one-sided token subset counts. Raw substrings do not: "Li"
-    sits inside "Lil Smith" without being that player.
+    A one-token injury name is a surname. It matches only when exactly one
+    slate player has that surname, so "Gray" does not hit both Chelsea Gray and
+    Allisha Gray. With no slate, the row player is the only candidate. Raw
+    substrings do not: "Li" sits inside "Lil Smith" without being that player.
     """
     if not name or not target:
         return False
     if name == target:
         return True
-    name_tokens, target_tokens = set(name.split()), set(target.split())
-    return name_tokens <= target_tokens or target_tokens <= name_tokens
+    name_tokens = name.split()
+    if len(name_tokens) == 1:
+        pool = (target,) if slate_players is None else slate_players
+        holders: set[str] = set()
+        for player in pool:
+            normalized = _normalize_person_name(player)
+            tokens = normalized.split()
+            if tokens and tokens[-1] == name_tokens[0]:
+                holders.add(normalized)
+        return len(holders) == 1 and target in holders
+    name_set, target_set = set(name_tokens), set(target.split())
+    return name_set <= target_set or target_set <= name_set
 
 
-def _shooting_hand_injury(injury_flags: object, player: object) -> bool:
+def _shooting_hand_injury(
+    injury_flags: object,
+    player: object,
+    slate_players: Sequence[str] | None = None,
+) -> bool:
     """True when *this* player's own injury entry cites a hand/wrist/finger issue.
 
     ``injury_flags`` is the event-level report for both teams: one
@@ -1387,7 +1404,7 @@ def _shooting_hand_injury(injury_flags: object, player: object) -> bool:
         if not body:
             continue
         name = _normalize_person_name(body.split("(", 1)[0].split(":", 1)[0])
-        if not _same_person(name, target):
+        if not _same_person(name, target, slate_players):
             continue
         status_match = _INJURY_STATUS_PAREN_RE.search(body)
         status = status_match.group("status") if status_match else body
@@ -1421,6 +1438,7 @@ def wnba_projection_record(
     row: Mapping[str, object],
     *,
     features: Mapping[str, object] | None,
+    slate_players: Sequence[str] | None = None,
 ) -> dict[str, object] | None:
     """Shadow-only WNBA stat projection from minutes times component rates.
 
@@ -1477,7 +1495,7 @@ def wnba_projection_record(
     # When injury reports cite hand/wrist/finger or shooting-arm issues for perimeter players,
     # discount scoring and 3-point rates by 15% (0.85x).
     if market in {"PTS", "3PTS"} and _shooting_hand_injury(
-        row.get("injury_flags"), row.get("player")
+        row.get("injury_flags"), row.get("player"), slate_players
     ):
         component_rates = [
             round(float(r) * 0.85, 4) if r is not None else None
@@ -1634,9 +1652,21 @@ def build_wnba_projections(
     trigger a fetch.
     """
 
+    rows = list(props_rows)
+    slate_players: list[str] = []
+    seen_players: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        player_name = _player_name_from_row(row)
+        player_key = _normalize_person_name(player_name)
+        if player_key and player_key not in seen_players:
+            seen_players.add(player_key)
+            slate_players.append(player_name)
+
     cache: dict[str, dict[str, object] | None] = {}
     records: list[dict[str, object]] = []
-    for row in props_rows:
+    for row in rows:
         if not isinstance(row, Mapping):
             continue
         if _wnba_market_code(row) is None:
@@ -1647,7 +1677,7 @@ def build_wnba_projections(
         features = get_wnba_player_features(
             player, season=season, fetch_json=fetch_json, cache=cache
         )
-        record = wnba_projection_record(row, features=features)
+        record = wnba_projection_record(row, features=features, slate_players=slate_players)
         if record is not None:
             records.append(record)
     return records
