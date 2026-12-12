@@ -9,6 +9,7 @@ from outlier_scrapers.normalizer import (
     detect_scope,
     normalize_games,
     normalize_player_props,
+    percent_number,
 )
 from outlier_scrapers.registry import get_sport_config
 
@@ -522,4 +523,25 @@ def test_double_double_under_is_dropped():
     assert len(rows) == 1
     assert rows[0]["market"] == "DD"
     assert rows[0]["position"] == "OVER"
+
+
+def test_percent_number_scales_negative_fractions_like_positive():
+    """Fractions in [-1, 1] are percent points on both sides of zero.
+
+    The positive gate turned 0.05 into 5.0 and left -0.05 at -0.05, so native
+    EV/Kelly came out 100x smaller than the local path (``ev * 100``). Values
+    already outside [-1, 1] stay percent points: -5.0 is -5%, not -500.
+    """
+    assert percent_number(-0.05) == -5.0
+    assert percent_number(-0.05) == -0.05 * 100.0
+    assert percent_number(0.05) == 5.0
+    assert percent_number(-1.0) == -100.0
+    assert percent_number(1.0) == 100.0
+    assert percent_number(-5.0) == -5.0
+    assert percent_number(5.0) == 5.0
+    assert percent_number(-1.01) == -1.01
+    assert percent_number(1.01) == 1.01
+    assert percent_number(0) == 0.0
+    assert percent_number("-0.05") == -5.0
+    assert percent_number(None) is None
 
