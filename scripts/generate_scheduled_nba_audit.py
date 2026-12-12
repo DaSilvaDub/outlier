@@ -70,12 +70,18 @@ def possession_estimates(box, teams):
 
 
 def audit(day, roots, feed=fetch):
+    """Audit one slate. Returns the number of finals, or None when the NBA had no games that day."""
+    # Ask the scoreboard first: an off day delivers nothing, so the delivery check below
+    # would fail every such day. A fetch error or a payload without "events" still raises
+    # and fails the audit, so an outage is never mistaken for an off day.
+    board = feed(f"scoreboard?dates={day.replace('-', '')}&limit=100")
+    if not board["events"]:
+        return None
     receipt = verify_delivery(day, roots)
     source = Path(receipt["snapshot_paths"][0])
     originals = {name: (source / name).read_bytes() for name in receipt["sha256"]}
     if any(hashlib.sha256(data).hexdigest() != receipt["sha256"][name] for name, data in originals.items()):
         raise ValueError("Pregame snapshot changed during retrieval")
-    board = feed(f"scoreboard?dates={day.replace('-', '')}&limit=100")
     games, raw = [], {}
     expected = {f"{day}_master_daily_report.md"}
     master = originals[f"{day}_master_daily_report.md"].decode()
@@ -174,7 +180,11 @@ if __name__ == "__main__":
     parser.add_argument("--stage", nargs=2, type=Path)
     args = parser.parse_args()
     try:
-        print(f"Completed audit of {audit(args.date, args.stage or (DESKTOP_TODAY, DRIVE_TODAY))} finals.")
+        finals = audit(args.date, args.stage or (DESKTOP_TODAY, DRIVE_TODAY))
+        if finals is None:
+            print(f"No NBA games scheduled for {args.date}; nothing to audit.")
+        else:
+            print(f"Completed audit of {finals} finals.")
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(3, f"NBA audit incomplete: {exc}\n")
 
