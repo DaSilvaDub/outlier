@@ -117,6 +117,7 @@ def build_dataset(
     n = len(ordered)
     poss = np.full(n, np.nan)
     exact = np.zeros(n, dtype=bool)
+    keep = np.ones(n, dtype=bool)  # poss <= 0 is dropped: log-pace and per-100 are undefined
     adj_sum, adj_n = 0.0, 0
     for i, g in enumerate(ordered):
         fga_fta = [g.home_fga, g.home_fta, g.away_fga, g.away_fta]
@@ -132,12 +133,27 @@ def build_dataset(
         ):
             ph = base_h - g.home_oreb + g.home_tov
             pa = base_a - g.away_oreb + g.away_tov
-            poss[i] = 0.5 * (ph + pa)
+            estimate = 0.5 * (ph + pa)
+            if estimate <= 0:
+                keep[i] = False
+                continue
+            poss[i] = estimate
             exact[i] = True
             adj_sum += 0.5 * ((g.home_tov - g.home_oreb) + (g.away_tov - g.away_oreb))
             adj_n += 1
         elif adj_n:
-            poss[i] = 0.5 * (base_h + base_a) + adj_sum / adj_n  # causal running mean
+            estimate = 0.5 * (base_h + base_a) + adj_sum / adj_n  # causal running mean
+            if estimate <= 0:
+                keep[i] = False
+                continue
+            poss[i] = estimate
+    if not keep.all():
+        ordered = [g for g, k in zip(ordered, keep) if k]
+        poss = poss[keep]
+        exact = exact[keep]
+        if alt_home is not None and alt_away is not None:
+            alt_home = alt_home[keep]
+            alt_away = alt_away[keep]
     ot = np.array([g.ot_periods for g in ordered], dtype=np.int64)
     return Dataset(
         games=tuple(ordered),
