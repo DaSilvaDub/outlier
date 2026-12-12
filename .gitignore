@@ -1,5 +1,6 @@
 .pytest_cache/
 .pytest_temp/
+/.pytest_pr1_tmp/
 __pycache__/
 *.py[cod]
 .venv/
