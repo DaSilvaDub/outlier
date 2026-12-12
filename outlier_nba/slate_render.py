@@ -308,7 +308,6 @@ def _bet_card_rationale(r: SlateResult, b: Candidate, g: GameProjection) -> list
         opp = g.away if b.team == g.home else g.home
         line_val = b.line if b.line is not None else 0.0
         gap_pts = proj_team_pts - line_val
-        dir_word = "above" if b.side == "OVER" else "below"
         opp_def_note = ""
         opp_r = r.ratings.get(opp, {})
         team_r = r.ratings.get(b.team, {})

@@ -452,8 +452,9 @@ def run_watch_injuries_cmd(args: argparse.Namespace) -> int:
     out_dir = args.out_dir or data_dirs.reports_dir()
 
     def _fetch_injuries() -> dict[str, list[espn_slate.InjuryNote]]:
+        board = espn_slate.fetch_scoreboard(day)
         raw = espn_slate.fetch_injuries()
-        return espn_slate.parse_injuries(raw)
+        return espn_slate.parse_injuries(raw, espn_slate.team_names(board))
 
     def _refresh_slate(alerts: tuple[dict[str, Any], ...]) -> tuple[Path, Path]:
         outputs: dict[str, Path] = {}

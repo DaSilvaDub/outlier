@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from outlier_nba import injury_watch, slate_render
 from outlier_nba.ingest.espn_slate import InjuryNote
-from outlier_nba.slate_report import Candidate, GameProjection, Portfolio, SlateConfig, SlateResult
+from outlier_nba.slate_report import GameProjection, Portfolio, SlateConfig, SlateResult
 
 
 def _prev_master() -> dict:
