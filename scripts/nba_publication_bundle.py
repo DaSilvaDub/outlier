@@ -69,7 +69,7 @@ def selection(row: dict[str, str]) -> tuple[str, ...]:
 
 
 def sanitize(source: Path | None, destination: Path, pack: Path, slate_date: str) -> int:
-    verify(pack, slate_date)
+    pack_status = verify(pack, slate_date)
     _, authorized = read_rows(pack)
     selections = {selection(row) for row in authorized}
     fields, rows = read_rows(source) if source and source.is_file() else (FIELDNAMES, [])
@@ -89,7 +89,7 @@ def sanitize(source: Path | None, destination: Path, pack: Path, slate_date: str
         "slate_date": slate_date,
         "row_count": len(kept),
         "actionable_rows": len(kept),
-        "status": "ready" if kept else "awaiting_odds",
+        "status": "ready" if kept else pack_status["status"],
         "csv_sha256": digest(destination),
     }
     destination.with_suffix(".status.json").write_text(

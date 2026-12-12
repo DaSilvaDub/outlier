@@ -137,7 +137,7 @@ def _l5_player_stats(history: list[PlayerGame], stats: dict[str, dict[str, float
     best_line = max(best[1], 0.5)
     best_observed = {"PRA": pras, "PR": prs, "PA": pas}[best[0]]
     best_hits = sum(1 for value in best_observed if value > best_line)
-    safest_combo = f"{best[0]} {best_line:.1f}+ ({best_hits}/{n} L5)"
+    safest_combo = f"{best[0]} {best_line:.1f}+ ({best_hits}/{n} L{n})"
 
     trends: list[str] = []
     prior = history[:-5]
