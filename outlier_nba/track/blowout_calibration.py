@@ -6,7 +6,8 @@ usable pre-game prior for starter-minutes risk. If it does not, nothing downstre
 
 Design (pre-registered before any real data was fit; change the constants only with a ruling):
 
-* Target: ``garbage_sec > 0`` for the game. A missing "garbage time" line is read as *none*
+* Target: ``garbage_sec >= MIN_GARBAGE_SEC`` (two minutes) for the game. A real email shows why a
+  floor is needed: "0:15 of garbage time" is a 15-second tail, not a blowout. A missing "garbage time" line is read as *none*
   (``null_as_zero=True``): the email prints the line only when time was filtered, which the
   Phase 1 fixtures support but real history has not yet confirmed. The report counts the games
   where that assumption was applied so it can be audited.
@@ -35,6 +36,7 @@ import numpy as np
 
 from outlier_nba.ingest.ctg_summary import StoredGame
 
+MIN_GARBAGE_SEC = 120  # a game counts as a blowout only with >= 2 minutes of filtered garbage time
 MIN_TRAIN = 150  # games needed before the first out-of-sample prediction
 MIN_TEST = 200  # out-of-sample games needed for any verdict other than INSUFFICIENT
 MIN_T = 2.0  # paired Brier improvement in standard errors
@@ -86,7 +88,7 @@ def samples_from_games(
             if g.garbage_sec is None:
                 counts["null_garbage_assumed_zero"] += 1
             secs = g.garbage_sec or 0
-            out.append(Sample(g.game_date, float(g.fav_by), secs > 0, secs))
+            out.append(Sample(g.game_date, float(g.fav_by), secs >= MIN_GARBAGE_SEC, secs))
     return sorted(out, key=lambda s: s.day), counts
 
 

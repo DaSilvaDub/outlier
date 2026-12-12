@@ -110,6 +110,15 @@ def test_poisoned_future_cannot_change_an_earlier_prediction() -> None:
     assert before and before == after
 
 
+def test_a_short_garbage_tail_is_not_a_blowout() -> None:
+    base = _games(4, lambda _s: 0.5)[0]
+    secs = (15, 119, 120, 398)  # "0:15", just under, exactly two minutes, "6:38"
+    rows = [replace(base, garbage_sec=s) for s in secs]
+    kept, _ = bc.samples_from_games(rows)
+    assert [s.garbage for s in kept] == [False, False, True, True]
+    assert bc.MIN_GARBAGE_SEC == 120
+
+
 def test_missing_garbage_line_handling_is_explicit_and_counted() -> None:
     games = _games(50, _logistic(-2.0, 0.3))
     missing = sum(g.garbage_sec is None for g in games)

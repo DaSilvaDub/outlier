@@ -365,6 +365,8 @@ private modeling use of the email content is fine; delivery is Gmail -> Apps Scr
      INSUFFICIENT gate (150 train, 200 test, t >= 2 on Brier). Report only; nothing wired. Run it
      after the Apps Script backfill; confirm the "missing line = no garbage time" assumption by
      comparing with `--drop-null-garbage`.
+   - Phase 3 target is now >= 2 minutes of filtered garbage time (`MIN_GARBAGE_SEC = 120`): a real
+     email showed "0:15 of garbage time", a tail and not a blowout. Set before any real data was fit.
    - CTG gives a spread only (no total, no moneyline; book and time unknown). The "better/worse
      than typical" player lists are selected on the outcome: diagnostics only, never model inputs.
 
