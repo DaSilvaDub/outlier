@@ -76,3 +76,13 @@ function Assert-DatedCsv([string]$Path, [string]$Date, [DateTime]$NotBefore) {
         if (-not $row.PSObject.Properties['slate_date'] -or $row.slate_date -ne $Date) { throw "Slate-date mismatch or missing slate_date in $Path" }
     }
 }
+
+function New-ScheduledSportMutex([string]$RepoRoot, [string]$Sport) {
+    $path = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\').ToUpperInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($path))).Replace("-", "").Substring(0, 16)
+    }
+    finally { $sha.Dispose() }
+    return New-Object Threading.Mutex($false, "Local\OutlierScheduler-$key-$Sport")
+}
