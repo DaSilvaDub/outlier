@@ -26,8 +26,9 @@
 
 .NOTES
   Idempotent and non-destructive to MLB/WNBA CSVs in Drive folders.
-  Exits non-zero when the filtered export is empty after a live pipeline that
-  found events (or when dated summary shows events_count > 0).
+  Exits 2 when the filtered export is empty but the slate had events.
+  Exits 4 (NFL-NO-SLATE) when the slate has no games: nothing is staged or
+  published, and an empty day is not replaced with the next empty day.
   Does NOT register scheduled tasks and does NOT git commit.
 #>
 [CmdletBinding()]
@@ -90,20 +91,6 @@ function Get-EventsCount {
     return $null
 }
 
-function Copy-FileSafe {
-    param(
-        [Parameter(Mandatory = $true)][string]$Src,
-        [Parameter(Mandatory = $true)][string]$Dst
-    )
-    if (-not (Test-Path -LiteralPath $Src)) { return $false }
-    $dstDir = Split-Path -Parent $Dst
-    if (-not (Test-Path -LiteralPath $dstDir)) {
-        New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
-    }
-    Copy-Item -LiteralPath $Src -Destination $Dst -Force
-    return $true
-}
-
 function Get-NflSlateGameCount {
     param([Parameter(Mandatory = $true)][string]$SlateDate)
     try {
@@ -122,8 +109,18 @@ if (-not $Date) {
     $todayCount = Get-NflSlateGameCount -SlateDate $Date
     if ($todayCount -eq 0) {
         $nextDate = [DateTime]::ParseExact($Date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
-        Write-Output "[$(Get-Date -Format 'o')] No NFL games scheduled for $Date; falling back to next day's slate ($nextDate)."
-        $Date = $nextDate
+        $nextCount = Get-NflSlateGameCount -SlateDate $nextDate
+        if ($nextCount -gt 0) {
+            Write-Output "[$(Get-Date -Format 'o')] No NFL games scheduled for $Date; falling back to next day's slate ($nextDate)."
+            $Date = $nextDate
+        }
+        elseif ($nextCount -eq 0) {
+            # Same contract as refresh_ncaa_pack.ps1: exit 4, nothing staged or published.
+            Write-Output "NFL-NO-SLATE: no NFL games for $Date or $nextDate. Not staging or publishing an empty pack."
+            exit 4
+        }
+        # nextCount -1: ESPN did not answer. Stay on today rather than moving
+        # the slate onto a day that was never counted.
     }
 }
 
@@ -209,18 +206,6 @@ else {
     Write-Output "Skipping injury filter."
 }
 
-# If ScratchOut was set, also refresh the repo export with the same filtered bytes
-# only when ScratchOut IS the intended artifact and we are not dry-running away
-# from the repo file. Keep repo export filtered when ScratchOut empty (normal path).
-if (-not $ScratchOut -and -not $SkipInjuryFilter) {
-    # filtered in place on exportCsv already
-}
-elseif ($ScratchOut -and -not $SkipInjuryFilter -and -not $SkipDrive) {
-    # Leave repo export as pre-filter unless ForceDrive wants Drive from filtered.
-    # Scratch is the dry-run artifact; repo nfl_only.csv stays as exported unless
-    # we are doing a real publish without ScratchOut.
-}
-
 $afterRows = Get-CsvDataRowCount -Path $filteredCsv
 Write-Output "Export rows after injury filter: $afterRows (before=$beforeRows)"
 
@@ -230,6 +215,13 @@ if ($null -eq $eventsCount) {
 }
 else {
     Write-Output "summary events_count=$eventsCount"
+}
+
+# events_count 0 is a real off day. A header-only export is success for the
+# exporter and must not be copied over today/extra_packs/nfl_only.csv.
+if ($afterRows -eq 0 -and $null -ne $eventsCount -and $eventsCount -eq 0) {
+    Write-Output "NFL-NO-SLATE: nfl_only.csv is empty for $Date (events_count=0). Not staging or publishing an empty pack."
+    exit 4
 }
 
 $emptyAfterEvents = ($afterRows -eq 0) -and (
@@ -256,7 +248,6 @@ Write-Output "Organizing Desktop Today folders for NFL (local only)..."
 Invoke-CheckedPython -Arguments @($organizerScript, "--sport", "NFL", "--date", $Date, "--skip-drive")
 
 if ($shouldPublish) {
-    Assert-PublicationHold $repoRoot
     if (Test-ScheduledPublicationHold -RepoRoot $repoRoot -Sport NFL) {
         throw "Publication became held before the Drive copy."
     }
@@ -277,12 +268,6 @@ if ($shouldPublish) {
     if (-not $ScratchOut -and (Resolve-Path $filteredCsv).Path -ne (Resolve-Path $exportCsv).Path) {
         Copy-Item -LiteralPath $filteredCsv -Destination $exportCsv -Force
     }
-    elseif (-not $ScratchOut) {
-        # already same file
-    }
-    else {
-        # Scratch dry-run with ForceDrive: publish scratch bytes, leave repo export alone.
-    }
 
     $dstDated = Join-Path $datedDir "nfl_only.csv"
     $dstRolling = Join-Path $rollingDir "nfl_only.csv"
@@ -292,7 +277,6 @@ if ($shouldPublish) {
     Write-Output "Published nfl_only.csv -> $dstRolling"
 
     # Optional same-date companions (copy if present; never wipe other sports).
-    $gameScript = Join-Path $nflReportsDir "${Date}_*_Game_Script.md"
     Get-ChildItem -Path $nflReportsDir -Filter "${Date}_*_Game_Script.md" -ErrorAction SilentlyContinue |
         ForEach-Object {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $datedDir $_.Name) -Force

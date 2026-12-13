@@ -19,6 +19,10 @@ try {
     if ($SkipDrive) { $refreshArgs += @("-SkipDrive") }
 
     & powershell.exe @refreshArgs
+    if ($LASTEXITCODE -eq 4) {
+        Write-Output "[$(Get-Date -Format 'o')] NFL-NO-SLATE: no rows to publish for this slate; nothing staged. Not an error."
+        exit 0
+    }
     if ($LASTEXITCODE -ne 0) { throw "refresh_nfl_pack.ps1 failed with exit code $LASTEXITCODE" }
 
     # The refresh script already staged Desktop Today locally. This pass only stages
