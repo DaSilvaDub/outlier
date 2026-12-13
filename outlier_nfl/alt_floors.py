@@ -53,6 +53,8 @@ def _target_keys(target_book: str) -> set[str]:
 # carry extreme negative asymmetry against in-game injuries and must be restricted to
 # parlay legs / SGPs only.
 MAX_STRAIGHT_ODDS: int = -250
+# Ranked parlay legs must be -750 or better. Worse juice is inventory, not a board leg.
+MAX_PARLAY_ODDS: int = -750
 PLAY_TYPE_STRAIGHT = "STRAIGHT"
 PLAY_TYPE_PARLAY = "PARLAY_ONLY"
 
@@ -461,6 +463,9 @@ def discover_alt_floor_candidates(
         # No quote is no price evidence: never an invented 0.50 (F23).
         implied_pct = american_to_implied_probability(b_odds) if b_odds is not None else None
         implied_p = None if implied_pct is None else implied_pct / 100.0
+        # Positive prices are dropped above. This juice stays visible as inventory.
+        if reason is None and b_odds is not None and b_odds < MAX_PARLAY_ODDS:
+            reason = "parlay_price_floor"
         play_type = (
             PLAY_TYPE_PARLAY
             if (b_odds is not None and b_odds < MAX_STRAIGHT_ODDS)

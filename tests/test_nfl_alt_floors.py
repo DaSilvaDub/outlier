@@ -620,6 +620,60 @@ def test_alt_floors_juice_cap_and_play_type():
     assert "Juice Cap Policy" in md
 
 
+def _rush_floor(player: str, odds: int, *, line: float = 49.5, consensus: float = 80.5) -> list[dict]:
+    """One OVER rush floor under consensus, plus the consensus line it sits under."""
+    base = {
+        "player_name": player,
+        "team": "BAL",
+        "opponent": "KC",
+        "matchup": "BAL @ KC",
+        "event_id": "evt-balkc",
+        "market": "RUSH_YDS",
+        "position": "OVER",
+        "scope": "full_game",
+        "l5_hit_rate": 1.0,
+        "l10_hit_rate": 0.8,
+        "season_hit_rate": 0.8,
+    }
+    return [
+        {**base, "line": consensus, "is_consensus_line": True,
+         "books": [{"book": "HARDROCK", "odds": -110}]},
+        {**base, "line": line, "is_consensus_line": False,
+         "books": [{"book": "HARDROCK", "odds": odds}]},
+    ]
+
+
+def test_parlay_leg_worse_than_minus_750_stays_off_the_ranked_board():
+    """Hard Rock -800 on Henry 49.5 (80.5 consensus) must not be master rank 1.
+
+    Legs priced worse than -750 stay inventory. -750 remains a ranked PARLAY_ONLY
+    leg, and the -250 straight-bet label is unchanged.
+    """
+    from outlier_nfl.alt_floors import PLAY_TYPE_PARLAY, PLAY_TYPE_STRAIGHT
+
+    props = (
+        _rush_floor("Derrick Henry", -800)
+        + _rush_floor("Justice Hill", -750)
+        + _rush_floor("Keaton Mitchell", 150)
+        + _rush_floor("Rasheen Ali", -250)
+    )
+    top3, master, inventory = rank_alt_floors(discover_alt_floor_candidates(props))
+
+    assert [(m.player_name, m.target_odds, m.master_rank, m.play_type, m.inventory_reason)
+            for m in master] == [
+        ("Justice Hill", -750, 1, PLAY_TYPE_PARLAY, None),
+        ("Rasheen Ali", -250, 2, PLAY_TYPE_STRAIGHT, None),
+    ]
+    assert all(m.quote_eligible for m in master)
+    assert [p.player_name for p in top3["RUSH_YDS"]] == ["Justice Hill", "Rasheen Ali"]
+
+    assert [(i.player_name, i.target_odds, i.line, i.consensus_line, i.play_type,
+             i.quote_eligible, i.inventory_reason, i.master_rank) for i in inventory] == [
+        ("Derrick Henry", -800, 49.5, 80.5, PLAY_TYPE_PARLAY, False, "parlay_price_floor", 0),
+    ]
+    assert "Keaton Mitchell" not in {p.player_name for p in [*master, *inventory]}
+
+
 def test_live_floor_depth_comes_from_tape_roles_not_static_chart() -> None:
     """F18: outside fixtures the WR order is the tape's (wr_deep, wr_slot); none -> no penalty."""
     from outlier_nfl.alt_floors import _floor_depth_chart
