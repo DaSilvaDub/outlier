@@ -135,6 +135,12 @@ REC_MARKETS = frozenset(
 )
 SCRIMMAGE_MARKETS = frozenset({"RUSH_REC_YDS"})
 TD_MARKETS = frozenset({"ANYTIME_TD", "FIRST_TD", "LAST_TD", "RUSH_TD", "REC_TD"})
+
+
+def is_touchdown_under(market: Any, position: Any) -> bool:
+    return market in TD_MARKETS and position == "UNDER"
+
+
 # Continuous yardage markets have right-skewed truncation risk on OVERs (Upgrade B).
 CONTINUOUS_YARDAGE_MARKETS = frozenset({"REC_YDS", "PASS_YDS", "RUSH_YDS", "RUSH_REC_YDS", "PASS_RUSH_YDS"})
 # Negative-EPA pass events: higher opp pass_epa_per_play allowed means FEWER ints/sacks.
@@ -1726,7 +1732,7 @@ def apply_publication_checks(
             reason = "publication:EXACT_QUOTE_REQUIRED"
         elif pick.get("scope") != "full_game":
             reason = "publication:UNSUPPORTED_SETTLEMENT_SCOPE"
-        elif pick["market"] in TD_MARKETS and pick["position"] == "UNDER":
+        elif is_touchdown_under(pick["market"], pick["position"]):
             reason = "publication:TOUCHDOWN_UNDER_EXCLUDED"
         elif (pick.get("ev_per_unit") or 0) < 0.05:
             reason = "publication:PROP_EV_BELOW_FLOOR"

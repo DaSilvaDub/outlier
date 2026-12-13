@@ -154,6 +154,38 @@ def _week1_tape() -> dict[str, dict]:
     }
 
 
+def test_over_matchup_signal_is_not_copied_onto_the_under_row():
+    """An OVER mismatch tags the OVER prop only. The game script must not print the under."""
+    from outlier_nfl.matchup import (
+        apply_matchup_signals,
+        build_matchup_script,
+        render_matchup_markdown,
+    )
+
+    script = build_matchup_script(
+        event_id="evt-ind-kc",
+        home_team="KC",
+        away_team="IND",
+        game_lines=_ind_kc_lines(),
+        tapes=_week1_tape(),
+    )
+    over = _prop(
+        "Kenneth Walker III", "ANYTIME_TD", team="KC", opponent="IND", position="OVER", line=0.5,
+    )
+    under = _prop(
+        "Kenneth Walker III", "ANYTIME_TD", team="KC", opponent="IND", position="UNDER", line=0.5,
+    )
+    stacked = apply_matchup_signals([over, under], [script])
+    by_side = {p.position: p for p in stacked}
+    assert "MATCHUP_RUSH_MISMATCH" in by_side["OVER"].calibration_tags
+    assert not any(str(tag).startswith("MATCHUP_") for tag in by_side["UNDER"].calibration_tags)
+    md = render_matchup_markdown(
+        script, props=[p.to_dict() for p in stacked], date="2026-09-20",
+    )
+    assert "UNDER ANYTIME_TD" not in md
+    assert "OVER ANYTIME_TD" in md
+
+
 def test_rush_mismatch_emits_favorite_rb_over_and_td():
     from outlier_nfl.matchup import build_matchup_script
 

@@ -435,6 +435,75 @@ def test_empirical_hit_rate_tiering():
     assert by_name["DJ Moore"].confidence_tier == "STANDARD"
 
 
+def test_touchdown_under_is_dropped_before_tier1_and_export(tmp_path):
+    """A full-game ANYTIME_TD under with anchor hit rates must not be tier-1 or exported.
+
+    L5 100%, L10 >= 80%, and 3 books is the tier-1 rule for other markets. Touchdown
+    unders are excluded before that rule, and the high-prob slice the extra pack
+    writes is that same list.
+    """
+    import csv
+    import importlib.util
+
+    lines = [_make_game_line("SPREAD", -3.5, team="BUF")]
+    td_under = _make_prop(
+        "Travis Kelce", "ANYTIME_TD", 0.5, "UNDER", l5=1.0, l10=0.80, books_count=3,
+        team="KC", opponent="BUF",
+    )
+    first_under = _make_prop(
+        "Travis Kelce", "FIRST_TD", 0.5, "UNDER", l5=1.0, l10=0.80, books_count=3,
+        team="KC", opponent="BUF",
+    )
+    td_over = _make_prop(
+        "Kenneth Walker III", "ANYTIME_TD", 0.5, "OVER", l5=1.0, l10=0.80, books_count=3,
+        team="KC", opponent="BUF",
+    )
+    rush_under = _make_prop(
+        "James Cook III", "RUSH_YDS", 64.5, "UNDER", l5=1.0, l10=0.80, books_count=3,
+        team="BUF", opponent="KC",
+    )
+    calibrated = apply_game_script_calibration(lines, [td_under, first_under, td_over, rush_under])
+    td_markets = {"ANYTIME_TD", "FIRST_TD", "LAST_TD", "RUSH_TD", "REC_TD"}
+    leaked = [
+        (p.market, p.confidence_tier)
+        for p in calibrated
+        if p.position == "UNDER" and p.market in td_markets
+    ]
+    assert leaked == []
+    by_key = {(p.player_name, p.market, p.position): p for p in calibrated}
+    over = by_key[("Kenneth Walker III", "ANYTIME_TD", "OVER")]
+    assert over.confidence_tier == "TIER_1_ANCHOR"
+    assert "HIGH_HIT_RATE_ANCHOR" in over.calibration_tags
+    assert by_key[("James Cook III", "RUSH_YDS", "UNDER")].confidence_tier == "TIER_1_ANCHOR"
+
+    anchors = [
+        p.to_dict()
+        for p in calibrated
+        if p.confidence_tier == "TIER_1_ANCHOR" and p.scope in (None, "", "full_game")
+    ]
+    spec = importlib.util.spec_from_file_location(
+        "export_nfl_extra_pack_td_under",
+        Path(__file__).resolve().parents[1] / "scripts" / "export_nfl_extra_pack.py",
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    norm = tmp_path / "normalized"
+    norm.mkdir()
+    out = tmp_path / "nfl_only.csv"
+    mod.NORMALIZED = norm
+    mod.OUT_CSV = out
+    (norm / "nfl_high_prob_props_2026-09-17.json").write_text(
+        json.dumps({"date": "2026-09-17", "window": None, "records": anchors}),
+        encoding="utf-8",
+    )
+    mod.export_nfl_only(date="2026-09-17", out_path=out)
+    rows = list(csv.DictReader(out.open(encoding="utf-8")))
+    assert not any(r["market"] == "ANYTIME_TD" and r["position"] == "UNDER" for r in rows)
+    assert any(r["market"] == "ANYTIME_TD" and r["position"] == "OVER" for r in rows)
+    assert any(r["market"] == "RUSH_YDS" and r["position"] == "UNDER" for r in rows)
+
+
 def test_period_props_never_qualify_for_tier1_or_tier2_anchors():
     """Period props (quarter/half) must NEVER qualify for TIER_1_ANCHOR or TIER_2_STRONG.
 
