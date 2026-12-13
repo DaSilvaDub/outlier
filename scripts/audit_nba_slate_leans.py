@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
-import sqlite3
 from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
@@ -15,6 +15,19 @@ DEFAULT_REPORTS_DIR = Path(r"C:\Users\dasil\outlier_nba_data\reports")
 DEFAULT_STORE = Path(r"C:\Users\dasil\outlier_nba_data\store\nba_games.sqlite3")
 ESPN_SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={ymd}&limit=100"
 TEAM_ALIASES = {"GS": "GSW", "NO": "NOP", "NY": "NYK", "SA": "SAS", "UTAH": "UTA", "WSH": "WAS"}
+
+
+def _load_sibling(name: str):
+    path = Path(__file__).with_name(name)
+    spec = importlib.util.spec_from_file_location(name.removesuffix(".py"), path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_CARD = _load_sibling("audit_nba_bet_card.py")
 
 
 def _norm_team(abbr: str) -> str:
@@ -58,42 +71,6 @@ def _latest_master_json(reports_dir: Path, day: str) -> Path | None:
     return matches[-1] if matches else None
 
 
-def _grade_bet(cand: dict, home_pts: int, away_pts: int) -> tuple[str, float]:
-    """Return (WIN|LOSS|PUSH, pnl_units) for one candidate."""
-    market = cand["market"]
-    side = cand["side"]
-    line = cand.get("line")
-    units = float(cand.get("units", 0.0))
-    odds = int(cand["odds"])
-    dec_profit = (odds / 100.0) if odds > 0 else (100.0 / abs(odds))
-
-    if market == "ML":
-        if home_pts == away_pts:
-            return "PUSH", 0.0
-        won = (home_pts > away_pts) if side == "HOME" else (away_pts > home_pts)
-    elif market == "SPREAD":
-        diff = (home_pts - away_pts) + float(line)
-        if diff == 0:
-            return "PUSH", 0.0
-        won = diff > 0 if side == "HOME" else diff < 0
-    elif market == "TOTAL":
-        tot = home_pts + away_pts
-        if tot == float(line):
-            return "PUSH", 0.0
-        won = tot > float(line) if side == "OVER" else tot < float(line)
-    elif market == "TEAM_TOTAL":
-        game = cand["game"]
-        away_team, home_team = game.split("@", 1)
-        team_pts = home_pts if cand.get("team") == home_team else away_pts
-        if team_pts == float(line):
-            return "PUSH", 0.0
-        won = team_pts > float(line) if side == "OVER" else team_pts < float(line)
-    else:
-        return "UNKNOWN", 0.0
-
-    return ("WIN", round(units * dec_profit, 4)) if won else ("LOSS", round(-units, 4))
-
-
 def audit_day(day: str, reports_dir: Path, store: Path) -> dict:
     master_path = _latest_master_json(reports_dir, day)
     if master_path is None:
@@ -103,21 +80,9 @@ def audit_day(day: str, reports_dir: Path, store: Path) -> dict:
         master = json.load(f)
 
     scores_by_id, scores_by_matchup = _fetch_espn_finals(day)
-
-    if store.exists():
-        conn = sqlite3.connect(store)
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT game_id, home, away, home_pts, away_pts FROM games WHERE start_utc >= ? AND start_utc < ?",
-            (f"{day}T05:00:00", "2099-01-01"),
-        )
-        for gid, home, away, hpts, apts in cur.fetchall():
-            if hpts is None or apts is None:
-                continue
-            rec = {"game_id": str(gid), "home": home, "away": away, "home_pts": int(hpts), "away_pts": int(apts)}
-            scores_by_id.setdefault(str(gid), rec)
-            scores_by_matchup.setdefault(f"{away}@{home}", rec)
-        conn.close()
+    for rec in _CARD._load_final_scores(store, day).values():
+        scores_by_id.setdefault(str(rec["game_id"]), rec)
+        scores_by_matchup.setdefault(f"{rec['away']}@{rec['home']}", rec)
 
     bets = [c for c in master.get("candidates", []) if float(c.get("units", 0.0)) > 0]
     graded = []
@@ -131,21 +96,23 @@ def audit_day(day: str, reports_dir: Path, store: Path) -> dict:
             pending += 1
             graded.append({**b, "result": "PENDING", "pnl_units": 0.0, "final_score": None})
             continue
-        res, pnl = _grade_bet(b, sc["home_pts"], sc["away_pts"])
-        if res == "WIN":
-            wins += 1
-        elif res == "LOSS":
-            losses += 1
-        elif res == "PUSH":
-            pushes += 1
-        total_pnl += pnl
-        total_staked_final += float(b["units"])
+        res, pnl = _CARD._grade_pick(b, sc)
         graded.append({
             **b,
             "result": res,
             "pnl_units": pnl,
             "final_score": f"{sc['away']} {sc['away_pts']} - {sc['home']} {sc['home_pts']}",
         })
+        if res not in ("WIN", "LOSS", "PUSH"):
+            continue
+        if res == "WIN":
+            wins += 1
+        elif res == "LOSS":
+            losses += 1
+        else:
+            pushes += 1
+        total_pnl += pnl
+        total_staked_final += float(b["units"])
 
     # Also compare board projections vs finals
     board_rows = []
