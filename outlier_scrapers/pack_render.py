@@ -18,7 +18,7 @@ MLB_QUESTIONS = [
     "- **Lineup:** posted lineup card, key bats in/out, platoon edge, regulars resting.",
     "- **Weather/park:** wind speed + direction, temp, rain risk, roof, park, altitude.",
     "- **Umpire:** home-plate ump strike-zone tendency.",
-    "- *Markets:* full game, **F5**, run line, total, **NRFI/YRFI**, strikeout props, H+R+RBI.",
+    "- *Markets:* pitcher strikeouts, game lines, team run totals.",
 ]
 WNBA_QUESTIONS = [
     "- **Availability:** injury report status (out/quest/prob), load management, rest.",
