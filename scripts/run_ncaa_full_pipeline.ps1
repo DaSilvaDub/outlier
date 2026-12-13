@@ -27,6 +27,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $outlierRepo = "C:\Users\dasil\Dev\GitHub\outlier"
+. (Join-Path $PSScriptRoot "publication_guards.ps1")
 $cfbRepo = "C:\Users\dasil\Dev\GitHub\cfb-analytics"
 $python = "C:\Users\dasil\AppData\Local\Programs\Python\Python313\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }
@@ -58,43 +59,58 @@ try {
         throw "cfb-analytics repo not found at $cfbRepo"
     }
 
-    # Stage 1: CFB Master V2 daily pipeline (doctor, schedule, daily, settle, board, mispriced, over-board, V2 sims)
-    Write-Output "[$(Get-Date -Format 'o')] Stage 1: Delegating to cfb-analytics run_daily_pipeline.ps1..."
-    $dailyScript = Join-Path $cfbRepo "scripts\run_daily_pipeline.ps1"
-    $dailyArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $dailyScript, "-RepoRoot", $cfbRepo, "-WindowDays", $WindowDays)
-    & powershell.exe @dailyArgs
-    if ($LASTEXITCODE -ne 0) { throw "cfb-analytics run_daily_pipeline.ps1 failed with exit code $LASTEXITCODE" }
-    Write-Output "[$(Get-Date -Format 'o')] Stage 1 complete."
+    $localOnly = $SkipDrive -or (Test-ScheduledPublicationHold -RepoRoot $outlierRepo -Sport NCAA)
+    if (-not $localOnly -and $Date -ne (Get-EasternDateString)) {
+        throw "CFB daily publication only supports the current Eastern slate. Use -SkipDrive for a date override."
+    }
 
-    # Stage 2: Pack refresh (export ncaafb_only.csv + injury/Desktop staging + Drive publish)
-    # Pipeline already ran in Stage 1, so pass -SkipPipeline.
-    Write-Output "[$(Get-Date -Format 'o')] Stage 2: Delegating to refresh_ncaa_pack.ps1 -SkipPipeline..."
-    $refreshScript = Join-Path $outlierRepo "scripts\refresh_ncaa_pack.ps1"
-    $refreshArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $refreshScript, "-SkipPipeline")
-    if ($Date) { $refreshArgs += @("-Date", $Date) }
-    if ($SkipDrive) { $refreshArgs += @("-SkipDrive") }
+    function Get-CfbGameCount([string]$SlateDate) {
+        $dbPath = Join-Path $cfbRepo "data\cfb.sqlite3"
+        if (-not (Test-Path -LiteralPath $dbPath)) { return -1 }
+        try {
+            $out = & $python -c "import sqlite3, sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('SELECT COUNT(*) FROM games WHERE football_date=?', (sys.argv[2],)).fetchone()[0])" $dbPath $SlateDate 2>$null
+            if ($LASTEXITCODE -eq 0 -and ($out | Out-String).Trim() -match '^\d+$') {
+                return [int](($out | Out-String).Trim())
+            }
+        }
+        catch {}
+        return -1
+    }
+
+    # Stage 1: CFB Master V2 daily pipeline (doctor, schedule, daily, settle, board, mispriced, over-board, V2 sims)
+    $effectiveDate = $Date
+    $refreshScript = Join-Path $PSScriptRoot "refresh_ncaa_pack.ps1"
+    $refreshArgs = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $refreshScript, "-WindowDays", $WindowDays)
+    if ($localOnly) {
+        Write-Output "[LOCAL ONLY] Generating NCAA research and staging without Drive publication."
+        $refreshArgs += @("-Date", $Date, "-SkipDrive")
+    }
+    else {
+        $dailyScript = Join-Path $cfbRepo "scripts\run_daily_pipeline.ps1"
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $dailyScript -RepoRoot $cfbRepo -WindowDays $WindowDays
+        if ($LASTEXITCODE -ne 0) { throw "CFB daily producer failed with exit code $LASTEXITCODE" }
+        if ((Get-CfbGameCount -SlateDate $Date) -eq 0) {
+            $effectiveDate = [DateTime]::ParseExact($Date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
+            Write-Output "[$(Get-Date -Format 'o')] No CFB games scheduled for $Date; using next day's slate ($effectiveDate)."
+        }
+        $refreshArgs += @("-Date", $effectiveDate, "-SkipPipeline", "-SkipDrive")
+    }
+
     & powershell.exe @refreshArgs
     if ($LASTEXITCODE -eq 4) {
-        Write-Output "[$(Get-Date -Format 'o')] NCAA-NO-SLATE: no rows to publish for $Date; skipping Drive staging and snapshot. Not an error."
+        Write-Output "[$(Get-Date -Format 'o')] NCAA-NO-SLATE: no rows to publish for this slate; nothing staged or published. Not an error."
         exit 0
     }
     if ($LASTEXITCODE -ne 0) { throw "refresh_ncaa_pack.ps1 failed with exit code $LASTEXITCODE" }
-    Write-Output "[$(Get-Date -Format 'o')] Stage 2 complete."
 
-    # Stage 3: Drive organizer (unless -SkipDrive)
-    if (-not $SkipDrive) {
-        Write-Output "[$(Get-Date -Format 'o')] Stage 3: Staging NCAA Fresh_Data to Drive..."
-        $organizerArgs = @((Join-Path $outlierRepo "scripts\organize_desktop_today.py"), "--sport", "NCAA")
-        if ($Date) { $organizerArgs += @("--date", $Date) }
-        & $python @organizerArgs
-        if ($LASTEXITCODE -ne 0) { throw "organize_desktop_today.py failed with exit code $LASTEXITCODE" }
-        Write-Output "[$(Get-Date -Format 'o')] Stage 3 complete."
+    if ($localOnly -and (Get-CfbGameCount -SlateDate $Date) -eq 0) {
+        $effectiveDate = [DateTime]::ParseExact($Date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
     }
 
     # Stage 4: Snapshot all NCAA data to Desktop\NCAA REPO
     Write-Output "[$(Get-Date -Format 'o')] Stage 4: Snapshotting NCAA data to Desktop..."
-    $snapshotScript = Join-Path $outlierRepo "scripts\snapshot_ncaa_repo.ps1"
-    $snapshotArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $snapshotScript, "-Date", $Date)
+    $snapshotScript = Join-Path $PSScriptRoot "snapshot_ncaa_repo.ps1"
+    $snapshotArgs = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $snapshotScript, "-Date", $effectiveDate)
     & powershell.exe @snapshotArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "snapshot_ncaa_repo.ps1 exited with code $LASTEXITCODE; pipeline data is still valid."
