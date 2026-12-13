@@ -342,6 +342,14 @@ def _markdown(value: Any) -> str:
     return str(value or "Unknown").replace("\r", " ").replace("\n", " ").replace("|", r"\|")
 
 
+def _edge_percent_text(value: Any) -> str:
+    """edge_pct is a fraction; the report labels it in percentage points."""
+    edge = _finite_number(value)
+    if edge is None:
+        return _markdown(value)
+    return f"{edge * 100.0:.3f}"
+
+
 def _yaml_string(value: Any) -> str:
     return json.dumps(str(value), ensure_ascii=False)
 
@@ -393,7 +401,8 @@ def render_report(
     for index, row in enumerate(analysis.surviving, 1):
         lines.append(
             f"{index}. **{_markdown(row.get('selection'))}** "
-            f"(Edge: {_markdown(row.get('edge_pct'))}%; EV: {_markdown(row.get('ev_pct'))}%)"
+            f"(Edge: {_edge_percent_text(row.get('edge_pct'))}%; "
+            f"EV: {_markdown(row.get('ev_pct'))}%)"
         )
 
     lines += ["", "## 4. Strongest Valid Cross-Event Parlay", ""]
