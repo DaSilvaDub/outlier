@@ -152,6 +152,59 @@ def test_american_to_implied_probability():
     assert american_to_implied_probability("INVALID") is None
 
 
+def test_zero_quote_is_not_the_best_american_price():
+    """A feed zero is not an American price, so it must not beat -110 or read as 50%.
+
+    ``max(odds)`` ranks 0 above every favorite. ``odds_probability`` already
+    rejects |price| < 100; the best-price pick and the implied conversion have
+    to use that same rule.
+    """
+    from outlier_nfl.games import (
+        american_to_implied_probability,
+        sportsbook_best_american,
+        sportsbook_implied_probability_pct,
+    )
+    from outlier_nfl.props import extract_player_props
+
+    books = [
+        {"book": "DraftKings", "odds": 0},
+        {"book": "FanDuel", "odds": -110},
+    ]
+    assert sportsbook_best_american(books) == -110
+    assert sportsbook_best_american([{"book": "DraftKings", "odds": 0}]) is None
+    assert american_to_implied_probability(0) is None
+    assert sportsbook_implied_probability_pct(books) == american_to_implied_probability(-110) == 52.381
+    # A real plus-money quote still beats -110. Filtering non-prices must not
+    # change which valid price wins.
+    assert sportsbook_best_american(
+        [{"book": "DraftKings", "odds": -110}, {"book": "FanDuel", "odds": 150}]
+    ) == 150
+
+    props = extract_player_props({"props": [{"outcome": {
+        "eventId": "e1", "playerName": "Patrick Mahomes", "proposition": "PASS_YDS",
+        "position": "OVER", "line": 267.5, "teamId": "KC",
+        "bookOdds": {"DRAFTKINGS": {"american": 0}, "FANDUEL": {"american": -110}},
+    }}]}, {})
+    assert props[0].best_odds == -110
+    assert props[0].sportsbook_best_odds == -110
+    assert props[0].implied_probability == 52.381
+
+
+def test_zero_quote_is_not_a_game_line_price():
+    from outlier_nfl.games import extract_game_lines
+
+    lines = extract_game_lines(
+        {"eventId": "e1", "home": {"alias": "KC"}, "away": {"alias": "BUF"}},
+        {"markets": [{"proposition": "SPREAD", "outcomes": [{
+            "position": "HOME", "line": -3.5,
+            "bookOdds": {"DRAFTKINGS": 0, "FANDUEL": -110},
+        }]}]},
+        {},
+    )
+    assert lines[0].best_odds == -110
+    assert lines[0].implied_probability == 52.381
+
+
 @pytest.mark.skipif(not HAS_NORMALIZER, reason="outlier_nfl.normalizer not yet implemented in M1")
 def test_push_probability_adjustment():
     # Key number push adjustment: Absolute Win Prob = (1.0 - push_prob) * conditional_win_prob

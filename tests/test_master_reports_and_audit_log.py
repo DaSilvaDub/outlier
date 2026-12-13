@@ -379,6 +379,58 @@ def test_matchup_report_team_total_fallback_gives_the_favourite_the_larger_half(
     assert "**OVER**" not in rows["BUF"], rows["BUF"]
 
 
+def test_pickem_spread_is_kept_and_its_source_is_printed() -> None:
+    """A 0.0 home spread is a pick'em. It must not fall through to the env line.
+
+    ``home_spread or primary_spread_line`` treats 0.0 as missing, so a pick'em
+    plus an env spread of -6.5 renders KC -6.5 and splits a 45 total into
+    19.2 / 25.8. The spread row's source cell is ``spread_source``.
+    """
+    md = render_nfl_matchup_master_markdown(
+        slate_date="2026-11-09",
+        script={
+            "event_id": "evt_kc",
+            "matchup": "BUF @ KC",
+            "away_team": "BUF",
+            "home_team": "KC",
+            "home_score": 22.5,
+            "away_score": 22.5,
+            "home_spread": 0.0,
+            "total": 45.0,
+            "spread_lean": "HOME",
+            "spread_source": "market",
+            "home_tt_source": "default",
+            "away_tt_source": "default",
+        },
+        env={"primary_spread_line": -6.5},
+    )
+    spread = next(ln for ln in md.splitlines() if "**Point Spread**" in ln)
+    assert "KC +0.0" in spread, spread
+    assert "KC -6.5" not in spread, spread
+    assert "`market`" in spread, spread
+    assert "`default`" not in spread, spread
+    assert "19.2" not in md and "25.8" not in md
+    kc = next(ln for ln in md.splitlines() if "**KC Team Total**" in ln)
+    buf = next(ln for ln in md.splitlines() if "**BUF Team Total**" in ln)
+    assert "| 22.5 |" in kc and "| 22.5 |" in buf
+
+
+def test_missing_spread_still_uses_the_env_line() -> None:
+    md = render_nfl_matchup_master_markdown(
+        slate_date="2026-11-09",
+        script={
+            "away_team": "BUF",
+            "home_team": "KC",
+            "home_score": 22.5,
+            "away_score": 22.5,
+            "total": 45.0,
+        },
+        env={"primary_spread_line": -6.5},
+    )
+    spread = next(ln for ln in md.splitlines() if "**Point Spread**" in ln)
+    assert "KC -6.5" in spread, spread
+
+
 def test_matchup_report_prefers_quoted_team_total_lines_over_the_fallback() -> None:
     """A line quoted by the games feed wins, and the lean is read against that line."""
     md = render_nfl_matchup_master_markdown(

@@ -69,7 +69,11 @@ def render_nfl_matchup_master_markdown(
     script_type = str(script.get("script_type") or "COMPETITIVE")
     home_score = float(script.get("home_score") or 21.0)
     away_score = float(script.get("away_score") or 21.0)
-    home_spread = float(script.get("home_spread") or env.get("primary_spread_line") or 0.0)
+    # 0.0 is a pick'em, not a missing spread. Only None falls through.
+    raw_spread = script.get("home_spread")
+    if raw_spread is None:
+        raw_spread = env.get("primary_spread_line")
+    home_spread = float(raw_spread if raw_spread is not None else 0.0)
     total = float(script.get("total") or env.get("primary_total_line") or 44.0)
     spread_lean = str(script.get("spread_lean") or "HOME")
     total_lean = str(script.get("total_lean") or "UNDER")
@@ -137,7 +141,7 @@ def render_nfl_matchup_master_markdown(
             "",
             "| Market | Consensus Line | Model Projection | Model Lean | Source Integrity |",
             "| :--- | :---: | :---: | :---: | :---: |",
-            f"| **Point Spread** | {home} {home_spread:+.1f} / {away} {-home_spread:+.1f} | {home} {(away_score - home_score):+.1f} | **{backed_spread}** | `{script.get('home_tt_source', 'market')}` |",
+            f"| **Point Spread** | {home} {home_spread:+.1f} / {away} {-home_spread:+.1f} | {home} {(away_score - home_score):+.1f} | **{backed_spread}** | `{script.get('spread_source', 'market')}` |",
             f"| **Full-Game Total** | {total:.1f} | {away_score + home_score:.1f} | **{total_lean} {total:.1f}** | `{script.get('total_source', 'market')}` |",
             f"| **{away} Team Total** | {away_tt_line} | {away_score:.1f} | **{_team_total_lean(away_score, away_tt_line, total)}** | `{script.get('away_tt_source', 'market')}` |",
             f"| **{home} Team Total** | {home_tt_line} | {home_score:.1f} | **{_team_total_lean(home_score, home_tt_line, total)}** | `{script.get('home_tt_source', 'market')}` |",
