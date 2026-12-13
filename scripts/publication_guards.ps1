@@ -8,6 +8,30 @@ function Assert-PublicationHold([string]$RepoRoot) {
         }
     }
 }
+function Test-ScheduledPublicationHold {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [string]$Sport = ""
+    )
+    $paths = @(
+        (Join-Path $RepoRoot "docs\remediation\publication_hold.json"),
+        "C:\Users\dasil\Dev\GitHub\outlier\docs\remediation\publication_hold.json",
+        "C:\Users\dasil\outlier-quarantine\2026-11-05\publication_hold.json"
+    ) | Select-Object -Unique
+    foreach ($path in $paths) {
+        if (Test-Path -LiteralPath $path) {
+            $hold = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+            if ($null -eq $hold.active -or $hold.active -isnot [bool]) { throw "Invalid publication hold: $path" }
+            if ($hold.active) {
+                $sports = @($hold.sports | Where-Object { $_ })
+                if (-not $Sport -or $sports.Count -eq 0 -or ($sports | Where-Object { "$_".ToUpperInvariant() -eq $Sport.ToUpperInvariant() })) {
+                    return $true
+                }
+            }
+        }
+    }
+    return $false
+}
 function Get-EasternSlateDate {
     $tz = [TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time")
     return [TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz).ToString("yyyy-MM-dd")
