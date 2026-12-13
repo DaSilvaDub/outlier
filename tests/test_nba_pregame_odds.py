@@ -55,6 +55,7 @@ class FakeOutlier:
                 player={"playerId": "player", "fullName": "Test Player", "teamId": "ind"},
             ),
         ]
+        self.team_props = []
         self.calls = []
 
     def fetch_schedule(self, league):
@@ -63,7 +64,12 @@ class FakeOutlier:
 
     def fetch_event_markets(self, event_id, kind):
         self.calls.append((event_id, kind))
-        return {"markets": self.game_lines if kind == "GAMELINE" else self.props}
+        markets = {
+            "GAMELINE": self.game_lines,
+            "TEAM_PROP": self.team_props,
+            "PLAYER_PROP": self.props,
+        }[kind]
+        return {"markets": markets}
 
 
 def test_outlier_primary_prices_and_prop_receipts():
@@ -83,6 +89,36 @@ def test_outlier_primary_prices_and_prop_receipts():
     row = audit["games"]["espn-id"]
     assert row["PLAYER_PROP"]["price_pairs"][0]["player_id"] == "player"
     assert row["GAMELINE"]["price_pairs"]["SPREAD"][0]["sides"]["HOME"]["quote_timestamp"] is None
+
+
+def test_book_with_two_full_game_team_totals_is_dropped():
+    client = FakeOutlier()
+    client.events[0]["home"]["teamId"] = "chi"
+    client.events[0]["away"]["teamId"] = "ind"
+    client.team_props = [
+        market(
+            "POINTS",
+            [
+                ("OVER", 99.5, "-110"),
+                ("UNDER", 99.5, "-110"),
+                ("OVER", 112.5, "-110"),
+                ("UNDER", 112.5, "-110"),
+            ],
+            book="DRAFTKINGS",
+            teamId="chi",
+            marketId="dk-home-total",
+        ),
+        market(
+            "POINTS",
+            [("OVER", 112.5, "-108"), ("UNDER", 112.5, "-112")],
+            book="FANDUEL",
+            teamId="chi",
+            marketId="fd-home-total",
+        ),
+    ]
+    games, _audit = capture([GAME], clock=lambda: NOW, client=client)
+    home = [line for line in games[0].team_totals if line.side == "HOME"]
+    assert [(line.book, line.line) for line in home] == [("FanDuel", 112.5)]
 
 
 def test_falls_back_to_espn_on_mismatched_spread_or_book():
