@@ -77,12 +77,8 @@ def _grade_pick(cand: dict[str, Any], score: dict[str, Any] | None) -> tuple[str
             res = "WIN"
         else:
             res = "LOSS"
-    else:
-        val = (
-            h_pts + a_pts
-            if mkt == "TOTAL"
-            else (h_pts if mkt == "HOME_TOTAL" else a_pts)
-        )
+    elif mkt in ("TOTAL", "HOME_TOTAL", "AWAY_TOTAL"):
+        val = h_pts + a_pts if mkt == "TOTAL" else (h_pts if mkt == "HOME_TOTAL" else a_pts)
         target = float(line or 0.0)
         if val == target:
             res = "PUSH"
@@ -90,6 +86,8 @@ def _grade_pick(cand: dict[str, Any], score: dict[str, Any] | None) -> tuple[str
             res = "WIN"
         else:
             res = "LOSS"
+    else:
+        return "UNKNOWN", 0.0
 
     pnl = units * (dec - 1.0) if res == "WIN" else (-units if res == "LOSS" else 0.0)
     return res, round(pnl, 3)
