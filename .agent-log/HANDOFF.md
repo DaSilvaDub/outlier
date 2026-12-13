@@ -1,22 +1,12 @@
-# Session Handoff
+# Session Handoff — 2026-12-13
 
-- **Last Commit SHA**: `32df0af` (on branch `claude/inspiring-fermat-9vr5m5`)
-- **PR**: https://github.com/DaSilvaDub/outlier/pull/523
-- **Session**: scheduled daily debug review, 2026-12-13 (scope: changes since the 2026-12-08 review, `b213b4d..HEAD`)
-- **Files Touched**:
-  - `outlier_nba/injury_watch.py`: added `_row_proj_pts()` so `player_projection_map()` reads projected points from the producer's nested `stats["PTS"]["mean"]`, not only a flat `pts_mean`/`pts` that nothing writes. Every `proj_pts` was 0.0, so the points leg of `detect_material_scratches` never fired.
-  - `tests/test_nba_injury_watch.py`: regression test driving `detect_material_scratches` with a row shaped exactly as `outlier_nba.player_model.project` emits it.
-- **Verification**:
-  - `pytest` (full suite, default basetemp): `4579 passed, 9 skipped in 324.80s`, exit `0`.
-  - `pytest tests/test_nba_injury_watch.py`: `5 passed`.
-  - `ruff check` (0.16.5, the `requirements.lock` pin) on both touched files: no new findings; the 2 `BLE001` are pre-existing and unchanged.
-  - `mypy outlier_nba/injury_watch.py`: clean.
-  - All 5 cloud STEP 0 upgrade markers present (no `pwsh` in this sandbox, so the AGENTS.md marker-grep path was used; no `git reset --hard`, the checkout was not a fresh clone).
-- **Open finding, deliberately not fixed (needs a ruling)**:
-  - `slate_render._injury_alert_banner` reads `a.get("recommendation")`, but the alerts it is given are `asdict(InjuryTrigger)`, which has no such field. `recommendation` lives on `UnderEscalation`, which `run_injury_watch` can only compute *after* `refresh_slate_fn` has written the report, so the Under call reaches the Toast and the stdout JSON but never the saved report. The inline comment ("then update with deltas") describes an update that does not happen. Closing this needs a decision about re-rendering or a second pass.
-- **Notes for the next agent**:
-  - Do **not** pass `--basetemp=.pytest_temp`: `tests/test_nba_ctg_cli.py` and `tests/test_nba_backfill.py` (16 tests) guard against a store inside the repository and exit 2 instead of 4. They pass with the default temp dir.
-  - This sandbox runs Python 3.13, so it resolves numpy 2.5.x, whose stubs use `type` statements; `make typecheck` (`python_version = "3.11"`) aborts on them before checking any project file. CI pins Python 3.11 + numpy 2.4.6 and is unaffected — do not "fix" this by editing the mypy config.
-- **Next Steps**:
-  - Review and merge PR #523 (`claude/inspiring-fermat-9vr5m5` -> `master`).
-  - Rule on the dead `recommendation` field in the injury-alert banner.
+- **Last Commit SHA:** `576b74d` (branch `feat/nba-report-ou-and-props-staple`)
+- **PR:** https://github.com/DaSilvaDub/outlier/pull/524
+- **Files Touched:**
+  - `outlier_nba/prop_over_staple.py` (new): ranks top OVER player props per market (`PRA`, `PTS`, `REB`, `AST`) using live Outlier `PLAYER_PROP` quotes, `nba_player_boxes.sqlite3` L5/L10/Season hit rates, injury exclusions (`Out`/`Doubtful`/`Questionable`), starting lineups, and Hashtag DvP.
+  - `outlier_nba/slate_report.py`: added `top_prop_overs` field to `SlateResult` and `result_to_dict`.
+  - `outlier_nba/slate_render.py`: added `_section_b_totals` (`Best Games Most Likely to Go OVER` / `UNDER`) and `_section_top_prop_overs` (`Top Player Prop Overs (Recent Form + Matchup)`).
+  - `outlier_nba/cli.py`: wired `build_top_prop_overs(price_audit, result)` into `run_slate_cmd`.
+  - `tests/test_nba_report_staples.py` (new): unit tests for Over/Under ranking, prop OVER ranking, injury exclusion, and graceful fallback when DB is missing.
+- **Verification:** `pytest --basetemp=.pytest_temp tests/test_nba_report_staples.py tests/test_nba_slate_report.py tests/test_nba_cli_slate.py` — `67 passed in 24.30s`.
+- **Next Steps:** Merge PR #524 into `master` so scheduled `outlier_nba.cli slate` runs include both sections by default.
