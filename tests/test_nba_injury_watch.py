@@ -1,12 +1,30 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from outlier_nba import injury_watch, slate_render
 from outlier_nba.ingest.espn_slate import InjuryNote
 from outlier_nba.slate_report import GameProjection, Portfolio, SlateConfig, SlateResult
+
+
+def _live_projection(team: str, player: str, minutes: float, pts: float) -> dict:
+    """Shape written by ``player_model.project``: points live at ``stats['PTS']['mean']``."""
+    return {
+        "team": team,
+        "player": player,
+        "minutes": minutes,
+        "stats": {"PTS": {"mean": pts, "variance": 1.0}},
+    }
+
+
+def _banner(alerts: tuple) -> str:
+    return "\n".join(
+        slate_render._injury_alert_banner(SimpleNamespace(injury_alerts=tuple(alerts)))
+    )
 
 
 def _prev_master() -> dict:
@@ -25,9 +43,9 @@ def _prev_master() -> dict:
         ],
         "player_projections": {
             "rows": [
-                {"team": "MIN", "player": "LaMelo Ball", "minutes": 34.0, "pts_mean": 22.5},
-                {"team": "MIN", "player": "Jaden McDaniels", "minutes": 32.8, "pts_mean": 17.1},
-                {"team": "MIN", "player": "Deep Bench", "minutes": 4.0, "pts_mean": 1.0},
+                _live_projection("MIN", "LaMelo Ball", 34.0, 22.5),
+                _live_projection("MIN", "Jaden McDaniels", 32.8, 17.1),
+                _live_projection("MIN", "Deep Bench", 4.0, 1.0),
             ]
         },
     }
@@ -221,3 +239,281 @@ def test_render_markdown_includes_injury_alert_banner() -> None:
     assert "## HIGH-PRIORITY INJURY & UNDER ESCALATION" in text
     assert "Jaden McDaniels" in text
     assert "HIGH-PRIORITY UNDER 217.5" in text
+
+
+def test_live_points_and_name_key_match_material_scratches() -> None:
+    """Jokić/Jokic and P.J./PJ match. Points are read from stats['PTS']['mean']."""
+    prev = {
+        "board": [
+            {
+                "away": "LAC",
+                "home": "DEN",
+                "started": False,
+                "injuries_home": [],
+                "injuries_away": [],
+            },
+            {
+                "away": "DAL",
+                "home": "LAL",
+                "started": False,
+                "injuries_home": [],
+                "injuries_away": [],
+            },
+        ],
+        "player_projections": {
+            "rows": [
+                _live_projection("DEN", "Nikola Jokić", 34.2, 26.4),
+                _live_projection("DAL", "P.J. Washington", 28.0, 14.0),
+                _live_projection("DEN", "Jamal Murray", 15.0, 18.0),
+            ]
+        },
+    }
+    now = datetime(2026, 12, 6, 18, 0, tzinfo=UTC)
+    feed = {
+        "DEN": [
+            InjuryNote(player="Nikola Jokic", status="Out", reported=now, note="", priority=None),
+            InjuryNote(player="Jamal Murray", status="Out", reported=now, note="", priority=None),
+        ],
+        "DAL": [
+            InjuryNote(player="PJ Washington", status="Out", reported=now, note="", priority=None),
+        ],
+    }
+    triggers = {t.player: t for t in injury_watch.detect_material_scratches(prev, feed)}
+    assert set(triggers) == {"Nikola Jokic", "PJ Washington", "Jamal Murray"}
+    assert triggers["Nikola Jokic"].proj_min == 34.2
+    assert triggers["Nikola Jokic"].proj_pts == 26.4
+    assert triggers["PJ Washington"].proj_min == 28.0
+    assert triggers["Jamal Murray"].proj_pts == 18.0
+    already = {
+        "board": [
+            {
+                "away": "LAC",
+                "home": "DEN",
+                "started": False,
+                "injuries_home": [{"player": "Nikola Jokić", "status": "Out"}],
+                "injuries_away": [],
+            },
+            {
+                "away": "DAL",
+                "home": "LAL",
+                "started": False,
+                "injuries_home": [],
+                "injuries_away": [],
+            },
+        ],
+        "player_projections": prev["player_projections"],
+    }
+    again = {t.player for t in injury_watch.detect_material_scratches(already, feed)}
+    assert "Nikola Jokic" not in again
+    assert again == {"PJ Washington", "Jamal Murray"}
+
+
+def test_report_is_written_after_escalation_and_includes_recommendation(tmp_path: Path) -> None:
+    prev_path = tmp_path / "nba_master_2026-12-06_0703ET.json"
+    prev_path.write_text(json.dumps(_prev_master()), encoding="utf-8")
+    md = tmp_path / "NBA_Master_Report_2026-12-06_1830ET.md"
+    js = tmp_path / "nba_master_2026-12-06_1830ET.json"
+    calls: list[tuple] = []
+
+    def _fake_refresh(alerts):
+        calls.append(tuple(alerts))
+        md.write_text(_banner(alerts), encoding="utf-8")
+        new_data = {
+            "board": [
+                {
+                    "away": "LAC",
+                    "home": "MIN",
+                    "started": False,
+                    "total_mean": 212.0,
+                    "lines": {"tot_line": 217.5},
+                }
+            ]
+        }
+        js.write_text(json.dumps(new_data), encoding="utf-8")
+        return md, js
+
+    now = datetime(2026, 12, 6, 18, 0, tzinfo=UTC)
+    res = injury_watch.run_injury_watch(
+        "2026-12-06",
+        reports_dir=tmp_path,
+        fetch_injuries_fn=lambda: {
+            "MIN": [
+                InjuryNote(
+                    player="LaMelo Ball", status="Out", reported=now, note="Ankle", priority=1
+                )
+            ]
+        },
+        refresh_slate_fn=_fake_refresh,
+        toast_fn=lambda _title, _body: True,
+        enable_toast=False,
+    )
+    text = Path(res.refreshed_report).read_text(encoding="utf-8")
+    assert "HIGH-PRIORITY UNDER 217.5 (model 212.0, edge +5.5 pts)" in text
+    assert "## HIGH-PRIORITY INJURY & UNDER ESCALATION" in text
+    assert any(a.get("recommendation") for a in calls[-1])
+
+
+def test_escalation_heading_absent_when_scratch_has_no_recommendation(tmp_path: Path) -> None:
+    prev = _prev_master()
+    prev["board"][0]["total_mean"] = 220.0
+    prev["board"][0]["lines"] = {"tot_line": 220.5}
+    prev["player_projections"] = {
+        "rows": [_live_projection("MIN", "Bench Guy", 4.0, 1.0)]
+    }
+    prev_path = tmp_path / "nba_master_2026-12-06_0703ET.json"
+    prev_path.write_text(json.dumps(prev), encoding="utf-8")
+    md = tmp_path / "NBA_Master_Report_2026-12-06_1830ET.md"
+    js = tmp_path / "nba_master_2026-12-06_1830ET.json"
+
+    def _fake_refresh(alerts):
+        md.write_text(_banner(alerts), encoding="utf-8")
+        new_data = {
+            "board": [
+                {
+                    "away": "LAC",
+                    "home": "MIN",
+                    "started": False,
+                    "total_mean": 220.0,
+                    "lines": {"tot_line": 220.5},
+                }
+            ]
+        }
+        js.write_text(json.dumps(new_data), encoding="utf-8")
+        return md, js
+
+    now = datetime(2026, 12, 6, 18, 0, tzinfo=UTC)
+    res = injury_watch.run_injury_watch(
+        "2026-12-06",
+        reports_dir=tmp_path,
+        fetch_injuries_fn=lambda: {
+            "MIN": [
+                InjuryNote(
+                    player="Bench Guy", status="Out", reported=now, note="Coach", priority=1
+                )
+            ]
+        },
+        refresh_slate_fn=_fake_refresh,
+        enable_toast=False,
+    )
+    text = Path(res.refreshed_report).read_text(encoding="utf-8")
+    assert "## HIGH-PRIORITY INJURY & UNDER ESCALATION" not in text
+    assert res.escalations == ()
+    assert res.triggered is True
+
+
+def test_injury_banner_omits_heading_without_recommendation() -> None:
+    text = "\n".join(
+        slate_render._injury_alert_banner(
+            SimpleNamespace(
+                injury_alerts=(
+                    {
+                        "team": "MIN",
+                        "player": "Jaden McDaniels",
+                        "prev_status": "Active/Unlisted",
+                        "new_status": "Out",
+                        "reason": "priority 1",
+                    },
+                )
+            )
+        )
+    )
+    assert text == ""
+    assert "HIGH-PRIORITY INJURY & UNDER ESCALATION" not in text
+
+
+def _refuse_refresh(_alerts: tuple) -> tuple[Path, Path]:
+    raise AssertionError("no refresh")
+
+
+def test_dead_lock_does_not_block_the_rest_of_the_day(tmp_path: Path) -> None:
+    prev_path = tmp_path / "nba_master_2026-12-06_0703ET.json"
+    prev_path.write_text(json.dumps(_prev_master()), encoding="utf-8")
+    lock = tmp_path / "injury_watch_2026-12-06.lock"
+    lock.write_text("4194304", encoding="utf-8")
+    calls: list[int] = []
+    res = injury_watch.run_injury_watch(
+        "2026-12-06",
+        reports_dir=tmp_path,
+        fetch_injuries_fn=lambda: calls.append(1) or {},
+        refresh_slate_fn=_refuse_refresh,
+        enable_toast=False,
+    )
+    assert calls == [1]
+    assert res.note == "No material new scratches detected"
+    assert not lock.exists()
+
+
+def test_live_lock_still_blocks(tmp_path: Path) -> None:
+    prev_path = tmp_path / "nba_master_2026-12-06_0703ET.json"
+    prev_path.write_text(json.dumps(_prev_master()), encoding="utf-8")
+    lock = tmp_path / "injury_watch_2026-12-06.lock"
+    lock.write_text(str(os.getpid()), encoding="utf-8")
+    calls: list[int] = []
+    res = injury_watch.run_injury_watch(
+        "2026-12-06",
+        reports_dir=tmp_path,
+        fetch_injuries_fn=lambda: calls.append(1) or {},
+        refresh_slate_fn=_refuse_refresh,
+        enable_toast=False,
+    )
+    assert calls == []
+    assert res.note == "Injury watch refresh already in progress"
+    assert lock.is_file()
+
+
+def test_watch_command_rewrites_report_without_a_second_slate(tmp_path: Path, monkeypatch) -> None:
+    """The second refresh call stamps the recommendation onto the slate already run."""
+    from dataclasses import dataclass
+
+    from outlier_nba import cli
+
+    slate_calls: list[tuple] = []
+    writes: list[tuple] = []
+
+    @dataclass
+    class _Result:
+        injury_alerts: tuple = ()
+
+    def fake_slate(slate_args):
+        slate_calls.append(tuple(slate_args.injury_alerts))
+        report = tmp_path / "NBA_Master_Report_2026-12-06_1800ET.md"
+        data = tmp_path / "nba_master_2026-12-06_1800ET.json"
+        report.write_text("slate\n", encoding="utf-8")
+        data.write_text("{}", encoding="utf-8")
+        slate_args._last_outputs["report"] = report
+        slate_args._last_outputs["data"] = data
+        slate_args._last_outputs["result"] = _Result()
+        return 0
+
+    def fake_write(result, out_dir):
+        writes.append(tuple(result.injury_alerts))
+        report = out_dir / "NBA_Master_Report_2026-12-06_1800ET.md"
+        data = out_dir / "nba_master_2026-12-06_1800ET.json"
+        report.write_text(result.injury_alerts[0]["recommendation"], encoding="utf-8")
+        data.write_text("{}", encoding="utf-8")
+        return report, data
+
+    def fake_watch(*_args, **kwargs):
+        refresh = kwargs["refresh_slate_fn"]
+        refresh(())
+        refresh(({"recommendation": "HIGH-PRIORITY UNDER 217.5"},))
+        return injury_watch.WatchResult(
+            day="2026-12-06", triggered=False, triggers=(), escalations=()
+        )
+
+    monkeypatch.setattr(cli, "run_slate_cmd", fake_slate)
+    monkeypatch.setattr("outlier_nba.slate_report.write_outputs", fake_write)
+    monkeypatch.setattr(injury_watch, "run_injury_watch", fake_watch)
+    code = cli.run_watch_injuries_cmd(
+        SimpleNamespace(
+            date="2026-12-06",
+            draws=200,
+            store=None,
+            cache_dir=None,
+            out_dir=tmp_path,
+            no_toast=True,
+        )
+    )
+    assert code == 0
+    assert slate_calls == [()]
+    assert writes == [({"recommendation": "HIGH-PRIORITY UNDER 217.5"},)]

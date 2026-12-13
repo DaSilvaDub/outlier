@@ -457,7 +457,9 @@ def _section_i(r: SlateResult, bets: list[Candidate]) -> list[str]:
 
 
 def _injury_alert_banner(r: SlateResult) -> list[str]:
-    alerts = getattr(r, "injury_alerts", ()) or ()
+    alerts = [
+        a for a in (getattr(r, "injury_alerts", ()) or ()) if a.get("recommendation")
+    ]
     if not alerts:
         return []
     out = ["## HIGH-PRIORITY INJURY & UNDER ESCALATION\n"]
