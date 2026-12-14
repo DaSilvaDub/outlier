@@ -4,7 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$outlierRepo = "C:\Users\dasil\Dev\GitHub\outlier"
+$outlierRepo = if ($env:OUTLIER_SCHEDULED_REPO_ROOT) { $env:OUTLIER_SCHEDULED_REPO_ROOT } else { Split-Path -Parent $PSScriptRoot }
 $nbaPipelineRepo = "C:\Users\dasil\Dev\GitHub\nba-props-pipeline"
 $python = "C:\Users\dasil\AppData\Local\Programs\Python\Python313\python.exe"
 if (-not (Test-Path $python)) { $python = "python" }

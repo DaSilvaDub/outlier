@@ -44,7 +44,7 @@ param(
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "publication_guards.ps1")
 
-$repoRoot = "C:\Users\dasil\Dev\GitHub\outlier"
+$repoRoot = if ($env:OUTLIER_SCHEDULED_REPO_ROOT) { $env:OUTLIER_SCHEDULED_REPO_ROOT } else { Split-Path -Parent $PSScriptRoot }
 # Scheduled runs publish NFL reports to an untracked folder so they never dirty the canonical checkout.
 if (-not $env:OUTLIER_NFL_REPORTS_DIR) { $env:OUTLIER_NFL_REPORTS_DIR = Join-Path $repoRoot "reports\NFL_generated" }
 $nflReportsDir = $env:OUTLIER_NFL_REPORTS_DIR
