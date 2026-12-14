@@ -13,6 +13,7 @@ import pytest
 from outlier_nba import slate_report as sr
 from outlier_nba import team_run
 from outlier_nba.ingest.espn_slate import BookLines, InjuryNote, SlateGame
+from outlier_nba.market.devig import DEFAULT_METHOD, american_to_prob, devig
 from outlier_nba.ratings.model import TeamParams
 from outlier_nba.sim.engine import SimDraws, SimParams, simulate
 from tests.nba_synth import synth_history
@@ -78,6 +79,16 @@ def test_every_quoted_side_of_every_market_is_priced(draws) -> None:
         ca, cb = _by(cands, market, a), _by(cands, market, b)
         assert ca.p_win + cb.p_win + ca.p_push == pytest.approx(1.0, abs=1e-9)
         assert ca.p_market + cb.p_market == pytest.approx(1.0, abs=1e-9)  # devigged, two-way
+
+
+def test_a_lopsided_price_is_devigged_with_the_default_method(draws) -> None:
+    # -150/+130 splits multiplicative (0.57983) from Shin (0.58261) by 0.28 pts.
+    cands = sr.evaluate_game(
+        draws, _game(_lines(ml_home=-150, ml_away=130)), (), (), now=NOW, cfg=CFG
+    )
+    quoted = (american_to_prob(-150), american_to_prob(130))
+    home = _by(cands, "ML", "HOME")
+    assert home.p_market == pytest.approx(devig(quoted, DEFAULT_METHOD)[0])
 
 
 def test_a_modest_model_edge_clears_every_gate_and_is_sized_by_quarter_kelly(draws) -> None:
