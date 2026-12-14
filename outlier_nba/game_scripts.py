@@ -134,10 +134,23 @@ def build_game_scripts(
             if g.lines
             else "No book line"
         )
+        caution_parts: list[str] = []
+        spr_gap = abs(g.margin_mean + g.lines.sp_home_line) if g.lines else 0.0
+        for side_lbl, injs in ((g.away, g.injuries_away), (g.home, g.injuries_home)):
+            n_out = sum(1 for n in injs if str(n.status).strip().lower() in ("out", "doubtful"))
+            if n_out >= 1 and spr_gap >= 3.5:
+                caution_parts.append(
+                    f"{side_lbl} ({n_out} Out/Doubtful, {spr_gap:.1f}-pt model-market gap)"
+                )
+        caution_note = (
+            " Spread Caution: avoid pairing " + ", ".join(caution_parts) + " spread in player-prop SGPs."
+            if caution_parts
+            else ""
+        )
         narrative = (
             f"{archetype} — model projects {g.away} {g.away_pts:.1f} – {g.home} {g.home_pts:.1f} "
             f"({fav} by {fav_margin:.1f}, total {g.total_mean:.1f}, pace {g.poss:.1f} poss). "
-            f"{book_note}."
+            f"{book_note}.{caution_note}"
         )
 
         away_top = _top_performers_for_team(g.away, p_logs, lineup_pos, out_players, player_rows, limit=top_n)

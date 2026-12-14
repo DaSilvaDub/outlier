@@ -223,6 +223,9 @@ def build_top_prop_overs(
             logs = p_logs.get(pl, [])
             if len(logs) < 5:
                 continue
+            l5_min = statistics.mean(float(r.get("minutes") or 0) for r in logs[:5])
+            if l5_min < 18.0:
+                continue
             vals = [_stat_val(r, mkt) for r in logs]
             l5, l10 = vals[:5], vals[:10]
             l5_hit = sum(1 for v in l5 if v > best_line) / len(l5)
@@ -239,12 +242,14 @@ def build_top_prop_overs(
             dvp_str, dvp_score = _dvp_context(dvp_map, pos, opp, mkt, short)
 
             cushion = (l10_avg - best_line) / max(best_line, 1.0)
+            starter_bonus = 0.08 if pos_info else 0.0
             score = (
                 0.35 * l10_hit
                 + 0.30 * l5_hit
                 + 0.15 * szn_hit
                 + 0.15 * min(max(cushion, -0.5), 0.5)
                 + 0.05 * dvp_score
+                + starter_bonus
             )
             cands.append(
                 {

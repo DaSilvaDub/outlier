@@ -1,13 +1,12 @@
-# Session Handoff — 2026-12-13
+# Session Handoff — 2026-12-14
 
 - **Branch:** `feat/nba-report-ou-and-props-staple`
 - **PR:** https://github.com/DaSilvaDub/outlier/pull/524
 - **Files Touched:**
-  - `outlier_nba/game_scripts.py` (new): builds per-matchup game scripts (archetype, projected score, margin, total, pace, book line, injuries) and top performers (`L5` min/PTS/REB/AST/PRA, excluding `Out`/`Doubtful`) for every game on the slate.
-  - `outlier_nba/prop_over_staple.py` (new): ranks top OVER player props per market (`PRA`, `PTS`, `REB`, `AST`) using live Outlier `PLAYER_PROP` quotes, `nba_player_boxes.sqlite3` L5/L10/Season hit rates, injury exclusions, starting lineups, and Hashtag DvP.
-  - `outlier_nba/slate_report.py`: added `top_prop_overs` and `game_scripts` fields to `SlateResult` and `result_to_dict`.
-  - `outlier_nba/slate_render.py`: added `_section_b_totals` (`Best Games Most Likely to Go OVER` / `UNDER`), `_section_game_scripts` (`Matchup Game Scripts & Top Performers` for every matchup), and `_section_top_prop_overs`.
-  - `outlier_nba/cli.py`: wired `build_top_prop_overs` and `build_game_scripts` into `run_slate_cmd`.
-  - `tests/test_nba_report_staples.py` (new): unit tests for Over/Under rankings, prop OVER rankings, and per-matchup game scripts + top performers.
-- **Verification:** `pytest --basetemp=.pytest_temp tests/test_nba_report_staples.py tests/test_nba_slate_report.py tests/test_nba_cli_slate.py` — `68 passed in 39.81s`.
-- **Next Steps:** Merge PR #524 into `master` so scheduled `outlier_nba.cli slate` runs include all three new report staples by default.
+  - `outlier_nba/ingest/espn.py`: added `_scoreboard_has_unfinished` so `fetch_scoreboards` re-fetches cached scoreboard days that still contain non-final games (preventing `player-boxes` from skipping yesterday's final box scores).
+  - `outlier_nba/prop_over_staple.py`: added `L5 >= 18.0` min playing-time floor and `+0.08` starter priority bonus so confirmed/projected starters outrank bench role players with volatile minutes.
+  - `outlier_nba/game_scripts.py`: added `Spread Caution` warning when a team has `Out`/`Doubtful` players and a `>= 3.5`-pt model-market spread gap.
+  - `outlier_nba/slate_report.py`, `outlier_nba/slate_render.py`, `outlier_nba/cli.py`: wired and rendered Game Totals O/U rankings, Matchup Game Scripts & Top Performers, and Top Player Prop Overs.
+  - `tests/test_nba_report_staples.py`: 4 unit tests covering all staples and unfinished scoreboard cache refetching.
+- **Verification:** `pytest --basetemp=.pytest_temp tests/test_nba_report_staples.py tests/test_nba_slate_report.py tests/test_nba_cli_slate.py` — `69 passed in 14.27s`.
+- **Next Steps:** Merge PR #524 into `master`.

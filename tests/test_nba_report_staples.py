@@ -133,3 +133,22 @@ def test_build_game_scripts_and_render(tmp_path: Path) -> None:
     assert "### NOP@SAC" in md
     assert "TOR Top Performers (L5):" in md
     assert "Active Star (SF*, 35.0m): 28.0p / 8.0r / 6.0a (PRA 42.0)" in md
+
+
+def test_unfinished_scoreboard_cache_is_refetched(tmp_path: Path) -> None:
+    from outlier_nba.ingest.espn import EspnCache, Throttle, fetch_scoreboards
+
+    cache = EspnCache(tmp_path / "espn_cache")
+    cache.put_scoreboard("20261213", {"events": [{"competitions": [{"status": {"type": {"name": "STATUS_SCHEDULED", "completed": False}}}]}]})
+    calls = []
+
+    def fake_fetch(url: str) -> dict:
+        calls.append(url)
+        return {"events": [{"competitions": [{"status": {"type": {"name": "STATUS_FINAL", "completed": True}}}]}]}
+
+    throttle = Throttle(sleep=lambda _: None)
+    made = fetch_scoreboards(["20261213"], cache, fake_fetch, throttle)
+    assert made == 1
+    assert len(calls) == 1
+    # Second call should skip because it is now FINAL
+    assert fetch_scoreboards(["20261213"], cache, fake_fetch, throttle) == 0
