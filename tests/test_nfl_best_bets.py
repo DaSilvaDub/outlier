@@ -1540,9 +1540,24 @@ def test_underdog_rush_attempt_over_quarantines_invalid_carry_share(share):
         assert pick["verdict"] != VALIDATED
 
 
-@pytest.mark.parametrize("market", ["INT", "INTERCEPTIONS_THROWN", "PASSING_INTERCEPTIONS", "ANYTIME_TD"])
+@pytest.mark.parametrize(
+    "market",
+    [
+        "INT",
+        "INTERCEPTIONS_THROWN",
+        "PASSING_INTERCEPTIONS",
+        "ANYTIME_TD",
+        "LONG_RUSH",
+        "LONG_REC",
+        "LONG_PASS",
+        "FANTASY_SCORE",
+        "FANTASY_SCORE_SLP",
+        "FANTASY_SCORE_UD",
+        "FANTASY_SCORE_PP",
+    ],
+)
 @pytest.mark.parametrize("position", ["OVER", "UNDER"])
-def test_int_and_anytime_td_markets_are_permanently_excluded(market, position):
+def test_excluded_prop_markets_are_permanently_rejected(market, position):
     prop = _prop(
         position,
         market=market,
