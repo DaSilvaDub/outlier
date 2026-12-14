@@ -134,15 +134,6 @@ def _all_game_lines(
     return boards, pairs
 
 
-def _game_lines(
-    markets: list[dict[str, Any]],
-    event_id: str,
-    captured: datetime,
-) -> tuple[BookLines | None, dict[str, list[dict[str, Any]]]]:
-    boards, pairs = _all_game_lines(markets, event_id, captured)
-    return (boards[0] if boards else None), pairs
-
-
 def _team_total_lines(
     markets: list[dict[str, Any]],
     event_id: str,

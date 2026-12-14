@@ -606,8 +606,7 @@ def run_stamp(result: SlateResult) -> str:
 def write_outputs(result: SlateResult, out_dir: Path) -> tuple[Path, Path]:
     """Write ``NBA_Master_Report_<day>_<HHMMET>.md`` and ``nba_master_<day>_<HHMMET>.json``.
 
-    The lines are untimestamped, so each run's files are the only record of what was quoted;
-    a later run must not replace them.
+    Each run's files are the only record of what was quoted; a later run must not replace them.
     """
     from outlier_nba.slate_render import render_markdown
 

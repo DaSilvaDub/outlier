@@ -5,16 +5,19 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from outlier_nba.identity import resolve_team
+
 ET = ZoneInfo("America/New_York")
 DEFAULT_REPORTS_DIR = Path(r"C:\Users\dasil\outlier_nba_data\reports")
 DEFAULT_STORE = Path(r"C:\Users\dasil\outlier_nba_data\store\nba_games.sqlite3")
 ESPN_SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={ymd}&limit=100"
-TEAM_ALIASES = {"GS": "GSW", "NO": "NOP", "NY": "NYK", "SA": "SAS", "UTAH": "UTA", "WSH": "WAS"}
 
 
 def _load_sibling(name: str):
@@ -31,8 +34,7 @@ _CARD = _load_sibling("audit_nba_bet_card.py")
 
 
 def _norm_team(abbr: str) -> str:
-    abbr = abbr.upper()
-    return TEAM_ALIASES.get(abbr, abbr)
+    return resolve_team(abbr) or abbr.upper()
 
 
 def _fetch_espn_finals(day: str) -> tuple[dict[str, dict], dict[str, dict]]:
