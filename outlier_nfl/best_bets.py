@@ -867,6 +867,25 @@ def _opportunity(prop: Mapping[str, Any], src: _Sources, team: str | None) -> Pi
                     f">= {UNDERDOG_RB_ATT_MIN_CARRY_SHARE:.0%} carry share (actual {c_norm:.1%})"
                 )
 
+    # R-PROP-07: Tight-spread shootout high-carry RUSH_ATT OVER guard.
+    if market == "RUSH_ATT" and position == "OVER":
+        line_val = _f(prop.get("line"))
+        team_spread, game_total, _ = _team_spread_and_script(src, prop.get("event_id"), team)
+        if (
+            line_val is not None
+            and line_val >= 18.5
+            and game_total is not None
+            and game_total >= 50.0
+            and team_spread is not None
+            and abs(team_spread) <= 3.5
+        ):
+            pillar.status = CONTRADICTS
+            pillar.evidence["shootout_rush_att_gate"] = "REJECTED_SHOOTOUT_HIGH_CARRY_LINE"
+            pillar.notes.append(
+                f"R-PROP-07: tight-spread shootout (total {game_total:.1f}, spread {team_spread:+.1f}) "
+                f"contradicts RUSH_ATT OVER {line_val:.1f} (>= 18.5); prefer RUSH_YDS"
+            )
+
     # Depth-chart & low-volume backup role gate on OVER props:
     # Prevent demoted/backup players (e.g., TE2 Cole Kmet at 1.75 targets/g behind TE1 Colston Loveland,
     # or low-share WR4/RB3s) from validating OVERs unless backed by a positive VACATED volume signal.

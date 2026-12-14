@@ -1574,3 +1574,13 @@ def test_excluded_prop_markets_are_permanently_rejected(market, position):
     assert pick["stake_fraction"] == 0.0
     assert pick["kelly_stake_fraction"] == 0.0
     assert "market:EXCLUDED_MARKET" in pick["gaps"]
+
+
+def test_r_prop_07_shootout_rejects_high_rush_att_over():
+    prop = _prop("OVER", market="RUSH_ATT", line=20.5)
+    scripts = [{"event_id": "E1", "home_team": "DAL", "away_team": "PHI",
+                "home_spread": -2.5, "total": 51.0, "prop_signals": []}]
+    pick = _pick(build_best_bets(_inputs(props=[prop], scripts=scripts)), "OVER")
+    assert pick["pillars"]["opportunity"]["status"] == CONTRADICTS
+    assert pick["pillars"]["opportunity"]["evidence"]["shootout_rush_att_gate"] == "REJECTED_SHOOTOUT_HIGH_CARRY_LINE"
+    assert pick["verdict"] == REJECTED
