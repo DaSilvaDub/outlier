@@ -1730,3 +1730,152 @@ def test_an_explicit_under_is_still_rejected_without_a_selection():
     assert not is_qualifying_alt_team_total_fallback(
         {"team": "PHI", "line": 2.5, "position": "UNDER", "l10_pct": 100.0}
     )
+
+
+_ZERO_QUOTE_NOW = datetime(2026, 12, 14, 16, tzinfo=timezone.utc)
+
+
+def _eight_point_five_ladder(*, poison: bool, kind: str) -> dict:
+    """8.5 headline the audit used, plus a 9.5 rung so a fair total exists.
+
+    Without the bracket, ``fair_total`` stays blank and the row cannot publish,
+    which hides the 1.5-unit (MLB) / 0.75-unit (WNBA) sizing the zero quote
+    produces. The 9.5 prices only exist to put the fair total at 9.0.
+    """
+    market_type = "GAMELINE" if kind == "game" else "TEAM_PROP"
+    proposition = "TOTAL" if kind == "game" else "POINTS"
+    extra = {} if kind == "game" else {"team": "A"}
+    stub = [{"book": "MGM", "odds": 0}] if poison else []
+
+    def books(quoted: list[dict]) -> list[dict]:
+        return quoted + stub
+
+    records = [
+        _norm_record(
+            "m1",
+            8.5,
+            "OVER",
+            books([{"book": "DK", "odds": -140}, {"book": "FD", "odds": -138}]),
+            market_type=market_type,
+            proposition=proposition,
+            **extra,
+        ),
+        _norm_record(
+            "m1",
+            8.5,
+            "UNDER",
+            books([{"book": "DK", "odds": -105}, {"book": "FD", "odds": -108}]),
+            market_type=market_type,
+            proposition=proposition,
+            **extra,
+        ),
+        _norm_record(
+            "m1",
+            9.5,
+            "OVER",
+            [{"book": "DK", "odds": 130}, {"book": "FD", "odds": 125}],
+            market_type=market_type,
+            proposition=proposition,
+            **extra,
+        ),
+        _norm_record(
+            "m1",
+            9.5,
+            "UNDER",
+            [{"book": "DK", "odds": -155}, {"book": "FD", "odds": -150}],
+            market_type=market_type,
+            proposition=proposition,
+            **extra,
+        ),
+    ]
+    return {
+        "generated_at": "2026-12-14T15:00:00Z",
+        "records": records,
+        "context": {"events": {"E1": {"starts_at": "2099-12-31T00:00:00Z"}}},
+    }
+
+
+def _assert_zero_quote_ignored(poisoned: dict, clean: dict) -> None:
+    assert poisoned["best_side"] == "UNDER", poisoned
+    assert float(poisoned["best_price"]) == -105
+    assert poisoned["decimal_price"] == pytest.approx(100 / 105 + 1)
+    assert round(float(poisoned["edge_pct"]), 3) == -0.082
+    assert poisoned["actionable"] == "false"
+    assert poisoned["recommended_units_pre_news"] == ""
+    assert poisoned["book"] != "mgm"
+    for key in (
+        "best_side",
+        "best_price",
+        "price",
+        "decimal_price",
+        "book",
+        "edge_pct",
+        "actionable",
+        "recommended_units_pre_news",
+        "quality_flags",
+    ):
+        assert poisoned[key] == clean[key]
+
+
+def test_zero_quote_does_not_flip_mlb_game_total_to_even_money():
+    """A 0 on both sides of an 8.5 total is not a price.
+
+    ``_american_to_decimal(0)`` returned 2.0, so that quote beat every negative
+    number. ``implied_probability(0)`` is None, so devig skipped the book and
+    the row was sized at even money: UNDER -105, edge -0.082, actionable false
+    became OVER 0, decimal 2.0, edge +0.060, actionable true, 1.5 units.
+    """
+    cand = [
+        {
+            "market_id": "m1",
+            "market_type": "GAMELINE",
+            "player_id": "",
+            "selection": "A @ B Total O/U UNDER 8.5",
+            "line": 8.5,
+            "price": -105,
+            "_proposition": "TOTAL",
+        }
+    ]
+    clean = build_game_totals(
+        cand, _eight_point_five_ladder(poison=False, kind="game"), sport="MLB", now=_ZERO_QUOTE_NOW
+    )[0]
+    poisoned = build_game_totals(
+        cand, _eight_point_five_ladder(poison=True, kind="game"), sport="MLB", now=_ZERO_QUOTE_NOW
+    )[0]
+    _assert_zero_quote_ignored(poisoned, clean)
+
+
+def test_zero_quote_does_not_flip_wnba_team_total_to_even_money():
+    """Same 0-quote flip on a WNBA team total, which the soft-flag haircut sizes at 0.75u."""
+    cand = [
+        {
+            "market_id": "m1",
+            "market_type": "TEAM_PROP",
+            "player_id": "",
+            "team": "A",
+            "selection": "A Team Total UNDER 8.5",
+            "line": 8.5,
+            "price": -105,
+            "_proposition": "POINTS",
+        }
+    ]
+    clean = build_team_totals(
+        cand, _eight_point_five_ladder(poison=False, kind="team"), sport="WNBA", now=_ZERO_QUOTE_NOW
+    )[0]
+    poisoned = build_team_totals(
+        cand, _eight_point_five_ladder(poison=True, kind="team"), sport="WNBA", now=_ZERO_QUOTE_NOW
+    )[0]
+    _assert_zero_quote_ignored(poisoned, clean)
+
+
+def test_best_book_offer_ignores_quotes_below_100():
+    from outlier_scrapers.game_totals import _best_book_offer
+
+    book, price = _best_book_offer({"dk": -140, "fd": -138, "mgm": 0})
+    assert (book, price) == ("fd", -138)
+    book, price = _best_book_offer({"dk": -110, "fd": 99})
+    assert (book, price) == ("dk", -110)
+    book, price = _best_book_offer({"mgm": 0}, fallback_book="dk", fallback_price=-110)
+    assert (book, price) == ("dk", -110)
+    book, price = _best_book_offer({"dk": -110, "fd": 150})
+    assert (book, price) == ("fd", 150)

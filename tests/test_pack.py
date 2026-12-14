@@ -1566,7 +1566,17 @@ def test_american_to_decimal():
     assert american_to_decimal(150) == 2.50
     assert american_to_decimal("-200") == 1.50
     assert american_to_decimal(100) == 2.00
+    assert american_to_decimal(-100) == 2.00
     assert american_to_decimal(None) is None
+
+
+@pytest.mark.parametrize("price", [0, 0.0, "0", 50, -50, 99, -99])
+def test_american_to_decimal_rejects_quotes_below_100(price):
+    """|american| < 100 is not a price. 0 used to convert as even money (2.0)."""
+    from outlier_scrapers.utils import _american_to_decimal
+
+    assert american_to_decimal(price) is None
+    assert _american_to_decimal(price) is None
 
 
 def test_is_no_push_market():

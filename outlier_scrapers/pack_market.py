@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from outlier_scrapers.registry import classify_foreign_market
+from outlier_scrapers.utils import _american_to_decimal
 
 _SLATE_DATE_RE = re.compile(r"(20\d{2}-\d{2}-\d{2})")
 
@@ -64,17 +65,7 @@ def load_json(path: Path) -> dict[str, Any] | None:
 
 
 def american_to_decimal(american: float | int | str | None) -> float | None:
-    if american is None or american == "":
-        return None
-    try:
-        val = float(american)
-    except (ValueError, TypeError):
-        return None
-    if val > 0:
-        return (val / 100.0) + 1.0
-    if val < 0:
-        return (100.0 / abs(val)) + 1.0
-    return 2.0
+    return _american_to_decimal(american)
 
 
 def _to_float(value: Any) -> float | None:

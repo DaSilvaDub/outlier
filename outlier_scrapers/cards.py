@@ -40,7 +40,7 @@ from .normalizer import _to_float, _to_int, implied_probability, percent_number
 from .paths import league_paths
 from .form_source import _token, canon_team
 from .registry import get_sport_config, normalize_market, supported_leagues
-from .utils import _local_date, _summary_stat_for_team, safe_write_json
+from .utils import _american_to_decimal, _local_date, _summary_stat_for_team, safe_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -1121,7 +1121,8 @@ def _best_american_price(row: dict[str, Any]) -> int | None:
         for b in row.get("books", [])
         if isinstance(b, dict) and (b.get("odds") is not None or b.get("american") is not None)
     ]
-    return max(odds) if odds else None
+    priced = [price for price in odds if _american_to_decimal(price) is not None]
+    return max(priced) if priced else None
 
 
 def _side_data_from_game(prop: dict[str, Any], side: str) -> dict[str, Any]:

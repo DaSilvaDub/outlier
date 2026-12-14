@@ -27,7 +27,7 @@ from .normalizer import (
 from .paths import league_paths
 from .props import write_json
 from .registry import SportConfig, get_sport_config, normalize_market, supported_leagues
-from .utils import _decimal_to_american
+from .utils import _american_to_decimal, _decimal_to_american
 
 
 logger = logging.getLogger(__name__)
@@ -562,7 +562,11 @@ def _american_prices_from_outcome(outcome: dict[str, Any]) -> list[int]:
 
 
 def _best_american_price(outcome: dict[str, Any]) -> int | None:
-    prices = _american_prices_from_outcome(outcome)
+    prices = [
+        price
+        for price in _american_prices_from_outcome(outcome)
+        if _american_to_decimal(price) is not None
+    ]
     return max(prices) if prices else None
 
 
