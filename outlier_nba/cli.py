@@ -319,6 +319,21 @@ def _slate_injuries(espn_notes: dict, games: list) -> tuple[dict, dict]:
     return outlier_injuries.merge_injuries(espn_notes, notes), receipt
 
 
+def _watch_injury_feed(board: dict[str, Any], raw: dict[str, Any]) -> dict[str, list]:
+    """Outlier listings laid over ESPN, the feed the slate refresh models.
+
+    Polling ESPN alone misses an Outlier-only scratch and still refreshes on a
+    scratch Outlier has cleared, so the alert can name a player the rebuild
+    treats as active.
+    """
+    from outlier_nba.ingest import espn_slate
+
+    games, _skipped = espn_slate.parse_slate(board)
+    notes = espn_slate.parse_injuries(raw, espn_slate.team_names(board))
+    merged, _receipt = _slate_injuries(notes, games)
+    return merged
+
+
 def _slate_ctg_impact(injuries: dict, games: list) -> dict:
     """Shadow receipt of CTG on/off injury impact per slate team; never changes a decision."""
     from outlier_nba import slate_report
@@ -454,7 +469,7 @@ def run_watch_injuries_cmd(args: argparse.Namespace) -> int:
     def _fetch_injuries() -> dict[str, list[espn_slate.InjuryNote]]:
         board = espn_slate.fetch_scoreboard(day)
         raw = espn_slate.fetch_injuries()
-        return espn_slate.parse_injuries(raw, espn_slate.team_names(board))
+        return _watch_injury_feed(board, raw)
 
     def _refresh_slate(alerts: tuple[dict[str, Any], ...]) -> tuple[Path, Path]:
         outputs: dict[str, Path] = {}

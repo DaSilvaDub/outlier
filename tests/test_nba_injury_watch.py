@@ -100,6 +100,61 @@ def test_evaluate_under_escalations_flags_high_priority_under() -> None:
     assert escs[0].market_edge_pts == 5.5
 
 
+def test_missing_prior_total_is_unknown_and_skips_the_drop_branch() -> None:
+    """A prior board row with no total is unknown, not the rebuilt total.
+
+    Copying the new total made ``model_drop`` 0, so a high-usage scratch could
+    not escalate on the drop, and a market-edge alert reported that zero drop.
+    """
+    trigger = injury_watch.InjuryTrigger(
+        team="MIN",
+        player="Anthony Edwards",
+        prev_status="Active/Unlisted",
+        new_status="Out",
+        proj_min=34.0,
+        proj_pts=24.0,
+        priority=1,
+        reason="34.0 proj min, 24.0 proj pts",
+    )
+    dropped = {
+        "board": [
+            {
+                "away": "LAC",
+                "home": "MIN",
+                "started": False,
+                "total_mean": 199.1,
+                "lines": {"tot_line": 200.0},
+            }
+        ]
+    }
+    kept = injury_watch.evaluate_under_escalations(_prev_master(), dropped, [trigger])
+    assert len(kept) == 1
+    assert kept[0].old_total == 223.1
+    assert kept[0].model_drop == -24.0
+    assert "downgrade" in kept[0].recommendation
+
+    missing = {"board": []}
+    assert injury_watch.evaluate_under_escalations(missing, dropped, [trigger]) == []
+
+    edged = {
+        "board": [
+            {
+                "away": "LAC",
+                "home": "MIN",
+                "started": False,
+                "total_mean": 199.1,
+                "lines": {"tot_line": 223.1},
+            }
+        ]
+    }
+    escs = injury_watch.evaluate_under_escalations(missing, edged, [trigger])
+    assert len(escs) == 1
+    assert escs[0].old_total is None
+    assert escs[0].model_drop is None
+    assert escs[0].market_edge_pts == 24.0
+    assert "+0.0" not in escs[0].recommendation
+
+
 def test_run_injury_watch_triggers_refresh_and_toast(tmp_path: Path) -> None:
     prev_path = tmp_path / "nba_master_2026-12-06_0703ET.json"
     with open(prev_path, "w", encoding="utf-8") as f:

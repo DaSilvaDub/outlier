@@ -228,6 +228,140 @@ def test_an_outlier_failure_leaves_espn_unranked_listings_in_force(tmp_path, mon
     assert receipt["source"] == "espn_only" and {"CLE", "NYK"} <= set(receipt["failed"])
 
 
+def test_watch_injuries_detects_scratches_on_the_merged_feed(tmp_path, monkeypatch) -> None:
+    """The poll uses the slate's Outlier-over-ESPN feed, not ESPN alone.
+
+    An Outlier-only scratch has to be visible to the watch. An ESPN scratch
+    Outlier has cleared must not, or the alert names a player the rebuild treats
+    as active.
+    """
+    from outlier_nba import injury_watch
+
+    captured: dict = {}
+
+    def _capture(day, **kwargs):
+        captured["notes"] = kwargs["fetch_injuries_fn"]()
+        return injury_watch.WatchResult(day=day, triggered=False, triggers=(), escalations=())
+
+    monkeypatch.setattr(injury_watch, "run_injury_watch", _capture)
+    monkeypatch.setattr(
+        espn_slate,
+        "fetch_scoreboard",
+        lambda day: {
+            "events": [
+                {
+                    "id": "1",
+                    "date": "2026-12-14T23:00:00Z",
+                    "competitions": [
+                        {
+                            "competitors": [
+                                {
+                                    "homeAway": "home",
+                                    "team": {
+                                        "abbreviation": "MIN",
+                                        "displayName": "Minnesota Timberwolves",
+                                    },
+                                },
+                                {
+                                    "homeAway": "away",
+                                    "team": {
+                                        "abbreviation": "LAC",
+                                        "displayName": "LA Clippers",
+                                    },
+                                },
+                            ]
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        espn_slate,
+        "fetch_injuries",
+        lambda: {
+            "injuries": [
+                {
+                    "displayName": "Minnesota Timberwolves",
+                    "injuries": [
+                        {
+                            "athlete": {"displayName": "Espn Star"},
+                            "status": "Out",
+                            "date": "2026-12-14T17:00:00Z",
+                            "shortComment": "ankle",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    class _Client:
+        def fetch_schedule(self, league):
+            def team(code):
+                return {"alias": code, "teamId": f"t-{code}"}
+
+            return {"events": [{"home": team("MIN"), "away": team("LAC")}]}
+
+        def fetch_team_injuries(self, league, team_id):
+            if team_id != "t-MIN":
+                return {"players": []}
+            return {
+                "players": [
+                    {
+                        "firstName": "Outlier",
+                        "lastName": "Star",
+                        "priority": 1,
+                        "injury": {
+                            "status": "Out",
+                            "injury": "ankle",
+                            "lastUpdated": "2026-12-14T12:00:00-0500",
+                        },
+                    }
+                ]
+            }
+
+    monkeypatch.setattr(pregame_odds, "_client", lambda: _Client())
+    assert (
+        cli.main(
+            [
+                "watch-injuries",
+                "--date",
+                "2026-12-14",
+                "--no-toast",
+                "--draws",
+                "2000",
+                "--out-dir",
+                str(tmp_path / "out"),
+                "--store",
+                str(tmp_path / "s.sqlite3"),
+                "--cache-dir",
+                str(tmp_path / "c"),
+            ]
+        )
+        == 0
+    )
+    prev = {
+        "board": [
+            {
+                "away": "LAC",
+                "home": "MIN",
+                "started": False,
+                "injuries_home": [],
+                "injuries_away": [],
+            }
+        ],
+        "player_projections": {
+            "rows": [
+                {"team": "MIN", "player": "Espn Star", "minutes": 32.0, "pts_mean": 22.0},
+                {"team": "MIN", "player": "Outlier Star", "minutes": 32.0, "pts_mean": 22.0},
+            ]
+        },
+    }
+    found = {t.player for t in injury_watch.detect_material_scratches(prev, captured["notes"])}
+    assert found == {"Outlier Star"}
+
+
 def test_slate_writes_a_clean_ctg_on_off_shadow_receipt(tmp_path) -> None:
     assert cli.main(_args(tmp_path)) == 0
 

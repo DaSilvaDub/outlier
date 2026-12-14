@@ -37,10 +37,10 @@ class UnderEscalation:
     game: str
     team: str
     scratched_players: tuple[str, ...]
-    old_total: float
+    old_total: float | None
     new_total: float
     live_total: float | None
-    model_drop: float
+    model_drop: float | None
     market_edge_pts: float | None
     recommendation: str
 
@@ -229,30 +229,37 @@ def evaluate_under_escalations(
         if not game_triggers:
             continue
         prev_g = prev_games.get(matchup, {})
-        old_tot = float(prev_g.get("total_mean") or g.get("total_mean") or 0.0)
+        prior = prev_g.get("total_mean")
         new_tot = float(g.get("total_mean") or 0.0)
         live_tot = None
         if isinstance(g.get("lines"), Mapping) and g["lines"].get("tot_line") is not None:
             live_tot = float(g["lines"]["tot_line"])
-        model_drop = round(new_tot - old_tot, 1)
+        if prior is None:
+            old_total = None
+            model_drop = None
+        else:
+            old_total = round(float(prior), 1)
+            model_drop = round(new_tot - float(prior), 1)
         market_edge = round(live_tot - new_tot, 1) if live_tot is not None else None
         # Escalate if the new model total sits >= min_market_edge_pts below the live book total,
         # OR if a high-usage scorer (>= 12 proj pts) scratched and the model total dropped.
+        # A missing prior total is unknown, so the drop branch does not run.
         high_usage_scratch = any(t.proj_pts >= 12.0 or t.proj_min >= 20.0 for t in game_triggers)
         if (market_edge is not None and market_edge >= min_market_edge_pts) or (
-            high_usage_scratch and model_drop <= -0.5
+            high_usage_scratch and model_drop is not None and model_drop <= -0.5
         ):
             scratched_names = tuple(f"{t.player} ({t.team}, {t.new_status})" for t in game_triggers)
             if live_tot is not None and market_edge is not None and market_edge >= min_market_edge_pts:
                 rec = f"HIGH-PRIORITY UNDER {live_tot:g} (model {new_tot:.1f}, edge {market_edge:+.1f} pts)"
             else:
+                assert model_drop is not None
                 rec = f"HIGH-PRIORITY UNDER LEAN — downgrade {matchup} total/team total ({model_drop:+.1f} pts)"
             escalations.append(
                 UnderEscalation(
                     game=matchup,
                     team=game_triggers[0].team,
                     scratched_players=scratched_names,
-                    old_total=round(old_tot, 1),
+                    old_total=old_total,
                     new_total=round(new_tot, 1),
                     live_total=live_tot,
                     model_drop=model_drop,
