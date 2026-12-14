@@ -1538,3 +1538,24 @@ def test_underdog_rush_attempt_over_quarantines_invalid_carry_share(share):
         assert gate["status"] == "MISSING"
         assert gate["evidence"]["underdog_rb_carry_share_gate"] == "QUARANTINED_MISSING_CARRY_SHARE"
         assert pick["verdict"] != VALIDATED
+
+
+@pytest.mark.parametrize("market", ["INT", "INTERCEPTIONS_THROWN", "PASSING_INTERCEPTIONS", "ANYTIME_TD"])
+@pytest.mark.parametrize("position", ["OVER", "UNDER"])
+def test_int_and_anytime_td_markets_are_permanently_excluded(market, position):
+    prop = _prop(
+        position,
+        market=market,
+        line=0.5,
+        odds=110,
+        implied=47.62,
+        l5_hit_rate=1.0,
+        l10_hit_rate=1.0,
+        season_hit_rate=1.0,
+    )
+    payload = build_best_bets(_inputs(props=[prop]))
+    pick = _pick(payload, position)
+    assert pick["verdict"] == REJECTED
+    assert pick["stake_fraction"] == 0.0
+    assert pick["kelly_stake_fraction"] == 0.0
+    assert "market:EXCLUDED_MARKET" in pick["gaps"]

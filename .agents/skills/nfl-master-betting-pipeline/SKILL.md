@@ -54,6 +54,9 @@ Use all nine sections in this order for every scope. Keep sections visible when 
 - **G. Final Bet Card** — show only fully qualified wagers, exact sportsbook quotes, ROI and capped stake. Include regular and alternate-floor same-game and cross-game parlay results beneath this section. Mark unavailable or out-of-scope constructions explicitly.
 - **H. Portfolio Analysis** — report wager count, per-game and per-slate exposure, supported portfolio EV, overlap, correlation and downside scenarios. Mark unavailable estimates.
 - **I. Final Verdict** — report strongest overall, moneyline, spread, total, player prop and model-reliability opportunities where qualified, plus approved count, exposure and data/model confidence. If the card is empty, report **NO BET — INSUFFICIENT VERIFIED EDGE**.
+- **J. Staple Predictions** — always include four permanent staple sections in every NFL report: (1) **Most Likely Game Overs** (clean-weather filtered), (2) **Most Likely Game Unders**, (3) **Best Underdogs Against the Spread (ATS)**, and (4) **Best Player Prop OVERs** (matchup + usage + historical convergence).
+
+**Permanent Market Exclusions:** Never recommend or surface `INT` (`OVER` or `UNDER`) or `ANYTIME_TD` props on candidate, value, or prop boards (`EXCLUDED_PROP_MARKETS` in `outlier_nfl/best_bets.py`).
 
 For actionable parlays, require one eligible book's complete executable ticket with exact legs, price, quote time and settlement rules. Evaluate compatible regulation-score legs on shared draws and require a validated joint player-stat model for player-prop tickets. Price pushes and voids under the ticket rules. Report unsupported constructions as unstaked research without actionable ROI. For alternate floors, show exact-line hit counts, sample windows, role changes and overlap where verified.
 
