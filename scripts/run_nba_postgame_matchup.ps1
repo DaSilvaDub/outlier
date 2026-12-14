@@ -17,11 +17,6 @@ $logPath = Join-Path $logDir ("nba_postgame_matchup_{0}.log" -f (Get-Date -Forma
 
 New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 
-if (-not $Date) {
-    $tz = [System.TimeZoneInfo]::FindSystemTimeZoneById("Eastern Standard Time")
-    $Date = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $tz).ToString("yyyy-MM-dd")
-}
-
 $python = (Get-Command python -ErrorAction Stop).Source
 Set-Location -LiteralPath $repoRoot
 
@@ -56,11 +51,11 @@ catch {
     Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "=== $(Get-Date -Format o) [settle] skipped due to lock/error: $_ ==="
 }
 
-# 2. Audit today's NBA_Master_Report shadow leans against live ESPN finals + store
-$auditOut = Invoke-Logged -Label "audit" -PyArgs @(
-    "scripts\audit_nba_slate_leans.py",
-    "--date", $Date,
-    "--reports-dir", $reportsDir,
-    "--store", $storePath
-)
+# 2. Empty -Date: the audit picks yesterday before 06:00 ET, else today. -Date overrides.
+$auditArgs = @("scripts\audit_nba_slate_leans.py")
+if ($Date) {
+    $auditArgs += @("--date", $Date)
+}
+$auditArgs += @("--reports-dir", $reportsDir, "--store", $storePath)
+$auditOut = Invoke-Logged -Label "audit" -PyArgs $auditArgs
 $auditOut | Select-Object -Last 1
