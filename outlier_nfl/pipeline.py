@@ -167,8 +167,8 @@ class NflPipeline:
             reports_dir: Directory the game script markdown is written to. Defaults to
                 ./reports/NFL relative to the working directory.
             write_latest: Override whether ``*_latest.json`` files are written. Defaults to
-                True only for an unwindowed run; the weekly runner passes False so one
-                slate date does not overwrite another's ``latest``.
+                True only for an unwindowed run; the weekly runner and the 19:45
+                lookahead pass False so one slate does not overwrite another's ``latest``.
             as_of_utc: Prediction-time cutoff (timezone-aware). Sources are limited to
                 what was knowable at this instant. Defaults to the run start; a naive
                 value raises ``ValueError``. Publication is decided from both this and
@@ -1408,6 +1408,14 @@ def main() -> int:
         help="Kickoff window filter (e.g. '1pm', 'early', '4pm', 'late', 'snf'). Default: all windows.",
     )
     parser.add_argument(
+        "--no-write-latest",
+        action="store_true",
+        help=(
+            "Skip *_latest.json. The 19:45 lookahead sets this so a future "
+            "slate does not replace the morning card."
+        ),
+    )
+    parser.add_argument(
         "--mode",
         choices=["live", "fixture"],
         default="live",
@@ -1474,6 +1482,7 @@ def main() -> int:
             summary = pipeline.run(
                 date=args.date,
                 window=args.window,
+                write_latest=False if args.no_write_latest else None,
                 offline_fixtures_dir=args.fixtures_dir if args.mode == "fixture" else None,
                 generate_game_script=args.generate_game_script,
                 target_alt_book=args.target_alt_book,
