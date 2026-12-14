@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from outlier_nba.game_scripts import build_game_scripts
 from outlier_nba.ingest.espn_slate import BookLines, InjuryNote
 from outlier_nba.prop_over_staple import build_top_prop_overs
 from outlier_nba.slate_render import render_markdown
@@ -112,3 +113,23 @@ def test_build_top_prop_overs_and_render(tmp_path: Path) -> None:
 def test_build_top_prop_overs_missing_db_graceful(tmp_path: Path) -> None:
     res = _make_result()
     assert build_top_prop_overs({"games": {"e1": {"PLAYER_PROP": {"price_pairs": []}}}}, res, player_boxes_db=tmp_path / "missing.sqlite3") == ()
+
+
+def test_build_game_scripts_and_render(tmp_path: Path) -> None:
+    db_path = tmp_path / "boxes.sqlite3"
+    _make_boxes_db(db_path)
+    lu_path = tmp_path / "lineups.json"
+    lu_path.write_text(json.dumps({"games": [{"lineups": {"TOR": {"SF": {"player": "Active Star"}}}}]}), encoding="utf-8")
+
+    res = _make_result()
+    scripts = build_game_scripts(res, player_boxes_db=db_path, lineups_path=lu_path)
+    assert [s["game"] for s in scripts] == ["TOR@OKC", "NOP@SAC"]
+    active = next(p for p in scripts[0]["away_top_performers"] if p["player"] == "Active Star")
+    assert active["pra_l5"] == 42.0
+
+    md = render_markdown(SlateResult(**{**res.__dict__, "game_scripts": scripts}))
+    assert "## Matchup Game Scripts & Top Performers" in md
+    assert "### TOR@OKC" in md
+    assert "### NOP@SAC" in md
+    assert "TOR Top Performers (L5):" in md
+    assert "Active Star (SF*, 35.0m): 28.0p / 8.0r / 6.0a (PRA 42.0)" in md

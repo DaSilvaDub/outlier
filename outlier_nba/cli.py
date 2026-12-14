@@ -416,6 +416,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     )
     from dataclasses import replace
 
+    from outlier_nba.game_scripts import build_game_scripts
     from outlier_nba.player_model import build_player_report
     from outlier_nba.prop_over_staple import build_top_prop_overs
 
@@ -431,6 +432,12 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         top_props = ()
     alerts = tuple(getattr(args, "injury_alerts", ()) or ())
     result = replace(result, player_report=players, injury_alerts=alerts, top_prop_overs=top_props)
+    try:
+        scripts = build_game_scripts(result)
+    except Exception as exc:
+        print(f"Game scripts unavailable: {exc}", file=sys.stderr)
+        scripts = ()
+    result = replace(result, game_scripts=scripts)
     report, data = slate_report.write_outputs(result, out_dir)
     if getattr(args, "_last_outputs", None) is not None:
         args._last_outputs["report"] = report

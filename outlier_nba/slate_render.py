@@ -557,6 +557,48 @@ def _section_top_prop_overs(r: SlateResult) -> list[str]:
     return [*out, "\n*\\* = projected starter in daily lineup feed.*\n"]
 
 
+def _format_performer(p: dict) -> str:
+    star = "*" if p.get("starter") else ""
+    pos = f"{p['pos']}{star}" if p.get("pos") else ("starter" if p.get("starter") else "rot")
+    return (
+        f"{p['player']} ({pos}, {p['min_l5']:.1f}m): "
+        f"{p['pts_l5']:.1f}p / {p['reb_l5']:.1f}r / {p['ast_l5']:.1f}a (PRA {p['pra_l5']:.1f})"
+    )
+
+
+def _section_game_scripts(r: SlateResult) -> list[str]:
+    """Render per-matchup game scripts and top performers for every game on the slate."""
+    if not r.projections:
+        return []
+    scripts = getattr(r, "game_scripts", ()) or ()
+    by_eid = {s["event_id"]: s for s in scripts if "event_id" in s}
+    out = ["## Matchup Game Scripts & Top Performers\n"]
+    for g in r.projections:
+        s = by_eid.get(g.event_id)
+        if s is not None:
+            out.append(f"### {s['game']} ({_tip(g)}, {_state(g)})\n")
+            out.append(f"- **Game Script:** {s['narrative']}")
+            out.append(f"- **Injuries:** {s['injuries']}")
+            away_tp = ", ".join(_format_performer(p) for p in s.get("away_top_performers") or ()) or "unavailable"
+            home_tp = ", ".join(_format_performer(p) for p in s.get("home_top_performers") or ()) or "unavailable"
+            out.append(f"- **{g.away} Top Performers (L5):** {away_tp}")
+            out.append(f"- **{g.home} Top Performers (L5):** {home_tp}\n")
+        else:
+            fav = g.home if g.margin_mean >= 0 else g.away
+            book_note = (
+                f"Book {g.lines.book}: {g.home} {g.lines.sp_home_line:+g}, O/U {g.lines.tot_line:g}"
+                if g.lines
+                else "No book line"
+            )
+            out.append(f"### {g.away}@{g.home} ({_tip(g)}, {_state(g)})\n")
+            out.append(
+                f"- **Game Script:** Model projects {g.away} {g.away_pts:.1f} – {g.home} {g.home_pts:.1f} "
+                f"({fav} by {abs(g.margin_mean):.1f}, total {g.total_mean:.1f}, pace {g.poss:.1f} poss). {book_note}."
+            )
+            out.append(f"- **Injuries:** {_format_game_injuries(g)}\n")
+    return out
+
+
 def render_markdown(r: SlateResult) -> str:
     bets = [c for c in r.candidates if c.units > 0]
     lines: list[str] = []
@@ -564,7 +606,7 @@ def render_markdown(r: SlateResult) -> str:
         _section_a(r, bets), _injury_alert_banner(r), _section_b(r), _section_b_totals(r),
         _section_c(r), _section_d(r, bets), _section_e(r), _section_f(r, bets),
         _section_g(r, bets), _section_h(r, bets), _section_i(r, bets),
-        _section_top_prop_overs(r),
+        _section_game_scripts(r), _section_top_prop_overs(r),
     ):  # fmt: skip
         lines += part
     from outlier_nba.player_model import render_players
