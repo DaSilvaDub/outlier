@@ -2,6 +2,7 @@
 
 - **Last Commit SHA**: `d7f3c2c` (review baseline; no code changes this session)
 - **Branch**: `claude/inspiring-fermat-qxzqrl`
+- **PR**: https://github.com/DaSilvaDub/outlier/pull/533
 - **Session**: scheduled daily debug review, 2026-12-15 (scope: changes since the 2026-12-13 review, `32df0af..HEAD`)
 - **Verdict**: clean. No new bugs found, no code changes made.
 
@@ -86,6 +87,8 @@ Reviewed and found correct. Checked specifically:
 - `ruff` is not preinstalled either; `pip install ruff==0.16.5` to match the lock.
 
 ## Next Steps
+
+- Review and merge PR #533 (`claude/inspiring-fermat-qxzqrl` -> `master`); it is docs-only.
 
 - Rule on the dead `recommendation` field in the injury-alert banner.
 - Decide whether to untrack `.pytest_pr1_tmp/`.
