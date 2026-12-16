@@ -414,7 +414,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         injuries,
         now=_utc_now(),
         day=day,
-        cfg=slate_report.SlateConfig(n_draws=args.draws),
+        cfg=slate_report.SlateConfig(n_draws=args.draws, apply_rest=True),
         skipped=tuple(f"event {e}: unresolved team" for e in skipped),
         # Outlier answering for every slate team is a usable feed even when ESPN's is empty.
         injuries_verified=espn_slate.injury_feed_usable(injuries_raw)
