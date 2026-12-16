@@ -1,8 +1,9 @@
 # Session Handoff — 2026-12-16
 
-- **Branch:** `fix/nba-f10-lineup-injury-model`
+- **Branch:** `feat/nba-f7-f8-rest-anchored`
 - **Files Touched:**
-  - `outlier_nba/lineup_injury_model.py` (new): augments `ctg_impact` with daily starting lineups (`nba_lineups_YYYY-MM-DD.json`) and recent box-score history (`nba_player_boxes.sqlite3`) so `Questionable` projected starters and `Out`/`Doubtful` rotation players absent from CTG on/off are modeled in `net_rating_change`, while unknown players still fail-close F10.
-  - `outlier_nba/cli.py`: wired `augment_ctg_impact_with_lineups` into `_slate_ctg_impact`.
-  - `tests/test_nba_lineup_injury_model.py` (new): unit tests for starter-active, box-score absence delta, and unknown-player F10 fail-closed behavior.
-- **Verification:** `pytest --basetemp=.pytest_temp tests/test_nba_lineup_injury_model.py tests/test_nba_report_staples.py tests/test_nba_slate_report.py tests/test_nba_cli_slate.py` — `70 passed in 15.92s`.
+  - `outlier_nba/team_run.py`: added `team_rest_days` and `rest_efficiency_delta` (`-1.2` B2B, `+0.3` >=3 rest days) plus `home_off_delta`/`away_off_delta` (non-cancelling offensive/total efficiency deltas) in `event_draws`.
+  - `outlier_nba/slate_report.py`: `_ctg_team_adjustments` now emits `off_delta` (`0.45 * net_rating_change` when negative, capped at `-3.5`) so missing key players lower the projected game total; added `SlateConfig.gate_on_anchored: bool = False` (opt-in anchored EV gating, kept `False` by default per `docs/nba/phase2-market-backtest.md`) and `SlateConfig.apply_rest: bool = False` (enabled in live `cli.py`).
+  - `outlier_nba/cli.py`: enabled `apply_rest=True` in `run_slate_cmd`.
+  - `tests/test_nba_f7_f8_rest_anchored.py` (new): 3 unit tests for rest/B2B, offensive total deltas, and `gate_on_anchored`.
+- **Verification:** `pytest --basetemp=.pytest_temp tests/test_nba_f7_f8_rest_anchored.py tests/test_nba_lineup_injury_model.py tests/test_nba_report_staples.py tests/test_nba_slate_report.py tests/test_nba_cli_slate.py` — `73 passed in 15.10s`.

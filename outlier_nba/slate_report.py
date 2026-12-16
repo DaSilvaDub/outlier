@@ -58,6 +58,8 @@ class SlateConfig:
     # star). A listing with no rank still blocks; None restores the blanket any-listing rule.
     max_blocking_priority: int | None = 2
     blend_weight: float = 0.175  # fitted on earlier seasons (docs/nba/phase2-market-backtest.md)
+    gate_on_anchored: bool = False  # opt-in: gate F6/F7/F8 on anchored EV/prob instead of raw model
+    apply_rest: bool = False  # enable in live slate runs to apply B2B/rest efficiency deltas
 
 
 @dataclass(frozen=True)
@@ -330,10 +332,23 @@ def evaluate_game(
         edge_blend = (
             0.0 if final.p_final is None else (1 - priced.p_push) * (final.p_final * decimal - 1)
         )
-        kelly = max(sizing.kelly_025_units or 0.0, 0.0)
+        gate_edge = edge_blend if (cfg.gate_on_anchored and final.p_final is not None) else edge
+        gate_gap = (
+            (final.p_final - p_market)
+            if (cfg.gate_on_anchored and final.p_final is not None)
+            else (priced.p_win_given_no_push - p_market)
+        )
+        if cfg.gate_on_anchored and final.p_final is not None:
+            gate_sizing = compute_sizing(
+                decimal, model_prob=(1 - priced.p_push) * final.p_final, push_prob=priced.p_push,
+                max_units=cfg.cap_bet, min_edge=cfg.min_edge, max_edge=cfg.max_edge,
+            )  # fmt: skip
+            kelly = max(gate_sizing.kelly_025_units or 0.0, 0.0)
+        else:
+            kelly = max(sizing.kelly_025_units or 0.0, 0.0)
         fails = _gate_failures(
-            cfg, started=started, odds=odds, overround=overround, edge=edge,
-            gap=priced.p_win_given_no_push - p_market, stress_edge=stress.ev(decimal),
+            cfg, started=started, odds=odds, overround=overround, edge=gate_edge,
+            gap=gate_gap, stress_edge=stress.ev(decimal),
             fresh=fresh, kelly_units=kelly, p_final_missing=final.p_final is None,
             venue_known=game.neutral is not None, injuries_verified=injuries_verified,
         )  # fmt: skip
@@ -491,17 +506,19 @@ def _project(
 
 def _ctg_team_adjustments(
     ctg_impact: dict[str, Any] | None, team: str
-) -> tuple[float, frozenset[str]]:
-    """Return ``(net_rating_change, modeled_player_keys)`` for ``team`` from a CTG on/off receipt."""
+) -> tuple[float, float, frozenset[str]]:
+    """Return ``(net_rating_change, off_total_delta, modeled_player_keys)`` for ``team``."""
     entry = (ctg_impact or {}).get("teams", {}).get(team)
     if not isinstance(entry, dict) or entry.get("net_rating_change") is None:
-        return 0.0, frozenset()
+        return 0.0, 0.0, frozenset()
+    net = float(entry["net_rating_change"])
+    off_delta = round(max(-3.5, 0.45 * net), 2) if net < 0 else 0.0
     modeled = frozenset(
         name_key(p["player"])
         for p in entry.get("players", ())
         if isinstance(p, dict) and p.get("player")
     )
-    return float(entry["net_rating_change"]), modeled
+    return net, off_delta, modeled
 
 
 def run_slate(
@@ -523,8 +540,8 @@ def run_slate(
     cands: list[Candidate] = []
     unsimulated = list(skipped)
     for game in games:
-        home_delta, home_modeled = _ctg_team_adjustments(ctg_impact, game.home)
-        away_delta, away_modeled = _ctg_team_adjustments(ctg_impact, game.away)
+        home_delta, home_off, home_modeled = _ctg_team_adjustments(ctg_impact, game.home)
+        away_delta, away_off, away_modeled = _ctg_team_adjustments(ctg_impact, game.away)
         try:
             # None is unknown, not a home court. F3 already zeros the stake.
             neutral = game.neutral is not False
@@ -538,6 +555,9 @@ def run_slate(
                 neutral=neutral,
                 home_net_delta=home_delta,
                 away_net_delta=away_delta,
+                home_off_delta=home_off,
+                away_off_delta=away_off,
+                apply_rest=cfg.apply_rest,
             )
         except (KeyError, ValueError) as exc:  # SimInputError is a ValueError
             unsimulated.append(f"{game.event_id}: {exc}")
