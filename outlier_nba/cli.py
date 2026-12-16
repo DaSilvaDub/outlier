@@ -416,8 +416,10 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     )
     from dataclasses import replace
 
+    from outlier_nba.game_scripts import build_game_scripts
     from outlier_nba.player_model import build_player_report
     from outlier_nba.player_props import price_outlier_props
+    from outlier_nba.prop_over_staple import build_top_prop_overs
 
     try:
         players = build_player_report(result, args.cache_dir or espn.default_cache_dir())
@@ -426,8 +428,19 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
         print(f"Player projections unavailable: {exc}", file=sys.stderr)
         players = {"status": "unavailable", "rows": [], "error": type(exc).__name__}
+    try:
+        top_props = build_top_prop_overs(price_audit, result)
+    except Exception as exc:
+        print(f"Top player prop overs unavailable: {exc}", file=sys.stderr)
+        top_props = ()
     alerts = tuple(getattr(args, "injury_alerts", ()) or ())
-    result = replace(result, player_report=players, injury_alerts=alerts)
+    result = replace(result, player_report=players, injury_alerts=alerts, top_prop_overs=top_props)
+    try:
+        scripts = build_game_scripts(result)
+    except Exception as exc:
+        print(f"Game scripts unavailable: {exc}", file=sys.stderr)
+        scripts = ()
+    result = replace(result, game_scripts=scripts)
     report, data = slate_report.write_outputs(result, out_dir)
     if getattr(args, "_last_outputs", None) is not None:
         args._last_outputs["report"] = report
