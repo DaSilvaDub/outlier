@@ -95,6 +95,30 @@ try {
   }
   Invoke-Step 'capture (market snapshots into the ledger)' @('capture', '--db', $Ledger)
   if (-not $CaptureOnly) {
+    # Best-effort CTG player/onoff/lineup refresh for today's slate teams so player_model uses ctg_ridge.
+    $ctgScript = Join-Path (Split-Path -Parent $repo) 'nba-props-pipeline\scrapers\cleaning_the_glass\Cleaning_Glass_Multi.py'
+    if (Test-Path -LiteralPath $ctgScript) {
+      try {
+        $slateDay = if ($Date) { $Date } else { (Get-Date).ToString('yyyy-MM-dd') }
+        $teamJson = & $python -c "import sys; from outlier_nba.ingest import espn_slate; b=espn_slate.fetch_scoreboard('$slateDay'); gs,_=espn_slate.parse_slate(b); print(','.join(sorted({t for g in gs for t in (g.away, g.home)})))" 2>$null
+        $teams = @($teamJson -split ',' | Where-Object { $_ })
+        for ($i = 0; $i -lt $teams.Count; $i += 2) {
+          $pair = ($teams[$i..([Math]::Min($i + 1, $teams.Count - 1))] -join ',')
+          Write-Host "== ctg player refresh ($pair)"
+          $previousPref = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            & $python $ctgScript $pair --pages players,onoff,lineups --without-opponents --headless --cookies-only 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 3) {
+              Write-Warning "CTG cookies stale for $pair (run ctg_manual_login.py); continuing with logs fallback."
+              break
+            }
+          } finally { $ErrorActionPreference = $previousPref }
+        }
+      } catch {
+        Write-Warning "CTG player refresh skipped: $_"
+      }
+    }
     $run = @('run', '--db', $Ledger, '--store', $store, '--draws', $Draws)
     if ($Date) { $run += @('--date', $Date) }
     Invoke-Step 'run (price the slate, record model probabilities)' $run

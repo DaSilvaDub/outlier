@@ -487,8 +487,11 @@ def render_markdown(r: SlateResult) -> str:
     ):  # fmt: skip
         lines += part
     from outlier_nba.player_model import render_players
+    from outlier_nba.player_props import render_prop_board
 
     lines.extend(render_players(r.player_report))
+    if isinstance(r.player_report, dict):
+        lines.extend(render_prop_board(r.player_report.get("prop_board")))
     return "\n".join(lines) + "\n"
 
 
