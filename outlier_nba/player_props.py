@@ -170,6 +170,9 @@ def price_outlier_props(
                 ("UNDER", under_odds, p_under, mkt_p_under, imp_under * (1.0 - p_push), ev_under),
             ):
                 edge_pp = model_p - be_p
+                b = _american_to_profit(odds)
+                full_kelly = max(0.0, ev / b) if b > 0 else 0.0
+                qtr_kelly = round(min(0.50, math.floor(0.25 * full_kelly * 100.0 * 4.0) / 4.0), 2)
                 gates: list[str] = []
                 if not (MIN_ODDS <= odds <= MAX_ODDS):
                     gates.append("F4_ODDS")
@@ -203,6 +206,7 @@ def price_outlier_props(
                     "be_p": round(be_p, 4),
                     "edge_pp": round(edge_pp, 4),
                     "ev": round(ev, 4),
+                    "qtr_kelly": qtr_kelly,
                     "method": p_row.get("method", "logs"),
                     "ctg_views": f"{len(p_row.get('player_views') or [])}/15",
                     "status": ", ".join(p_row.get("status") or []) or "Unlisted",
