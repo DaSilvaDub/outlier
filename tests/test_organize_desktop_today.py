@@ -152,6 +152,24 @@ def test_corrupt_manifest_is_skipped_not_fatal(tmp_path):
     assert len(_runs(tmp_path)) == 2
 
 
+def test_unreadable_manifest_is_skipped_not_fatal(tmp_path, monkeypatch):
+    """OneDrive cloud-only placeholders raise [Errno 22] on read; that must not abort organizing."""
+    _seed_fresh(tmp_path)
+    first = org.archive_and_refresh_sport("NBA", today_root=tmp_path, disk_usage=_plenty)
+    bad = first.archive_dir / org.MANIFEST_NAME
+    real_read_text = Path.read_text
+
+    def flaky(self, *args, **kwargs):
+        if self == bad:
+            raise OSError(22, "Invalid argument")
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    result = org.archive_and_refresh_sport("NBA", today_root=tmp_path, disk_usage=_plenty)
+
+    assert result.status == "archived"
+
+
 def test_main_returns_nonzero_when_any_sport_fails(tmp_path, monkeypatch, capsys):
     _seed_fresh(tmp_path, "NBA")
 

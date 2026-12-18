@@ -123,7 +123,10 @@ def _latest_manifest(older_sport_dir: Path) -> Manifest | None:
         if manifest_path.is_file():
             try:
                 return json.loads(manifest_path.read_text(encoding="utf-8"))
-            except ValueError:  # truncated/corrupt manifest: treat that run as incomplete
+            except (ValueError, OSError):
+                # Truncated/corrupt manifest, or an unreadable OneDrive cloud-only placeholder
+                # ([Errno 22]): treat that run as incomplete so the newest readable one is used
+                # (worst case: one redundant archive) instead of aborting the whole organize.
                 continue
     return None
 
