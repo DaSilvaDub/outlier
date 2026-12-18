@@ -607,3 +607,47 @@ def test_backfill_wnba_pace_compression_ignores_the_run_clock():
         over_prob(event_starts_at="2026-08-20T23:00:00Z", as_of="2026-08-20T18:00:00Z"),
         abs=0.001,
     )
+
+
+def _wnba_p52_norm() -> dict:
+    """Two-book ladder whose devigged over probability is 0.52."""
+    over_books = [{"book": "DraftKings", "odds": 68}, {"book": "FanDuel", "odds": 68}]
+    under_books = [{"book": "DraftKings", "odds": 82}, {"book": "FanDuel", "odds": 82}]
+    return {
+        "WNBA": _game_norm(
+            [
+                _rec("m1", 160.5, "OVER", over_books),
+                _rec("m1", 160.5, "UNDER", under_books),
+            ]
+        )
+    }
+
+
+def _wnba_over_prob(**dates) -> float:
+    row = _opportunity_row(
+        sport="WNBA",
+        line=160.5,
+        selection="AAA @ BBB Total OVER 160.5",
+        **dates,
+    )
+    out = backfill_totals_probabilities([row], _wnba_p52_norm())
+    return float(out[0]["final_blended_prob"])
+
+
+def test_backfill_wnba_without_a_game_date_does_not_read_as_of_as_playoffs():
+    """as_of is the run clock. No game date means no playoff haircut."""
+    bare = _wnba_over_prob(as_of="2026-10-15T12:00:00Z")
+    regular = _wnba_over_prob(
+        event_starts_at="2026-08-20T23:00:00Z",
+        as_of="2026-10-15T12:00:00Z",
+    )
+    assert bare == pytest.approx(0.52, abs=0.001)
+    assert bare == pytest.approx(regular, abs=0.001)
+
+
+def test_backfill_wnba_august_game_date_with_october_as_of_is_not_playoffs():
+    """An August game_date must not take the haircut because as_of is October."""
+    august_game = _wnba_over_prob(game_date="2026-08-20", as_of="2026-10-15T12:00:00Z")
+    regular = _wnba_over_prob(event_starts_at="2026-08-20T23:00:00Z")
+    assert august_game == pytest.approx(0.52, abs=0.001)
+    assert august_game == pytest.approx(regular, abs=0.001)

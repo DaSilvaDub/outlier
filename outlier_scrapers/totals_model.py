@@ -252,11 +252,9 @@ def backfill_totals_probabilities(
 
         # Postgame Audit Rule: Finals Half-Court Pace Ceiling
         # In postseason play (September/October), apply a 5.5% compression to projected game totals.
-        # The first date the row actually carries decides. Testing every field for a
-        # September/October month instead would fall through to as_of (the run clock),
-        # so an August game repriced during an October run read as postseason.
+        # as_of is the run clock, not the game. With no game date there is no playoff window.
         is_playoffs = False
-        for date_key in ("_event_starts_at", "event_starts_at", "as_of"):
+        for date_key in ("_event_starts_at", "event_starts_at"):
             d_val = str(row.get(date_key) or "").strip()
             if len(d_val) >= 7:
                 is_playoffs = d_val[5:7] in ("09", "10")
