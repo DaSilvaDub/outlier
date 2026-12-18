@@ -1538,3 +1538,57 @@ def test_underdog_rush_attempt_over_quarantines_invalid_carry_share(share):
         assert gate["status"] == "MISSING"
         assert gate["evidence"]["underdog_rb_carry_share_gate"] == "QUARANTINED_MISSING_CARRY_SHARE"
         assert pick["verdict"] != VALIDATED
+
+
+@pytest.mark.parametrize(
+    "market",
+    [
+        "INT",
+        "INTERCEPTIONS_THROWN",
+        "PASSING_INTERCEPTIONS",
+        "ANYTIME_TD",
+        "LONG_RUSH",
+        "LONG_REC",
+        "LONG_PASS",
+        "FANTASY_SCORE",
+        "FANTASY_SCORE_SLP",
+        "FANTASY_SCORE_UD",
+        "FANTASY_SCORE_PP",
+    ],
+)
+@pytest.mark.parametrize("position", ["OVER", "UNDER"])
+def test_excluded_prop_markets_are_permanently_rejected(market, position):
+    prop = _prop(
+        position,
+        market=market,
+        line=0.5,
+        odds=110,
+        implied=47.62,
+        l5_hit_rate=1.0,
+        l10_hit_rate=1.0,
+        season_hit_rate=1.0,
+    )
+    payload = build_best_bets(_inputs(props=[prop]))
+    pick = _pick(payload, position)
+    assert pick["verdict"] == REJECTED
+    assert pick["stake_fraction"] == 0.0
+    assert pick["kelly_stake_fraction"] == 0.0
+    assert "market:EXCLUDED_MARKET" in pick["gaps"]
+
+
+def test_r_prop_07_shootout_rejects_high_rush_att_over():
+    prop = _prop("OVER", market="RUSH_ATT", line=20.5)
+    scripts = [{"event_id": "E1", "home_team": "DAL", "away_team": "PHI",
+                "home_spread": -2.5, "total": 51.0, "prop_signals": []}]
+    pick = _pick(build_best_bets(_inputs(props=[prop], scripts=scripts)), "OVER")
+    assert pick["pillars"]["opportunity"]["status"] == CONTRADICTS
+    assert pick["pillars"]["opportunity"]["evidence"]["shootout_rush_att_gate"] == "REJECTED_SHOOTOUT_HIGH_CARRY_LINE"
+    assert pick["verdict"] == REJECTED
+
+
+def test_board_exclusions_accept_only_eligible_market_codes():
+    from outlier_nfl.best_bets import excluded_prop_market
+
+    assert all(excluded_prop_market(m) for m in (" int ", "ANYTIME_TD", "FANTASY_SCORE_NEW", "LONG_REC"))
+    assert not excluded_prop_market("REC_YDS")
+    assert not excluded_prop_market("PASS_YDS")

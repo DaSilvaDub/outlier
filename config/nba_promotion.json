@@ -1,42 +1,43 @@
 {
-  "config_hash": "8895b4ad51d3daa0dc3a33317661e857a4aaf1f9b9363aba512597dccee4d1ed",
+  "config_hash": "496ccc6d3f2d7f534dcdbfa930b697c4ddb909f3a945ab972a5c192661d812a5",
   "families": {
     "team.ALT_SPREAD": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     },
     "team.ALT_TEAM_TOTAL": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     },
     "team.ALT_TOTAL": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     },
     "team.ML": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     },
     "team.SPREAD": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     },
     "team.TEAM_TOTAL": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     },
     "team.TOTAL": {
       "last_evidence": null,
-      "model_weight": 0.0,
-      "status": "shadow"
+      "model_weight": 0.175,
+      "status": "promoted"
     }
   },
+  "manual_override": true,
   "max_model_weight": 0.25,
   "schema": 1,
   "thresholds": {

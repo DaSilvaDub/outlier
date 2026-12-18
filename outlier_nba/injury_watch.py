@@ -91,7 +91,33 @@ def snapshot_injuries(master_data: Mapping[str, Any]) -> dict[tuple[str, str], s
     return out
 
 
-def player_projection_map(master_data: Mapping[str, Any]) -> dict[tuple[str, str], dict[str, float]]:
+def _row_proj_pts(row: Mapping[str, Any]) -> float | None:
+    """Projected points for one ``player_projections`` row, whatever shape it carries.
+
+    ``outlier_nba.player_model.project`` writes points under ``stats["PTS"]["mean"]``; the
+    flat ``pts_mean`` / ``pts`` spellings are older payloads. Reading only the flat ones left
+    every projection at 0.0, so the points leg of the materiality test never fired.
+    """
+    pts_val = row.get("pts_mean")
+    if pts_val is None and isinstance(row.get("pts"), Sequence):
+        pts_val = row["pts"][0]
+    if pts_val is None:
+        stats = row.get("stats")
+        if isinstance(stats, Mapping):
+            pts = stats.get("PTS")
+            if isinstance(pts, Mapping):
+                pts_val = pts.get("mean")
+            elif pts is not None:
+                pts_val = pts
+    try:
+        return float(pts_val) if pts_val is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def player_projection_map(
+    master_data: Mapping[str, Any],
+) -> dict[tuple[str, str], dict[str, float]]:
     """Map ``(team, name_key)`` -> projected minutes/points from ``player_projections``."""
     out: dict[tuple[str, str], dict[str, float]] = {}
     pp = master_data.get("player_projections") or {}
@@ -100,9 +126,10 @@ def player_projection_map(master_data: Mapping[str, Any]) -> dict[tuple[str, str
         player = str(row.get("player") or "").strip()
         if not (team and player):
             continue
+        pts_val = _row_proj_pts(row)
         out[(team, name_key(player))] = {
             "min": float(row.get("minutes") or 0.0),
-            "pts": float(row["stats"]["PTS"]["mean"]),
+            "pts": float(pts_val or 0.0),
         }
     return out
 

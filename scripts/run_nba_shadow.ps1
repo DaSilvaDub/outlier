@@ -117,9 +117,21 @@ if ($Mode -eq "capture") {
 }
 elseif ($Mode -eq "settle") {
     $python = (Get-Command python -ErrorAction Stop).Source
+    # Last few days into the store the audits read. backfill --stage all walks the
+    # whole season into data/NBA/store, which they do not.
+    $store = Join-Path $dataDir 'store\nba_games.sqlite3'
+    $cache = Join-Path $dataDir 'cache\espn_cache'
+    $reports = Join-Path $dataDir 'reports'
     foreach ($step in @(
-        @{ Name = "backfill"; Args = @("-m", "outlier_nba.cli", "backfill", "--stage", "all", "--seasons", "2026-27:2026-27") },
-        @{ Name = "bet-card-audit"; Args = @("scripts\audit_nba_bet_card.py") }
+        @{ Name = "ratings"; Args = @(
+            "-m", "outlier_nba.cli", "ratings",
+            "--store", $store, "--cache-dir", $cache,
+            "--out-dir", (Join-Path $dataDir 'model')
+        ) },
+        @{ Name = "bet-card-audit"; Args = @(
+            "scripts\audit_nba_bet_card.py",
+            "--store", $store, "--reports-dir", $reports, "--out-dir", $reports
+        ) }
     )) {
         try {
             Set-Location -LiteralPath $repoRoot

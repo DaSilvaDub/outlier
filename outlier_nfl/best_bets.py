@@ -135,6 +135,15 @@ REC_MARKETS = frozenset(
 )
 SCRIMMAGE_MARKETS = frozenset({"RUSH_REC_YDS"})
 TD_MARKETS = frozenset({"ANYTIME_TD", "FIRST_TD", "LAST_TD", "RUSH_TD", "REC_TD"})
+EXCLUDED_PROP_MARKETS = frozenset({
+    "INT",
+    "INTERCEPTIONS_THROWN",
+    "PASSING_INTERCEPTIONS",
+    "ANYTIME_TD",
+    "LONG_RUSH",
+    "LONG_REC",
+    "LONG_PASS",
+})
 # Continuous yardage markets have right-skewed truncation risk on OVERs (Upgrade B).
 CONTINUOUS_YARDAGE_MARKETS = frozenset({"REC_YDS", "PASS_YDS", "RUSH_YDS", "RUSH_REC_YDS", "PASS_RUSH_YDS"})
 # Negative-EPA pass events: higher opp pass_epa_per_play allowed means FEWER ints/sacks.
@@ -857,6 +866,25 @@ def _opportunity(prop: Mapping[str, Any], src: _Sources, team: str | None) -> Pi
                     f"R-PROP-02: underdog RB (+{team_spread:.1f}) RUSH_ATT OVER requires "
                     f">= {UNDERDOG_RB_ATT_MIN_CARRY_SHARE:.0%} carry share (actual {c_norm:.1%})"
                 )
+
+    # R-PROP-07: Tight-spread shootout high-carry RUSH_ATT OVER guard.
+    if market == "RUSH_ATT" and position == "OVER":
+        line_val = _f(prop.get("line"))
+        team_spread, game_total, _ = _team_spread_and_script(src, prop.get("event_id"), team)
+        if (
+            line_val is not None
+            and line_val >= 18.5
+            and game_total is not None
+            and game_total >= 50.0
+            and team_spread is not None
+            and abs(team_spread) <= 3.5
+        ):
+            pillar.status = CONTRADICTS
+            pillar.evidence["shootout_rush_att_gate"] = "REJECTED_SHOOTOUT_HIGH_CARRY_LINE"
+            pillar.notes.append(
+                f"R-PROP-07: tight-spread shootout (total {game_total:.1f}, spread {team_spread:+.1f}) "
+                f"contradicts RUSH_ATT OVER {line_val:.1f} (>= 18.5); prefer RUSH_YDS"
+            )
 
     # Depth-chart & low-volume backup role gate on OVER props:
     # Prevent demoted/backup players (e.g., TE2 Cole Kmet at 1.75 targets/g behind TE1 Colston Loveland,
@@ -1760,6 +1788,11 @@ def apply_publication_checks(
         pick["gaps"].append(reason)
 
 
+def excluded_prop_market(market: str) -> bool:
+    code = market.strip().upper()
+    return code in EXCLUDED_PROP_MARKETS or code.startswith("FANTASY_SCORE")
+
+
 def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
     """Trace and rank every candidate; returns the ``nfl_best_bets`` payload."""
     src = _Sources(inputs)
@@ -1824,6 +1857,17 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
                         pick.setdefault("gaps", []).append("market:HEAVY_FAVORITE_SPREAD_EXCLUDED")
             except (ValueError, TypeError):
                 pass
+
+    # Permanent market exclusion: INT (OVER/UNDER), ANYTIME_TD, LONG_RUSH/REC/PASS,
+    # and FANTASY_SCORE* props are excluded from VALIDATED and PROVISIONAL boards.
+    for pick in picks:
+        market = str(pick.get("market") or "").upper()
+        if excluded_prop_market(market):
+            pick["verdict"] = REJECTED
+            pick["stake_fraction"] = 0.0
+            pick["kelly_stake_fraction"] = 0.0
+            if "market:EXCLUDED_MARKET" not in pick.get("gaps", []):
+                pick.setdefault("gaps", []).append("market:EXCLUDED_MARKET")
 
     apply_publication_checks(picks, inputs)
     picks.sort(key=_rank_key)

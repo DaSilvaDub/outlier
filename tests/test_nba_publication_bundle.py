@@ -58,6 +58,37 @@ def test_companions_require_exact_authorized_contract(card, tmp_path):
     bundle.verify(dst, slate)
 
 
+def test_empty_companion_keeps_the_pack_status(tmp_path):
+    """An empty companion keeps the pack status; actionable rows stay 0."""
+    slate = "2026-11-23"
+    pack = tmp_path / "nba_only.csv"
+    write_csv(pack, [])
+    digest = bundle.digest(pack)
+
+    def publish(status_name, dest_name):
+        pack.with_suffix(".status.json").write_text(
+            json.dumps(
+                {
+                    "slate_date": slate,
+                    "row_count": 0,
+                    "actionable_rows": 0,
+                    "status": status_name,
+                    "csv_sha256": digest,
+                }
+            )
+        )
+        dest = tmp_path / dest_name
+        assert bundle.sanitize(None, dest, pack, slate) == 0
+        status = json.loads(dest.with_suffix(".status.json").read_text())
+        assert status["status"] == status_name
+        assert status["row_count"] == status["actionable_rows"] == 0
+        assert bundle.read_rows(dest)[1] == []
+        bundle.verify(dest, slate)
+
+    publish("awaiting_availability", "nba_prop_edges.csv")
+    publish("awaiting_odds", "nba_graded_plays.csv")
+
+
 def test_empty_current_result_replaces_old_destination(card, tmp_path):
     _, pack, slate = card
     write_csv(pack, [])

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import importlib.util
 import sys
 import types
@@ -66,3 +68,66 @@ def test_a_scoreboard_outage_is_not_mistaken_for_an_off_day(audit_module):
     with pytest.raises(KeyError):
         audit_module.audit("2026-12-09", (Path("d"), Path("g")), feed=lambda path: {})
     assert audit_module.verify_calls == []
+
+
+def test_a_pickem_fair_home_spread_is_scored(audit_module, tmp_path):
+    """0.0 is a real pick'em. A truthy check drops it and leaves the winner unscored."""
+    day = "2026-12-13"
+    source = tmp_path / "snap"
+    source.mkdir()
+    master = b"<!-- scheduled-nba-research-baseline -->\n**NO BET / 0.00u.**\n"
+    matchup = (
+        b"<!-- scheduled-nba-research-baseline -->\n"
+        b"**NO BET.**\n"
+        b"- Projected total: 220.0\n"
+        b"- Fair home spread: 0.0\n"
+        b"- Projected possessions: 98.5\n"
+    )
+    names = {
+        f"{day}_master_daily_report.md": master,
+        f"{day}_LAL_at_BOS_master.md": matchup,
+    }
+    for name, data in names.items():
+        (source / name).write_bytes(data)
+    receipt = {
+        "snapshot_paths": [str(source)],
+        "sha256": {name: hashlib.sha256(data).hexdigest() for name, data in names.items()},
+    }
+    audit_module.verify_delivery = lambda _day, _roots: receipt
+
+    def feed(path):
+        teams = [
+            {"homeAway": "away", "team": {"abbreviation": "LAL", "id": "13"}, "score": "100"},
+            {"homeAway": "home", "team": {"abbreviation": "BOS", "id": "2"}, "score": "110"},
+        ]
+        if path.startswith("scoreboard"):
+            return {
+                "events": [
+                    {
+                        "id": "401",
+                        "competitions": [
+                            {"competitors": teams, "status": {"type": {"completed": True}}}
+                        ],
+                    }
+                ]
+            }
+        return {
+            "header": {
+                "competitions": [
+                    {
+                        "id": "401",
+                        "competitors": teams,
+                        "status": {"type": {"completed": True}},
+                    }
+                ]
+            }
+        }
+
+    out = tmp_path / "out"
+    assert audit_module.audit(day, (out,), feed=feed) == 1
+    csvs = list(out.rglob("projection_errors.csv"))
+    assert len(csvs) == 1
+    rows = list(csv.DictReader(csvs[0].open(encoding="utf-8")))
+    assert rows[0]["fair_home_spread"] == "0.0"
+    # 0.0 does not pick home, and home won, so the direction call is wrong — but it is scored.
+    assert rows[0]["winner_correct"] == "False"
