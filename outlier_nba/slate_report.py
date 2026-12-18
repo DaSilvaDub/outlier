@@ -3,8 +3,7 @@
 A thin layer over the team model (``team_run``), the pricing helpers and the shared-core
 sizing. Everything is **SHADOW / UNPROMOTED**: the repo's own backtest found this model
 worse than the closing market, so each model-only edge is shown beside a market-anchored one
-and the verdict is allowed to be "pass". The report prices a single book per matchup from Outlier or ESPN and retains the
-capture provenance. These research prices do not establish sportsbook-side freshness.
+and the verdict is allowed to be "pass". These research prices do not establish sportsbook-side freshness.
 
 Gates (a candidate must clear all; ``fails`` lists every one it misses):
 F1 pre-tip · F2 fresh results (``compute_team_state``) · F3 teams resolved and venue known ·
@@ -630,8 +629,7 @@ def run_stamp(result: SlateResult) -> str:
 def write_outputs(result: SlateResult, out_dir: Path) -> tuple[Path, Path]:
     """Write ``NBA_Master_Report_<day>_<HHMMET>.md`` and ``nba_master_<day>_<HHMMET>.json``.
 
-    The lines are untimestamped, so each run's files are the only record of what was quoted;
-    a later run must not replace them.
+    Each run's files are the only record of what was quoted; a later run must not replace them.
     """
     from outlier_nba.slate_render import render_markdown
 
