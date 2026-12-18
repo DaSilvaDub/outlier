@@ -132,10 +132,13 @@ def run_summary_blowout(args: argparse.Namespace) -> int:
         games = ctg_summary.games_asof(conn, datetime.now(UTC))
     finally:
         conn.close()
-    result = blowout_calibration.report(games, null_as_zero=not args.drop_null_garbage)
+    if args.null_audit:
+        result = blowout_calibration.null_audit(games)
+    else:
+        result = blowout_calibration.report(games, null_as_zero=not args.drop_null_garbage)
     if args.out:
         args.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
-        _emit(out=str(args.out), verdict=result["gate"]["verdict"])
+        _emit(out=str(args.out), verdict=result.get("gate", {}).get("verdict"))
     else:
         _emit(**result)
     return EXIT_OK

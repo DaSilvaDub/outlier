@@ -21,6 +21,9 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 import shutil
 import sys
@@ -126,10 +129,16 @@ def _write_jsonl(path: Path, records: Sequence[Mapping[str, Any]], retries: int 
     path.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(retries):
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                             delete=False) as f:
+                temporary = Path(f.name)
                 for rec in records:
                     json.dump(dict(rec), f, ensure_ascii=False)
                     f.write("\n")
+            try:
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
             return True
         except OSError:
             if attempt + 1 == retries:
@@ -138,7 +147,60 @@ def _write_jsonl(path: Path, records: Sequence[Mapping[str, Any]], retries: int 
     return False
 
 
+@contextmanager
+def registry_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(path.suffix + ".lock").open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def record_export_receipt(*, source: Path, destination: Path, sport: str,
+                          slate_date: str, producer: str, log_path: Path) -> None:
+    """Record verified publication bytes without rewriting historical analyses."""
+    sha256 = compute_sha256(source)
+    if not sha256 or sha256 != compute_sha256(destination):
+        raise OSError(f"Published report differs from source: {destination}")
+    path = str(destination.absolute())
+    identity = hashlib.sha256(f"{path.casefold()}|{sha256}".encode()).hexdigest()
+    entry = {
+        "log_id": f"publication_{identity}",
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "slate_date": slate_date, "sport": normalize_sport(sport),
+        "repo": producer, "run_type": "publication", "report_kind": "export_receipt",
+        "report_path": str(source.absolute()), "desktop_export_path": path,
+        "source_abspath": str(source.absolute()), "sha256": sha256,
+        "producer": producer, "picks_count": 0, "picks_summary": [],
+    }
+    with registry_lock(log_path):
+        existing = _try_read_jsonl(log_path)
+        if existing is None:
+            raise OSError(f"Unreadable audit registry: {log_path}")
+        if any(row.get("log_id") == entry["log_id"] for row in existing):
+            return
+        if not _write_jsonl(log_path, [*existing, entry]):
+            raise OSError(f"Could not register publication: {destination}")
+
+
 def upsert_audit_log_entry(log_path: Path, entry: Mapping[str, Any]) -> bool:
+    with registry_lock(log_path):
+        return _upsert_audit_log_entry(log_path, entry)
+
+
+def _upsert_audit_log_entry(log_path: Path, entry: Mapping[str, Any]) -> bool:
     """Upsert an analysis report audit log entry by (slate_date, sport, report_kind, matchup, report_filename)."""
     existing = _try_read_jsonl(log_path)
     if existing is None:
@@ -232,7 +294,10 @@ def log_report_generation(
     drive_dst = drive_reports_dir / filename
 
     if export_to_fresh_data and src_path.exists():
-        safe_copy(src_path, desktop_dst)
+        if not safe_copy(src_path, desktop_dst):
+            raise OSError(f"Could not export {src_path} to {desktop_dst}")
+        if compute_sha256(src_path) != compute_sha256(desktop_dst):
+            raise OSError(f"Desktop report differs from source: {desktop_dst}")
         if DRIVE_TODAY_ROOT.exists():
             safe_copy(src_path, drive_dst)
             # Derived from DRIVE_TODAY_ROOT (``G:\My Drive\today``) so it follows the same
@@ -273,7 +338,8 @@ def log_report_generation(
     }
 
     for log_target in get_audit_log_targets(canon_sport, repo_root=repo_root):
-        upsert_audit_log_entry(log_target, entry)
+        if not upsert_audit_log_entry(log_target, entry):
+            raise OSError(f"Could not register report in {log_target}")
 
     return entry
 
@@ -651,6 +717,7 @@ def audit_logged_reports_for_date(
         r
         for r in records
         if str(r.get("slate_date")) == slate_date
+        and r.get("report_kind") != "export_receipt"
         and (target_sport is None or normalize_sport(str(r.get("sport") or "")) == target_sport)
     ]
 

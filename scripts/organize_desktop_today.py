@@ -123,7 +123,10 @@ def _latest_manifest(older_sport_dir: Path) -> Manifest | None:
         if manifest_path.is_file():
             try:
                 return json.loads(manifest_path.read_text(encoding="utf-8"))
-            except ValueError:  # truncated/corrupt manifest: treat that run as incomplete
+            except (ValueError, OSError):
+                # Truncated/corrupt manifest, or an unreadable OneDrive cloud-only placeholder
+                # ([Errno 22]): treat that run as incomplete so the newest readable one is used
+                # (worst case: one redundant archive) instead of aborting the whole organize.
                 continue
     return None
 
@@ -415,7 +418,19 @@ def populate_sport_deliverables(
     for root in roots:
         fresh = root / "Fresh_Data" / sp
         for src, subdir in sources:
-            safe_copy(src, fresh / subdir / src.name)
+            destination = fresh / subdir / src.name
+            safe_copy(src, destination)
+            if subdir == "04_Reports" and root.resolve() in {
+                DESKTOP_TODAY.resolve(), (Path.home() / "Desktop" / "Today").resolve()
+            }:
+                from scripts.analysis_audit_logger import CENTRAL_AUDIT_LOG, record_export_receipt
+                date = re.match(r"\d{4}-\d{2}-\d{2}", src.name)
+                record_export_receipt(
+                    source=src, destination=destination, sport=sp,
+                    slate_date=date.group() if date else slate_date,
+                    producer="organize_desktop_today.py",
+                    log_path=CENTRAL_AUDIT_LOG,
+                )
             copied += 1
         if sp == "NBA":
             for src, subdir in sources:
@@ -445,7 +460,11 @@ def populate_sport_deliverables(
 
 
 def resolve_staging_roots(
-    today_root: Path, *, skip_drive: bool, repo_root: Path = REPO_ROOT
+    today_root: Path,
+    *,
+    skip_drive: bool,
+    repo_root: Path = REPO_ROOT,
+    drive_today_override: Path | None = None,
 ) -> tuple[list[Path], bool]:
     """Local root always; Drive only when requested, mounted, and no publication hold is active.
 
@@ -455,8 +474,8 @@ def resolve_staging_roots(
     roots = [today_root]
     if skip_drive:
         return roots, False
-    drive_today = get_drive_today()
-    if drive_today is None:
+    drive_today = drive_today_override if drive_today_override is not None else get_drive_today()
+    if drive_today is None or not drive_today.parent.exists():
         return roots, False
     try:
         held = publication_hold_active(repo_root)
@@ -526,6 +545,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Stage Fresh_Data locally only; never write to Google Drive",
     )
     parser.add_argument(
+        "--drive-today",
+        type=Path,
+        default=None,
+        help="Override Google Drive Today root directory",
+    )
+    parser.add_argument(
         "--nba-local-fallback",
         action="store_true",
         help="Stage NBA under the local Desktop when the synced Desktop is unavailable",
@@ -579,7 +604,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 copied = populate_sport_deliverables(sp, slate_date, [today_root])
             if stage:
-                roots, held = resolve_staging_roots(today_root, skip_drive=args.skip_drive)
+                roots, held = resolve_staging_roots(
+                    today_root, skip_drive=args.skip_drive, drive_today_override=args.drive_today
+                )
                 drive_held = drive_held or held
                 if roots[1:]:
                     copied += populate_sport_deliverables(sp, slate_date, roots[1:])
