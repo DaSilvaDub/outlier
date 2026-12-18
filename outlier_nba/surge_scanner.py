@@ -110,7 +110,8 @@ def _index_outlier_props(outlier_props: Any) -> dict[tuple[str, str], dict[str, 
     for item in items:
         if isinstance(item, Mapping):
             # Raw Outlier playerProps item shape
-            player_obj = item.get("player") if isinstance(item.get("player"), Mapping) else {}
+            raw_player = item.get("player")
+            player_obj = raw_player if isinstance(raw_player, Mapping) else {}
             player_name = (
                 player_obj.get("name")
                 or item.get("playerName")
@@ -126,7 +127,8 @@ def _index_outlier_props(outlier_props: Any) -> dict[tuple[str, str], dict[str, 
             line = _coerce_float(item.get("line") or item.get("point"))
             if not player_name or not market or line is None:
                 continue
-            stats = item.get("stats") if isinstance(item.get("stats"), Mapping) else {}
+            raw_stats = item.get("stats")
+            stats = raw_stats if isinstance(raw_stats, Mapping) else {}
             quotes = item.get("books") or item.get("quotes") or ()
             best_book, best_odds = None, None
             if isinstance(quotes, Mapping):
