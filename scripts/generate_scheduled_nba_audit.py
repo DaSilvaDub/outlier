@@ -123,7 +123,7 @@ def audit(day, roots, feed=fetch):
                            estimated_home_eff=round(100 * home_score / possessions, 2))
             if row["projected_total"] is not None:
                 row["total_error"] = round(total - row["projected_total"], 2)
-            if row["fair_home_spread"]:
+            if row["fair_home_spread"] is not None:
                 row["winner_correct"] = (row["fair_home_spread"] < 0) == (margin > 0)
             raw[f"final_{event['id']}.json"] = json.dumps(box).encode()
         games.append(row)

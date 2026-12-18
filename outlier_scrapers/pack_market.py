@@ -14,26 +14,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
-from outlier_scrapers.registry import classify_foreign_market
+from outlier_scrapers.registry import classify_foreign_market, get_sport_config, normalize_market
 
 _SLATE_DATE_RE = re.compile(r"(20\d{2}-\d{2}-\d{2})")
 
 NO_PUSH_MARKETS = {"MONEYLINE", "ML", "ML_3WAY", "MONEYLINE_3WAY"}
 
-# House rule: HR prop markets are excluded from
-# packs entirely (low hit-rate longshot markets). Covers both the normalized
-# short codes (registry.py) and the raw proposition tokens.
+# Canonical MLB codes. A label is banned when it resolves to one of these, so
+# the ban does not depend on the pitcher-SO generation whitelist. Pitcher-walk
+# spellings have no alias and stay as compact tokens.
 EXCLUDED_MARKETS = {
     "HR",
-    "HOME_RUNS",
-    # Separator-free form: ``is_excluded_market`` strips separators from the token it
-    # is given, so this is the entry that catches the singular "Home Run" label.
-    "HOMERUN",
-    "WALKS_ALLOWED",
-    "WALKSALLOWED",
-    "PITCHER_WALKS",
-    "PITCHING_WALKS",
-    "WALKS ALLOWED",
+    "HRR",
+    "BB",
+    "BBA",
+    "PITCHERWALKS",
+    "PITCHINGWALKS",
 }
 
 # House rule: plus-money longshots (e.g. a Hits Over at +181) are hard-filtered
@@ -158,17 +154,13 @@ def match_ev_records(
 
 
 def is_excluded_market(market_token: str | None, market_type: str | None) -> bool:
+    mlb = get_sport_config("MLB")
     for tok in (market_token, market_type):
         if not tok:
             continue
-        upper_tok = str(tok).strip().upper()
-        norm_tok = upper_tok.replace(" ", "_").replace("-", "_")
-        clean_tok = norm_tok.replace("_", "")
-        if (
-            upper_tok in EXCLUDED_MARKETS
-            or norm_tok in EXCLUDED_MARKETS
-            or clean_tok in EXCLUDED_MARKETS
-        ):
+        code = normalize_market(mlb, tok)
+        clean = "".join(ch for ch in str(tok).upper() if ch.isalnum())
+        if (code or clean) in EXCLUDED_MARKETS:
             return True
     return False
 

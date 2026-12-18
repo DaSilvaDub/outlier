@@ -621,6 +621,19 @@ def test_high_variance_market_3pm(tmp_path):
     only_code(result, "high_variance_market")
 
 
+@pytest.mark.parametrize("label", ["3PTS", "Three Pointers"])
+def test_wnba_three_point_label_is_high_variance(tmp_path, label):
+    """The ban list is raw spellings; the row label is the canonical 3PTS code."""
+    index = build_index(
+        tmp_path,
+        candidates=[
+            candidate_row(sport="WNBA", market_type="PLAYER_PROP", market_label=label)
+        ],
+    )
+    result = gate(parse_verdict(index), index)
+    only_code(result, "high_variance_market")
+
+
 def test_tb_is_now_generation_prohibited(tmp_path):
     index = build_index(tmp_path, candidates=[candidate_row(market_label="TB")])
     result = gate(parse_verdict(index), index)
