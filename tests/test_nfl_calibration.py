@@ -303,8 +303,8 @@ def test_consensus_never_selects_an_unpriced_line():
 
     assert (87.5, "OVER") not in targets
     assert (87.5, "UNDER") not in targets
-    # No balanced line exists, so selection falls back to the most-quoted line.
-    assert targets == {(110.5, "OVER"), (110.5, "UNDER")}
+    # +450/-800 is outside -220..+180, so the most-quoted line is not consensus.
+    assert targets == set()
 
 
 def test_consensus_is_empty_when_the_whole_market_is_unpriced():
@@ -319,6 +319,25 @@ def test_consensus_is_empty_when_the_whole_market_is_unpriced():
     # Touchdown markets take a separate path and must behave the same way.
     off_board_td = [_make_prop("Josh Allen", "ANYTIME_TD", 0.5, "OVER", best_odds=None, books_count=0)]
     assert identify_consensus_lines_for_group(off_board_td) == set()
+
+
+def test_consensus_is_empty_when_no_pair_is_inside_the_juice_band():
+    """Book count must not crown a ladder when every pair is outside -220..+180.
+
+    60.5 at -225/+190 (5 books) is just outside the band. 40.5 at +750/-1200
+    (12 books) is an alternate. Neither is a two-way consensus line, so
+    best_bets.is_candidate stays false on both.
+    """
+    main_over = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 60.5, "OVER", best_odds=-225, books_count=5)
+    main_under = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 60.5, "UNDER", best_odds=190, books_count=5)
+    alt_over = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 40.5, "OVER", best_odds=750, books_count=12)
+    alt_under = _make_prop("Jahmyr Gibbs", "RUSH_YDS", 40.5, "UNDER", best_odds=-1200, books_count=12)
+
+    group = [main_over, main_under, alt_over, alt_under]
+    assert identify_consensus_lines_for_group(group) == set()
+
+    annotated = select_consensus_player_props(group)
+    assert all(p.is_consensus_line is False for p in annotated)
 
 
 def test_generator_load_data_reads_pipeline_output(tmp_path):
