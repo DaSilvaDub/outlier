@@ -106,9 +106,9 @@ def test_slate_player_report_keeps_projections_when_prop_pricing_fails(monkeypat
     from outlier_nba import cli, player_model, player_props
 
     projections = {"status": "shadow", "rows": [{"player": "Deni Avdija"}]}
-    monkeypatch.setattr(player_model, "build_player_report", lambda *_: projections)
+    monkeypatch.setattr(player_model, "build_player_report", lambda *_, outlier_props: projections)
 
-    def boom(*_):
+    def boom(*_, **kwargs):
         raise ZeroDivisionError("bad quote")
 
     monkeypatch.setattr(player_props, "price_outlier_props", boom)
@@ -123,7 +123,7 @@ def test_slate_player_report_keeps_projections_when_prop_pricing_fails(monkeypat
 def test_slate_player_report_reports_projection_failure(monkeypatch, capsys):
     from outlier_nba import cli, player_model
 
-    def boom(*_):
+    def boom(*_, **kwargs):
         raise RuntimeError("no logs")
 
     monkeypatch.setattr(player_model, "build_player_report", boom)

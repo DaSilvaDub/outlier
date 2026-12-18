@@ -349,7 +349,7 @@ def _slate_player_report(result, cache_dir, price_audit: dict) -> dict:
     from outlier_nba.player_props import price_outlier_props
 
     try:
-        players = build_player_report(result, cache_dir)
+        players = build_player_report(result, cache_dir, outlier_props=price_audit)
     except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
         print(f"Player projections unavailable: {exc}", file=sys.stderr)
         return {"status": "unavailable", "rows": [], "error": type(exc).__name__}

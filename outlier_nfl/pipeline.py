@@ -45,7 +45,9 @@ from outlier_nfl.usage import (
     fetch_player_weeks,
     games_played_index,
     load_usage,
+    scan_usage_surges,
     usage_signals,
+    usage_surge_signals,
 )
 from outlier_nfl.weather import apply_weather, load_slate_weather
 from outlier_nfl.matchup import (
@@ -595,8 +597,12 @@ class NflPipeline:
                 for script in matchup_scripts:
                     event_by_team[script.home_team] = script.event_id
                     event_by_team[script.away_team] = script.event_id
-                usage = usage_signals(profiles, tape.team_lists("inactive"), event_by_team)
-                matchup_scripts = append_signals(matchup_scripts, usage)
+                inactives = tape.team_lists("inactive")
+                usage = usage_signals(profiles, inactives, event_by_team)
+                surges = scan_usage_surges(profiles, event_by_team, all_player_props, inactives)
+                surge_sigs = usage_surge_signals(profiles, inactives, event_by_team, all_player_props)
+                all_usage_signals = usage + surge_sigs
+                matchup_scripts = append_signals(matchup_scripts, all_usage_signals)
                 usage_players = [
                     p.to_dict() for p in profiles.values() if p.team in event_by_team
                 ]
@@ -607,11 +613,15 @@ class NflPipeline:
                         "window": window,
                         "updated_at": now_utc,
                         "players": usage_players,
-                        "signals": [asdict(sig) for sig in usage],
+                        "signals": [asdict(sig) for sig in all_usage_signals],
+                        "usage_surges": surges,
                     },
                     latest=False,
                 )
-                logger.info("Usage: %d profiles, %d signals", len(profiles), len(usage))
+                logger.info(
+                    "Usage: %d profiles, %d signals, %d L3 surges",
+                    len(profiles), len(all_usage_signals), len(surges),
+                )
                 # Gate nflverse_games_played (on by default since 2026-11-29) reads this
                 # index, so a failure here does not stop the run but does send the card back
                 # to the assumed 17-game window; audit.games_played_shadow.loaded says which.
