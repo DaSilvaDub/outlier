@@ -255,9 +255,11 @@ def build_ultimate_alt_board(
             estimated = conservative = edge_pct = ev_pct = None
         else:
             estimated, conservative = estimate
-            edge_pct = 100.0 * (conservative - implied)
+            # Same unit as pack edge_pct (a fraction). The 1.5-point gate stays
+            # on MIN_EDGE_PCT; 5 dp keeps the old 0.001-point resolution.
+            edge_pct = conservative - implied
             ev_pct = 100.0 * (conservative * decimal - 1.0)
-            if edge_pct < MIN_EDGE_PCT:
+            if edge_pct * 100.0 < MIN_EDGE_PCT:
                 reasons.append("CONSERVATIVE_EDGE_BELOW_1_5")
             if ev_pct < MIN_LEG_EV_PCT:
                 reasons.append("CONSERVATIVE_EV_BELOW_1_5")
@@ -274,7 +276,7 @@ def build_ultimate_alt_board(
             {
                 "estimated_prob": round(estimated, 6) if estimated is not None else "",
                 "conservative_prob": round(conservative, 6) if conservative is not None else "",
-                "edge_pct": round(edge_pct, 3) if edge_pct is not None else "",
+                "edge_pct": round(edge_pct, 5) if edge_pct is not None else "",
                 "ev_pct": round(ev_pct, 3) if ev_pct is not None else "",
                 "confidence_score": round(confidence, 3),
                 "shadow_status": "QUALIFIED" if qualified else "REJECTED",

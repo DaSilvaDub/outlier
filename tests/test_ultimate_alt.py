@@ -1,7 +1,12 @@
+import pytest
+
+from outlier_scrapers.feedback_reporting import _edge_bucket
+from outlier_scrapers.portfolio import PortfolioPolicy, allocate_portfolio_risk
 from outlier_scrapers.ultimate_alt import (
     build_ultimate_alt_board,
     build_ultimate_alt_parlays,
 )
+from outlier_scrapers.ultimate_alt_report import analyze_report, render_report
 
 
 def _spread(**overrides):
@@ -166,3 +171,73 @@ def test_board_keeps_only_best_leg_per_event_before_parlay_building():
     assert sum(row["shadow_status"] == "QUALIFIED" for row in board) == 1
     rejected = next(row for row in board if row["shadow_status"] == "REJECTED")
     assert rejected["rejection_reasons"] == "EVENT_EXPOSURE_CAP"
+
+
+def _capped_row(wager_id, edge, *, event, player, team):
+    return {
+        "stable_wager_id": wager_id,
+        "units": 1.0,
+        "pre_cap_units": 1.0,
+        "edge_pct": edge,
+        "event_id": event,
+        "player_id": player,
+        "team": team,
+        "market_type": "GAMELINE",
+        "book": "Book",
+        "actionable": "true",
+        "board": "A",
+        "market_id": f"m-{wager_id}",
+        "outcome_id": f"o-{wager_id}",
+    }
+
+
+def test_shadow_edge_fraction_loses_a_binding_cap_to_a_larger_live_edge():
+    """ultimate_alt edge_pct is the probability gap as a fraction.
+
+    A percent-point value such as 2.0 shares the ledger edge column and the
+    shadow allocator sort with pack EV fractions. That value buckets as 10%+
+    and, under a 1.0 cap with a 0.1 increment, takes the leftover tenth from
+    three 1.0-unit rows.
+    """
+    board = build_ultimate_alt_board(spread_rows=[_spread()], total_rows=[], player_rows=[])
+    row = board[0]
+    assert row["shadow_status"] == "QUALIFIED"
+    gap = float(row["conservative_prob"]) - float(row["implied_prob"])
+    assert 0.0 < gap < 0.10
+    assert row["edge_pct"] == pytest.approx(gap, abs=1e-4)
+    assert _edge_bucket(row["edge_pct"]) == _edge_bucket(gap)
+    assert _edge_bucket(gap * 100.0) == "10%+"
+
+    policy = PortfolioPolicy(
+        stake_increment=0.1,
+        max_wager_units=3.0,
+        max_daily_units=1.0,
+        max_event_units=10.0,
+        max_player_units=10.0,
+        max_team_units=10.0,
+        max_market_type_units=10.0,
+        max_correlated_cluster_units=10.0,
+        max_book_units=10.0,
+    )
+    allocated = allocate_portfolio_risk(
+        [
+            _capped_row("live-high", gap + 0.01, event="e-high", player="p-high", team="t-high"),
+            _capped_row("alt", row["edge_pct"], event="e-alt", player="p-alt", team="t-alt"),
+            _capped_row("live-low", gap / 2.0, event="e-low", player="p-low", team="t-low"),
+        ],
+        policy,
+    )
+    assert allocated.allocated_units["alt"] == 0.3
+    assert allocated.allocated_units["live-high"] == 0.4
+    assert allocated.allocated_units["live-low"] == 0.3
+
+    published = dict(row)
+    published["stable_wager_id"] = "alt-stable"
+    published["portfolio_shadow_units"] = allocated.allocated_units["alt"]
+    report = render_report(
+        analyze_report([published], []),
+        pack_date="2099-08-08",
+    )
+    shown = f"{gap * 100.0:.3f}"
+    assert f"Edge: {shown}%" in report
+    assert f"Edge: {row['edge_pct']}%" not in report

@@ -33,7 +33,7 @@ def _leg(**overrides: str) -> dict[str, str]:
             "book": "DraftKings",
             "implied_prob": "0.52381",
             "conservative_prob": "0.700218",
-            "edge_pct": "17.641",
+            "edge_pct": "0.17641",
             "ev_pct": "33.679",
             "shadow_status": "QUALIFIED",
             "portfolio_shadow_units": "0.5",
@@ -88,7 +88,7 @@ def _happy_rows() -> list[dict[str, str]]:
             market_id="market-2",
             outcome_id="outcome-2",
             line="-1",
-            edge_pct="4.061",
+            edge_pct="0.04061",
             ev_pct="7.719",
             stable_wager_id="stable-2",
         ),
@@ -100,7 +100,7 @@ def _happy_rows() -> list[dict[str, str]]:
             market_id="market-3",
             outcome_id="outcome-3",
             line="8.5",
-            edge_pct="8.454",
+            edge_pct="0.08454",
             ev_pct="15.806",
             stable_wager_id="stable-3",
         ),
@@ -131,6 +131,9 @@ def test_report_selects_highest_ev_valid_supplied_parlay_and_stays_shadow_only()
     assert analysis.verdict == "CONTINUE"
     assert analysis.best_parlay is not None
     assert analysis.best_parlay["ev_pct"] == "43.998"
+    assert "Edge: 17.641%" in report
+    assert "Edge: 8.454%" in report
+    assert "Edge: 4.061%" in report
     assert "Ready for manual promotion" not in report
     assert "does not authorize activation or promotion" in report
     assert "SHADOW VERDICT: CONTINUE" in report
