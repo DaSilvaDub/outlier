@@ -55,8 +55,13 @@ def test_moments_asof_and_pace():
     assert row["stats"]["PTS"]["mean"] == 25
     assert row["stats"]["PTS"]["variance"] == pytest.approx(25 * 505 / 80)
     assert row["stats"]["3PM"]["mean"] == 2.5
+    assert row["stats"]["PRA"]["mean"] == pytest.approx(32.0)
+    assert row["stats"]["PR"]["mean"] == pytest.approx(30.0)
+    assert row["stats"]["PA"]["mean"] == pytest.approx(27.0)
     assert project(slate(110), games, {})["rows"][0]["stats"]["REB"]["mean"] == 5.5
-    assert "research only" in "\n".join(render_players(report))
+    rendered = "\n".join(render_players(report))
+    assert "research only" in rendered
+    assert "| PTS | REB | AST | 3PM | PRA | PR | PA |" in rendered
 
 
 def test_ineligible():
