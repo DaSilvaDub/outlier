@@ -1,7 +1,7 @@
 """Behavior of scripts/refresh_nfl_pack.ps1: empty slates and sport-scoped holds.
 
 Drives the real script with pwsh. ESPN, the pipeline, and the export are a
-python on PATH so the test never touches the network or the canonical checkout.
+Python stub so the test never touches the network or the canonical checkout.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -33,13 +34,6 @@ with Path(os.environ["NFL_STUB_LOG"]).open("a", encoding="utf-8") as fh:
     fh.write(json.dumps(args) + "\n")
 
 
-def to_local(path: str) -> Path:
-    normalized = path.replace("\\", "/")
-    if len(normalized) >= 3 and normalized[1] == ":":
-        return Path(os.environ["NFL_FAKE_C"]) / normalized[3:].lstrip("/")
-    return Path(normalized)
-
-
 if args and args[0] == "-c" and "scoreboard" in args[1]:
     counts = json.loads(os.environ.get("NFL_GAME_COUNTS") or "{}")
     print(counts.get(args[-1], 0))
@@ -47,9 +41,7 @@ if args and args[0] == "-c" and "scoreboard" in args[1]:
 
 if "-m" in args and "outlier_nfl.pipeline" in args:
     date = args[args.index("--date") + 1]
-    dest = to_local(
-        "C:/Users/dasil/Dev/GitHub/outlier/data/NFL/normalized/summary_" + date + ".json"
-    )
+    dest = Path(os.environ["OUTLIER_SCHEDULED_REPO_ROOT"]) / "data/NFL/normalized" / f"summary_{date}.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(
         json.dumps({"events_count": int(os.environ.get("NFL_EVENTS_COUNT", "0"))}) + "\n",
@@ -58,9 +50,9 @@ if "-m" in args and "outlier_nfl.pipeline" in args:
     raise SystemExit(0)
 
 if any("export_nfl_extra_pack.py" in arg for arg in args):
-    out = to_local(args[args.index("--out") + 1])
+    out = Path(args[args.index("--out") + 1])
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(os.environ["NFL_EXPORT_CSV"], encoding="utf-8")
+    out.write_text(os.environ["NFL_EXPORT_CSV"], encoding="utf-8", newline="")
     raise SystemExit(0)
 
 raise SystemExit(0)
@@ -111,6 +103,15 @@ def _run(
     shell = _pwsh()
     fake_c = tmp_path / "c"
     repo = fake_c / "Users" / "dasil" / "Dev" / "GitHub" / "outlier"
+    # Windows already has a C: drive. Redirect fixed paths only in sandbox
+    # copies, including the fallback hold files outside the repository.
+    scripts = repo / "scripts"
+    scripts.mkdir(parents=True)
+    for name in (REFRESH.name, "publication_guards.ps1"):
+        source = (REFRESH.parent / name).read_text(encoding="utf-8")
+        sandboxed = source.replace("C:\\Users\\dasil", str(fake_c / "Users" / "dasil"))
+        (scripts / name).write_text(sandboxed, encoding="utf-8")
+    (scripts / "organize_desktop_today.py").touch()
     (repo / "data" / "NFL" / "normalized").mkdir(parents=True)
     (repo / "data" / "NFL" / "exports").mkdir(parents=True)
     if hold is not None:
@@ -128,7 +129,7 @@ def _run(
 
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    stub = bindir / "python"
+    stub = bindir / "stub.py"
     stub.write_text(_STUB, encoding="utf-8")
     stub.chmod(0o755)
     log = tmp_path / "stub.log"
@@ -140,9 +141,9 @@ def _run(
         "\n".join(
             [
                 "$ErrorActionPreference = 'Stop'",
-                f"New-PSDrive -Name C -PSProvider FileSystem -Root {_ps_quote(str(fake_c))} | Out-Null",
-                f"$env:PATH = {_ps_quote(str(bindir))} + [IO.Path]::PathSeparator + $env:PATH",
-                f"$env:NFL_FAKE_C = {_ps_quote(str(fake_c))}",
+                f"$env:OUTLIER_SCHEDULED_REPO_ROOT = {_ps_quote(str(repo))}",
+                f"$env:OUTLIER_NFL_REPORTS_DIR = {_ps_quote(str(repo / 'reports'))}",
+                f"function python {{ & {_ps_quote(sys.executable)} {_ps_quote(str(stub))} @args }}",
                 f"$env:NFL_STUB_LOG = {_ps_quote(str(log))}",
                 f"$env:NFL_GAME_COUNTS = {_ps_quote(json.dumps(game_counts or {}))}",
                 "$env:NFL_EXPORT_CSV = @'",
@@ -151,7 +152,7 @@ def _run(
                 f"$env:NFL_EVENTS_COUNT = {_ps_quote(str(events_count))}",
                 "try {",
                 f"  $refreshArgs = @{{ {bound} }}",
-                f"  & {_ps_quote(str(REFRESH))} @refreshArgs",
+                f"  & {_ps_quote(str(scripts / REFRESH.name))} @refreshArgs",
                 "  $code = $LASTEXITCODE",
                 "} catch {",
                 '  Write-Output ("CAUGHT=" + $_.Exception.Message)',
