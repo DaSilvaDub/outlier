@@ -96,6 +96,12 @@ def _pairs(market: dict[str, Any], sides: tuple[str, str]) -> list[dict[str, Any
     ]
 
 
+def _one_line(*groups: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    if any(len(group) != 1 for group in groups):
+        return None
+    return [group[0] for group in groups]
+
+
 def _all_game_lines(
     markets: list[dict[str, Any]],
     event_id: str,
@@ -112,10 +118,12 @@ def _all_game_lines(
             )
     boards: list[BookLines] = []
     for book, label in BOOKS.items():
-        available = [[q for q in pairs[market] if q["book"] == book] for market in GAME_SIDES]
-        if any(len(market) != 1 for market in available):
+        chosen = _one_line(
+            *([q for q in pairs[market] if q["book"] == book] for market in GAME_SIDES)
+        )
+        if chosen is None:
             continue
-        ml, spread, total = (market[0] for market in available)
+        ml, spread, total = chosen
         boards.append(
             BookLines(
                 label,
@@ -143,7 +151,6 @@ def _team_total_lines(
 ) -> tuple[list[TeamTotalLine], list[dict[str, Any]]]:
     """Extract full-game POINTS team total lines for HOME and AWAY across ``BOOKS``."""
     raw_pairs: list[dict[str, Any]] = []
-    by_book_side: dict[tuple[str, str], TeamTotalLine] = {}
     for market in markets:
         if (
             market.get("proposition") != "POINTS"
@@ -157,23 +164,25 @@ def _team_total_lines(
             continue
         for pair in _pairs(market, ("OVER", "UNDER")):
             raw_pairs.append(pair | {"market_id": market.get("marketId"), "team_side": team_side})
-            book = pair["book"]
-            if (book, team_side) not in by_book_side:
-                by_book_side[(book, team_side)] = TeamTotalLine(
-                    BOOKS[book],
-                    team_side,
+    ordered: list[TeamTotalLine] = []
+    for book, label in BOOKS.items():
+        for side in ("HOME", "AWAY"):
+            quotes = [q for q in raw_pairs if q["book"] == book and q["team_side"] == side]
+            chosen = _one_line(quotes)
+            if chosen is None:
+                continue
+            pair = chosen[0]
+            ordered.append(
+                TeamTotalLine(
+                    label,
+                    side,
                     pair["line"],
                     pair["sides"]["OVER"]["odds"],
                     pair["sides"]["UNDER"]["odds"],
                     source="Outlier",
                     captured_at=captured.isoformat(),
                 )
-    ordered = [
-        by_book_side[(book, side)]
-        for book in BOOKS
-        for side in ("HOME", "AWAY")
-        if (book, side) in by_book_side
-    ]
+            )
     return ordered, raw_pairs
 
 
