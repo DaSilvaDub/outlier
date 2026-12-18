@@ -13,7 +13,6 @@ are research ranks, not calibrated win probabilities.
 from __future__ import annotations
 
 import csv
-import json
 import logging
 import math
 import re
@@ -30,6 +29,7 @@ from outlier_nfl.floor_probability import (
 )
 from outlier_nfl.roster import get_team_depth_chart
 from outlier_nfl.tape_nflverse import _name_key
+from outlier_nfl.utils import safe_write_json
 
 logger = logging.getLogger("outlier_nfl.alt_floors")
 
@@ -89,7 +89,7 @@ class AltFloorProp:
     cushion_pct: float
     target_book: str
     target_odds: int | float | None
-    implied_probability: float | None  # Unconditional quote threshold; no push model -> None.
+    implied_probability: float | None  # Percentage 0-100 (schema); None if break-even withheld.
     l5_hit_rate: float | None
     l10_hit_rate: float | None
     season_hit_rate: float | None
@@ -135,7 +135,8 @@ class AltFloorProp:
         quote_evidence = describe_floor(asdict(self), [])
         self.break_even_probability = quote_evidence["break_even_probability"]
         self.break_even_probability_status = quote_evidence["break_even_probability_status"]
-        self.implied_probability = self.break_even_probability
+        if self.break_even_probability is None:
+            self.implied_probability = None
 
     def to_dict(self) -> dict[str, Any]:
         record = asdict(self)
@@ -824,13 +825,11 @@ def export_alt_floors(
 
     # 1. JSON Exports
     json_dated = exports_dir / f"nfl_alt_floors_{date_str}.json"
-    with open(json_dated, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, allow_nan=False)
+    safe_write_json(json_dated, payload)
 
     if write_latest:
         json_latest = exports_dir / "nfl_alt_floors_latest.json"
-        with open(json_latest, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, allow_nan=False)
+        safe_write_json(json_latest, payload)
 
     # 2. CSV Exports
     fieldnames = [
