@@ -520,6 +520,16 @@ def _ctg_team_adjustments(
     return net, off_delta, modeled
 
 
+def _ctg_pace_delta(ctg_impact: dict[str, Any] | None, team: str) -> float:
+    entry = (ctg_impact or {}).get("teams", {}).get(team)
+    if not isinstance(entry, dict):
+        return 0.0
+    try:
+        return max(-0.05, min(0.05, float(entry.get("pace_delta") or 0.0)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def run_slate(
     state: team_run.TeamState,
     games: list[SlateGame],
@@ -541,6 +551,7 @@ def run_slate(
     for game in games:
         home_delta, home_off, home_modeled = _ctg_team_adjustments(ctg_impact, game.home)
         away_delta, away_off, away_modeled = _ctg_team_adjustments(ctg_impact, game.away)
+        pace_delta = _ctg_pace_delta(ctg_impact, game.home) + _ctg_pace_delta(ctg_impact, game.away)
         try:
             # None is unknown, not a home court. F3 already zeros the stake.
             neutral = game.neutral is not False
@@ -556,6 +567,7 @@ def run_slate(
                 away_net_delta=away_delta,
                 home_off_delta=home_off,
                 away_off_delta=away_off,
+                log_poss_delta=pace_delta,
                 apply_rest=cfg.apply_rest,
             )
         except (KeyError, ValueError) as exc:  # SimInputError is a ValueError

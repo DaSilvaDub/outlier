@@ -68,3 +68,6 @@ def test_augment_ctg_impact_models_starters_and_boxes_but_keeps_unknowns_unmodel
 
     # Mystery Rookie has no box-score history and is not in lineups -> stays unmodeled for F10
     assert "Mystery Rookie" not in by_name
+    # Paolo Banchero averages 5.0 apg >= 4.5 and 35.0 min >= 24.0 -> negative pace_delta applied
+    assert orl["pace_delta"] < 0.0
+    assert by_name["Paolo Banchero"]["pace_delta"] < 0.0

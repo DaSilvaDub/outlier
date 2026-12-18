@@ -33,3 +33,15 @@ Register-NbaTask -Name "Outlier NBA Capture" -Mode "capture" -Trigger $capture `
 Register-NbaTask -Name "Outlier NBA Settle" -Mode "settle" `
     -Trigger (New-ScheduledTaskTrigger -Daily -At "06:00") `
     -Description "NBA settlement against box scores for every unsettled tip that has started."
+
+$prelockScript = Join-Path $scripts "run_nba_prelock_refresh.ps1"
+$prelockAction = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$prelockScript`"" -WorkingDirectory $scripts
+$prelockSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
+Register-ScheduledTask -TaskName "Outlier NBA PreLock 1840" -Action $prelockAction `
+    -Trigger (New-ScheduledTaskTrigger -Daily -At "18:40") `
+    -Settings $prelockSettings `
+    -Description "NBA T-20m pre-lock refresh at 18:40 ET to catch 18:30-18:40 ET scratches and live lines." -Force | Out-Null
+Write-Output "Registered: Outlier NBA PreLock 1840"
