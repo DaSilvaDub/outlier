@@ -20,6 +20,7 @@ from outlier_scrapers.normalizer import (
     _market_token,
 )
 from outlier_scrapers.pack_index import PackIndex
+from outlier_scrapers.registry import get_sport_config, normalize_market
 from outlier_scrapers.utils import _parse_start
 from outlier_scrapers.verdict_policy import (
     VerdictPolicy,
@@ -807,8 +808,17 @@ def _check_integrity(row: Any, policy: VerdictPolicy, add) -> None:
         add("integrity_flag", "row board is A_FLAGGED.")
 
 
-def _row_market_token(row: Any) -> str:
-    return _market_token(row.data.get("market_label") or row.data.get("market") or "")
+def _canonical_market(sport: str, value: object) -> str:
+    """Registry code for a label in this sport, else the raw token."""
+    raw = _market_token(value)
+    league = str(sport or "").strip().upper()
+    if not raw or not league:
+        return raw
+    try:
+        config = get_sport_config(league, allow_disabled=True)
+    except ValueError:
+        return raw
+    return normalize_market(config, value) or raw
 
 
 def _selection_side(selection: str) -> str:
@@ -820,14 +830,19 @@ def _selection_side(selection: str) -> str:
 
 
 def _check_markets(record: Any, row: Any, policy: VerdictPolicy, add) -> None:
-    token = _row_market_token(row)
-    variance = {_market_token(v) for v in policy.prohibited_variance_markets}
-    if token and token in variance:
-        add("high_variance_market", f"market {token} is in the high-variance never-recommend set.")
+    sport = str(row.data.get("sport") or "").upper()
+    label = row.data.get("market_label") or row.data.get("market") or ""
+    token = _market_token(label)
+    canonical = _canonical_market(sport, label)
+    variance = {_canonical_market(sport, v) for v in policy.prohibited_variance_markets}
+    if canonical and canonical in variance:
+        add(
+            "high_variance_market",
+            f"market {canonical} is in the high-variance never-recommend set.",
+        )
         return
 
     market_type = str(row.data.get("market_type") or "")
-    sport = str(row.data.get("sport") or "").upper()
     desk_token = _DESK_MARKET_ALIASES.get(token, token)
     for rule in policy.desk_prohibited_markets:
         rule_market = _market_token(rule.market)
