@@ -28,7 +28,7 @@ from numpy.typing import NDArray
 from outlier_nba import team_run
 from outlier_nba.identity import name_key
 from outlier_nba.ingest.espn_slate import BookLines, InjuryNote, SlateGame
-from outlier_nba.market.devig import american_to_decimal, american_to_prob, devig
+from outlier_nba.market.devig import DEFAULT_METHOD, american_to_decimal, american_to_prob, devig
 from outlier_nba.pricing import blend, team_markets
 from outlier_nba.sim.engine import SimDraws
 from outlier_scrapers.sizing import compute_sizing
@@ -373,7 +373,7 @@ def evaluate_game(
         dec = american_to_decimal(own)
         if imp[0] is None or imp[1] is None or dec is None:
             return None
-        return (book_name, own, dec, imp[0] + imp[1], devig([imp[0], imp[1]], "multiplicative")[0])
+        return (book_name, own, dec, imp[0] + imp[1], devig([imp[0], imp[1]], DEFAULT_METHOD)[0])
 
     books = game.all_lines or (game.lines,)
     out: list[Candidate] = []
