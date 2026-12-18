@@ -1584,3 +1584,11 @@ def test_r_prop_07_shootout_rejects_high_rush_att_over():
     assert pick["pillars"]["opportunity"]["status"] == CONTRADICTS
     assert pick["pillars"]["opportunity"]["evidence"]["shootout_rush_att_gate"] == "REJECTED_SHOOTOUT_HIGH_CARRY_LINE"
     assert pick["verdict"] == REJECTED
+
+
+def test_board_exclusions_accept_only_eligible_market_codes():
+    from outlier_nfl.best_bets import excluded_prop_market
+
+    assert all(excluded_prop_market(m) for m in (" int ", "ANYTIME_TD", "FANTASY_SCORE_NEW", "LONG_REC"))
+    assert not excluded_prop_market("REC_YDS")
+    assert not excluded_prop_market("PASS_YDS")

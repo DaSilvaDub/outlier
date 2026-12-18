@@ -1788,6 +1788,11 @@ def apply_publication_checks(
         pick["gaps"].append(reason)
 
 
+def excluded_prop_market(market: str) -> bool:
+    code = market.strip().upper()
+    return code in EXCLUDED_PROP_MARKETS or code.startswith("FANTASY_SCORE")
+
+
 def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
     """Trace and rank every candidate; returns the ``nfl_best_bets`` payload."""
     src = _Sources(inputs)
@@ -1857,7 +1862,7 @@ def build_best_bets(inputs: TraceInputs) -> dict[str, Any]:
     # and FANTASY_SCORE* props are excluded from VALIDATED and PROVISIONAL boards.
     for pick in picks:
         market = str(pick.get("market") or "").upper()
-        if market in EXCLUDED_PROP_MARKETS or market.startswith("FANTASY_SCORE"):
+        if excluded_prop_market(market):
             pick["verdict"] = REJECTED
             pick["stake_fraction"] = 0.0
             pick["kelly_stake_fraction"] = 0.0
