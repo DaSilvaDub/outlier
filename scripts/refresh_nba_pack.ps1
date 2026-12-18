@@ -31,6 +31,7 @@
 [CmdletBinding()]
 param(
     [string]$Date = "",
+    [string]$DriveRoot = "",
     [switch]$SkipPipeline,
     [switch]$SkipDrive,
     [string]$ScratchOut = "",
@@ -49,7 +50,7 @@ param(
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "publication_guards.ps1")
 
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = if ($env:OUTLIER_SCHEDULED_REPO_ROOT) { $env:OUTLIER_SCHEDULED_REPO_ROOT } else { Split-Path -Parent $PSScriptRoot }
 $python = "C:\Users\dasil\AppData\Local\Programs\Python\Python313\python.exe"
 if (-not (Test-Path -LiteralPath $python)) {
     $python = "python"
@@ -74,12 +75,8 @@ $driveRoots = @(
     "G:\My Drive",
     "C:\Users\dasil\My Drive (dasilvadub@gmail.com)"
 )
-$driveRoot = $null
-foreach ($dr in $driveRoots) {
-    if (Test-Path -LiteralPath $dr) {
-        $driveRoot = $dr
-        break
-    }
+if (-not $DriveRoot) {
+    $DriveRoot = $driveRoots | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | Select-Object -First 1
 }
 $driveToday = if ($driveRoot) { Join-Path $driveRoot "today" } else { "G:\My Drive\today" }
 
@@ -109,8 +106,30 @@ function Get-CsvDataRowCount {
     return $n
 }
 
+function Get-NbaSlateGameCount {
+    param([Parameter(Mandatory = $true)][string]$SlateDate)
+    try {
+        Push-Location -LiteralPath $repoRoot
+        try {
+            $out = & $python -c "from outlier_nba.ingest import espn_slate; import sys; g, _ = espn_slate.parse_slate(espn_slate.fetch_scoreboard(sys.argv[1])); print(len(g))" $SlateDate 2>$null
+            if ($LASTEXITCODE -eq 0 -and ($out | Out-String).Trim() -match '^\d+$') {
+                return [int](($out | Out-String).Trim())
+            }
+        }
+        finally { Pop-Location }
+    }
+    catch {}
+    return -1
+}
+
 if (-not $Date) {
     $Date = Get-EasternDateString
+    $todayCount = Get-NbaSlateGameCount -SlateDate $Date
+    if ($todayCount -eq 0) {
+        $nextDate = [DateTime]::ParseExact($Date, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
+        Write-Output "[$(Get-Date -Format 'o')] No NBA games scheduled for $Date; falling back to next day's slate ($nextDate)."
+        $Date = $nextDate
+    }
 }
 
 Set-Location -LiteralPath $repoRoot
@@ -180,6 +199,9 @@ if ($afterRows -eq 0) {
 }
 
 $shouldPublish = -not $SkipDrive
+if ($shouldPublish -and (Test-ScheduledPublicationHold -RepoRoot $repoRoot -Sport NBA)) {
+    $shouldPublish = $false
+}
 if ($ScratchOut -and -not $ForceDrive) {
     $shouldPublish = $false
     Write-Output "ScratchOut set without -ForceDrive; skipping Drive publish."
@@ -205,15 +227,19 @@ function Copy-VerifiedNbaCsv {
 
 # Scratch runs never write the live Desktop tree.
 if (-not $ScratchOut) {
-    $organizerScript = Join-Path $repoRoot "scripts\organize_desktop_today.py"
+    $organizerScript = Join-Path $PSScriptRoot "organize_desktop_today.py"
     Write-Output "Staging the verified NBA bundle..."
     $organizerArgs = @($organizerScript, "--sport", "NBA", "--date", $Date, "--nba-local-fallback")
     if (-not $shouldPublish) { $organizerArgs += "--skip-drive" }
+    elseif ($DriveRoot) { $organizerArgs += @("--drive-today", $driveToday) }
     Invoke-CheckedPython -Arguments $organizerArgs
 }
 
 if ($shouldPublish -and $driveRoot) {
     Assert-PublicationHold $repoRoot
+    if (Test-ScheduledPublicationHold -RepoRoot $repoRoot -Sport NBA) {
+        throw "Publication became held before the Drive copy."
+    }
     Assert-PublicationHold "C:\Users\dasil\Dev\GitHub\outlier"
     $datedDir = Join-Path $driveToday "extra_packs_${Date}_latest"
     $rollingDir = Join-Path $driveToday "extra_packs"

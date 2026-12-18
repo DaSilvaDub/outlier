@@ -69,7 +69,8 @@ Tests whether the quoted spread's size predicts that CTG filtered garbage time o
 better than the base rate, **out of sample**. Report only: nothing is wired to a minutes model,
 pack, price or the desk.
 
-* Target: `garbage_sec > 0`. A missing garbage-time line is read as *none* (counted under
+* Target: at least **two minutes** of filtered garbage time (`MIN_GARBAGE_SEC = 120`; a real
+  email shows `0:15 of garbage time`, a tail and not a blowout). A missing garbage-time line is read as *none* (counted under
   `null_garbage_assumed_zero`); `--drop-null-garbage` drops those games instead. **Confirm the
   assumption on real history first:** if CTG omits the line for other reasons too, the rate is
   understated. The two modes disagreeing is the warning sign.
@@ -84,3 +85,20 @@ pack, price or the desk.
   change any price. Spread is of unknown book and time.
 
 Expect `INSUFFICIENT` until the Apps Script backfill has loaded the history.
+
+## Real Apps Script text format (verified against 20 sampled Drive files)
+
+- `getPlainBody()` hard-wraps at about 78 columns and leaves a trailing space at each soft break; links sit on their own `<url>` lines. The parser joins soft-wrapped lines first (`_unwrap`); a blank line always ends a paragraph.
+- Overtime games read `AWAY 124 @ HOME 125 (OT)` or `(2OT)`. The suffix is accepted and discarded.
+- Sample result: 20 files, 0 unparsed lines, 0 suspect games. This is a sample, so run the full sync locally and check `unparsed_lines`, `rejected` and `suspect_games`.
+
+## Null audit (is a missing garbage-time line really "none"?)
+
+```bash
+python -m outlier_nba.cli ctg-summary-blowout --null-audit
+```
+
+- Descriptive only, not a gate. Prints null rate by spread bucket and by month, and how many null games have final margins as large as games that did print garbage time (p10 margin).
+- Nulls look like real zeros if the null rate rises as spreads shrink, is steady across months, and few null games have blowout-sized margins.
+- A step change in `by_month` is a format artifact: rerun the gate from after the step.
+- `--drop-null-garbage` conditions on the outcome (only games with a printed line stay), so a FAIL there is not clean evidence either.

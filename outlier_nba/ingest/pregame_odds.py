@@ -40,7 +40,7 @@ _CAPTURE_ERRORS = (OutlierApiError, OSError, ValueError, TypeError)
 
 def _client() -> OutlierApiClient:
     """Use the installed session when a linked worktree has no session of its own."""
-    return session_client(timeout=8, max_retries=1)
+    return session_client(timeout=15, max_retries=2)
 
 
 def _full_game(market: dict[str, Any], event_id: str) -> bool:

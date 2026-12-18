@@ -6,7 +6,8 @@ usable pre-game prior for starter-minutes risk. If it does not, nothing downstre
 
 Design (pre-registered before any real data was fit; change the constants only with a ruling):
 
-* Target: ``garbage_sec > 0`` for the game. A missing "garbage time" line is read as *none*
+* Target: ``garbage_sec >= MIN_GARBAGE_SEC`` (two minutes) for the game. A real email shows why a
+  floor is needed: "0:15 of garbage time" is a 15-second tail, not a blowout. A missing "garbage time" line is read as *none*
   (``null_as_zero=True``): the email prints the line only when time was filtered, which the
   Phase 1 fixtures support but real history has not yet confirmed. The report counts the games
   where that assumption was applied so it can be audited.
@@ -35,6 +36,7 @@ import numpy as np
 
 from outlier_nba.ingest.ctg_summary import StoredGame
 
+MIN_GARBAGE_SEC = 120  # a game counts as a blowout only with >= 2 minutes of filtered garbage time
 MIN_TRAIN = 150  # games needed before the first out-of-sample prediction
 MIN_TEST = 200  # out-of-sample games needed for any verdict other than INSUFFICIENT
 MIN_T = 2.0  # paired Brier improvement in standard errors
@@ -86,7 +88,7 @@ def samples_from_games(
             if g.garbage_sec is None:
                 counts["null_garbage_assumed_zero"] += 1
             secs = g.garbage_sec or 0
-            out.append(Sample(g.game_date, float(g.fav_by), secs > 0, secs))
+            out.append(Sample(g.game_date, float(g.fav_by), secs >= MIN_GARBAGE_SEC, secs))
     return sorted(out, key=lambda s: s.day), counts
 
 
@@ -220,3 +222,54 @@ def report(games: Sequence[StoredGame], *, null_as_zero: bool = True) -> dict[st
             "note": "fit on all data for inspection; only the walk-forward gate counts as evidence",
         }
     return out
+
+
+def _rate(k: int, n: int) -> float | None:
+    return round(k / n, 4) if n else None
+
+
+def null_audit(games: Sequence[StoredGame]) -> dict[str, Any]:
+    """Is a missing garbage-time line really "none"? Descriptive only; nothing here is a gate.
+
+    Three reads: null rate by spread bucket (should fall as spreads shrink if nulls are real
+    zeros), null rate by month (a step change means a format artifact), and null games whose
+    final margin is as large as margins that do carry garbage time (contradicting "none").
+    """
+    usable = [g for g in games if not g.suspect and g.fav_by is not None]
+    margin = {id(g): abs(g.home_pts - g.away_pts) for g in usable}
+    nulls = [g for g in usable if g.garbage_sec is None]
+    with_gt = sorted(margin[id(g)] for g in usable if (g.garbage_sec or 0) >= MIN_GARBAGE_SEC)
+
+    by_bucket = []
+    for lo, hi in BUCKETS:
+        chunk = [g for g in usable if lo <= (g.fav_by or 0.0) < hi]
+        if chunk:
+            k = sum(g.garbage_sec is None for g in chunk)
+            by_bucket.append({"spread": f"{lo:g}-{hi:g}" if hi < 99 else f"{lo:g}+", "n": len(chunk),
+                              "null_rate": _rate(k, len(chunk))})  # fmt: skip
+
+    months: dict[str, list[int]] = {}
+    for g in usable:
+        m = months.setdefault(g.game_date.strftime("%Y-%m"), [0, 0])
+        m[0] += 1
+        m[1] += g.garbage_sec is None
+    by_month = [{"month": k, "n": v[0], "null_rate": _rate(v[1], v[0])} for k, v in sorted(months.items())]  # fmt: skip
+
+    # 10th percentile final margin among games that did print >= MIN_GARBAGE_SEC of garbage time
+    p10 = with_gt[len(with_gt) // 10] if with_gt else None
+    contradicting = [g for g in nulls if p10 is not None and margin[id(g)] >= p10]
+    return {
+        "n_usable": len(usable),
+        "n_null": len(nulls),
+        "null_rate": _rate(len(nulls), len(usable)),
+        "by_spread_bucket": by_bucket,
+        "by_month": by_month,
+        "p10_margin_of_games_with_garbage": p10,
+        "null_games_with_margin_at_least_p10": len(contradicting),
+        "null_games_contradicting_none_share": _rate(len(contradicting), len(nulls)),
+        "read_me": (
+            "Nulls look like real zeros if null_rate rises as the spread shrinks, is steady "
+            "across months, and few null games have blowout-sized margins. A step change in "
+            "by_month is a format artifact: rerun the gate from after the step."
+        ),
+    }
