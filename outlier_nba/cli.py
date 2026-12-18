@@ -465,6 +465,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     if getattr(args, "_last_outputs", None) is not None:
         args._last_outputs["report"] = report
         args._last_outputs["data"] = data
+        args._last_outputs["result"] = result
     for name, payload in (
         ("espn_scoreboard", board),
         ("espn_injuries", injuries_raw),
@@ -481,7 +482,7 @@ def run_watch_injuries_cmd(args: argparse.Namespace) -> int:
     """Poll ESPN injuries, auto-refresh the slate on material scratches, and notify via Toast."""
     from zoneinfo import ZoneInfo
 
-    from outlier_nba import injury_watch
+    from outlier_nba import injury_watch, slate_report
     from outlier_nba.ingest import espn_slate
 
     day = args.date or _utc_now().astimezone(ZoneInfo("America/New_York")).date().isoformat()
@@ -492,22 +493,30 @@ def run_watch_injuries_cmd(args: argparse.Namespace) -> int:
         raw = espn_slate.fetch_injuries()
         return espn_slate.parse_injuries(raw, espn_slate.team_names(board))
 
+    held: dict[str, Any] = {}
+
     def _refresh_slate(alerts: tuple[dict[str, Any], ...]) -> tuple[Path, Path]:
-        outputs: dict[str, Path] = {}
-        slate_args = argparse.Namespace(
-            date=day,
-            draws=args.draws,
-            no_refresh=False,
-            store=args.store,
-            cache_dir=args.cache_dir,
-            out_dir=out_dir,
-            injury_alerts=alerts,
-            _last_outputs=outputs,
-        )
-        code = run_slate_cmd(slate_args)
-        if code != EXIT_OK or "report" not in outputs:
-            raise RuntimeError(f"slate refresh failed with exit code {code}")
-        return outputs["report"], outputs["data"]
+        if "result" not in held:
+            slate_args = argparse.Namespace(
+                date=day,
+                draws=args.draws,
+                no_refresh=False,
+                store=args.store,
+                cache_dir=args.cache_dir,
+                out_dir=out_dir,
+                injury_alerts=(),
+                _last_outputs=held,
+            )
+            code = run_slate_cmd(slate_args)
+            if code != EXIT_OK or "result" not in held:
+                raise RuntimeError(f"slate refresh failed with exit code {code}")
+        if alerts:
+            # Same run_utc, so this replaces the report from the run above.
+            result = dataclasses.replace(held["result"], injury_alerts=alerts)
+            report, data = slate_report.write_outputs(result, out_dir)
+            held["report"] = report
+            held["data"] = data
+        return held["report"], held["data"]
 
     watch_res = injury_watch.run_injury_watch(
         day,

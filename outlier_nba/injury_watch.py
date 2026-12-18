@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from outlier_nba.identity import name_key
 from outlier_nba.ingest.espn_slate import InjuryNote
 
 _SCRATCH_STATUSES = ("out", "doubtful", "dnp")
@@ -77,7 +78,7 @@ def find_latest_master_json(reports_dir: Path, day: str) -> Path | None:
 
 
 def snapshot_injuries(master_data: Mapping[str, Any]) -> dict[tuple[str, str], str]:
-    """Map ``(team, player_lower)`` -> injury status from a saved ``nba_master`` payload."""
+    """Map ``(team, name_key)`` -> injury status from a saved ``nba_master`` payload."""
     out: dict[tuple[str, str], str] = {}
     for row in master_data.get("board") or ():
         home = str(row.get("home") or "")
@@ -86,7 +87,7 @@ def snapshot_injuries(master_data: Mapping[str, Any]) -> dict[tuple[str, str], s
             for note in row.get(key) or ():
                 player = str(note.get("player") or "").strip()
                 if team and player:
-                    out[(team, player.lower())] = str(note.get("status") or "")
+                    out[(team, name_key(player))] = str(note.get("status") or "")
     return out
 
 
@@ -117,7 +118,7 @@ def _row_proj_pts(row: Mapping[str, Any]) -> float | None:
 def player_projection_map(
     master_data: Mapping[str, Any],
 ) -> dict[tuple[str, str], dict[str, float]]:
-    """Map ``(team, player_lower)`` -> projected minutes/points from ``player_projections``."""
+    """Map ``(team, name_key)`` -> projected minutes/points from ``player_projections``."""
     out: dict[tuple[str, str], dict[str, float]] = {}
     pp = master_data.get("player_projections") or {}
     for row in pp.get("rows") or ():
@@ -126,7 +127,7 @@ def player_projection_map(
         if not (team and player):
             continue
         pts_val = _row_proj_pts(row)
-        out[(team, player.lower())] = {
+        out[(team, name_key(player))] = {
             "min": float(row.get("minutes") or 0.0),
             "pts": float(pts_val or 0.0),
         }
@@ -168,8 +169,9 @@ def detect_material_scratches(
         for note in current_injuries.get(team, ()):
             if not _is_scratch(note.status):
                 continue
-            key = (team, note.player.strip().lower())
-            seen_key = f"{team}:{note.player.strip().lower()}"
+            player_key = name_key(note.player)
+            key = (team, player_key)
+            seen_key = f"{team}:{player_key}"
             prev_status = seen.get(seen_key) or prev_inj.get(key, "Active/Unlisted")
             if _is_scratch(prev_status):
                 continue
@@ -242,7 +244,9 @@ def evaluate_under_escalations(
         if (market_edge is not None and market_edge >= min_market_edge_pts) or (
             high_usage_scratch and model_drop <= -0.5
         ):
-            scratched_names = tuple(f"{t.player} ({t.team}, {t.new_status})" for t in game_triggers)
+            scratched_names = tuple(
+                _scratch_label(t.player, t.team, t.new_status) for t in game_triggers
+            )
             if live_tot is not None and market_edge is not None and market_edge >= min_market_edge_pts:
                 rec = f"HIGH-PRIORITY UNDER {live_tot:g} (model {new_tot:.1f}, edge {market_edge:+.1f} pts)"
             else:
@@ -261,6 +265,39 @@ def evaluate_under_escalations(
                 )
             )
     return escalations
+
+
+def _scratch_label(player: str, team: str, status: str) -> str:
+    return f"{player} ({team}, {status})"
+
+
+def _alert_rows(
+    triggers: Sequence[InjuryTrigger], escalations: Sequence[UnderEscalation]
+) -> tuple[dict[str, Any], ...]:
+    recs = {
+        label: esc.recommendation for esc in escalations for label in esc.scratched_players
+    }
+    rows: list[dict[str, Any]] = []
+    for trig in triggers:
+        row = asdict(trig)
+        rec = recs.get(_scratch_label(trig.player, trig.team, trig.new_status))
+        if rec:
+            row["recommendation"] = rec
+        rows.append(row)
+    return tuple(rows)
+
+
+def _lock_held_by_live_pid(lock_path: Path) -> bool:
+    """Ignore a lock whose pid is gone. A killed run must not block the rest of the day."""
+    if not lock_path.is_file():
+        return False
+    try:
+        pid = int(lock_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    from outlier_scrapers.desk_snapshot import _pid_is_running
+
+    return _pid_is_running(pid)
 
 
 def send_windows_toast(title: str, body: str) -> bool:
@@ -339,7 +376,7 @@ def run_injury_watch(
 
     state_path = reports_dir / f"injury_watch_seen_{day}.json"
     lock_path = reports_dir / f"injury_watch_{day}.lock"
-    if lock_path.exists():
+    if _lock_held_by_live_pid(lock_path):
         return WatchResult(
             day=day,
             triggered=False,
@@ -367,16 +404,19 @@ def run_injury_watch(
                 note="No material new scratches detected",
             )
 
-        # Build initial alert payloads to embed in the refreshed report, then update with deltas.
-        raw_alerts = tuple(asdict(t) for t in triggers)
-        refreshed_md, refreshed_js = refresh_slate_fn(raw_alerts)
+        # Totals come from the refresh. Write the report after escalation so the
+        # high-priority heading is used only when a recommendation exists.
+        refreshed_md, refreshed_js = refresh_slate_fn(())
         with open(refreshed_js, "r", encoding="utf-8") as f:
             new_master = json.load(f)
 
         escalations = evaluate_under_escalations(prev_master, new_master, triggers)
+        alerts = _alert_rows(triggers, escalations)
+        if any(row.get("recommendation") for row in alerts):
+            refreshed_md, refreshed_js = refresh_slate_fn(alerts)
 
         for t in triggers:
-            seen[f"{t.team}:{t.player.strip().lower()}"] = t.new_status
+            seen[f"{t.team}:{name_key(t.player)}"] = t.new_status
         _save_seen(state_path, seen)
 
         toast_sent = False
