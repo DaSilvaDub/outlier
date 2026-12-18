@@ -57,7 +57,8 @@ $timestamp = $nowEt.ToString("HHmmss")
 $folderName = "NCAA_Pipeline_Run_${Date}_${timestamp}ET"
 if ($Label) { $folderName = "NCAA_Pipeline_Run_${Date}_${timestamp}ET_${Label}" }
 
-$desktopNcaaRepo = Join-Path ([Environment]::GetFolderPath("Desktop")) "NCAA REPO"
+$desktopRoot = if ($env:OUTLIER_SCHEDULED_DESKTOP) { $env:OUTLIER_SCHEDULED_DESKTOP } else { [Environment]::GetFolderPath("Desktop") }
+$desktopNcaaRepo = Join-Path $desktopRoot "NCAA REPO"
 $runDir = Join-Path $desktopNcaaRepo $folderName
 
 Write-Output "[$(Get-Date -Format 'o')] Snapshot: creating $runDir"

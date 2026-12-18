@@ -268,7 +268,12 @@ def test_zero_event_slate_stays_ok_and_props_receipt_empty(tmp_path):
 
 def test_admitted_props_count_is_recorded(tmp_path, pregame):
     good, _ = pregame
-    assert _receipt(good, "player_props")["received"] == good["player_props_count"] == 8
+    # The eighth fixture outcome is Derrick Henry Anytime Touchdown, excluded
+    # before admission. Check both the receipt and the published market set.
+    assert _receipt(good, "player_props")["received"] == good["player_props_count"] == 7
+    exported = json.loads((tmp_path / "NFL/normalized/nfl_props_latest.json").read_text())
+    assert len(exported["records"]) == exported["count"] == 7
+    assert all(row["market"] != "ANYTIME_TD" for row in exported["records"])
 
 
 # ---------------------------------------------------------------------------

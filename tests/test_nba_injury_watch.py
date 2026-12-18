@@ -221,3 +221,48 @@ def test_render_markdown_includes_injury_alert_banner() -> None:
     assert "## HIGH-PRIORITY INJURY & UNDER ESCALATION" in text
     assert "Jaden McDaniels" in text
     assert "HIGH-PRIORITY UNDER 217.5" in text
+
+
+def test_player_projection_map_reads_points_from_the_producer_shape() -> None:
+    """``player_model.project`` nests points under ``stats["PTS"]["mean"]``.
+
+    Reading only the flat ``pts_mean`` spelling left every ``proj_pts`` at 0.0, so a
+    high-scoring scratch below the 20-minute floor produced no trigger at all.
+    """
+    master = {
+        "board": [
+            {
+                "away": "DEN",
+                "home": "MIN",
+                "started": False,
+                "total_mean": 230.0,
+                "injuries_home": [],
+                "injuries_away": [],
+            }
+        ],
+        "player_projections": {
+            "rows": [
+                {
+                    "event_id": "1",
+                    "team": "MIN",
+                    "player": "Anthony Edwards",
+                    "minutes": 18.0,
+                    "stats": {"PTS": {"mean": 24.3, "variance": 30.0}},
+                }
+            ]
+        },
+    }
+    assert injury_watch.player_projection_map(master) == {
+        ("MIN", "anthony edwards"): {"min": 18.0, "pts": 24.3}
+    }
+
+    now = datetime(2026, 12, 6, 18, 0, tzinfo=UTC)
+    feed = {
+        "MIN": [
+            InjuryNote(player="Anthony Edwards", status="Out", reported=now, note="", priority=None)
+        ]
+    }
+    triggers = injury_watch.detect_material_scratches(master, feed)
+    assert [t.player for t in triggers] == ["Anthony Edwards"]
+    assert triggers[0].proj_pts == 24.3
+    assert "24.3 proj pts" in triggers[0].reason

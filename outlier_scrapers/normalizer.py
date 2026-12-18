@@ -58,7 +58,9 @@ def percent_number(value: Any) -> float | None:
     number = _to_float(value)
     if number is None:
         return None
-    if 0.0 <= number <= 1.0:
+    # Fractions use one scale on both sides of zero (API +1% EV is 0.0100).
+    # Outside [-1, 1] the value is already in percent points.
+    if abs(number) <= 1.0:
         number *= 100.0
     return round(number, 3)
 

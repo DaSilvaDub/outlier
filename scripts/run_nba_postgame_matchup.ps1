@@ -1,5 +1,5 @@
 param(
-    [string]$Date = (Get-Date -Format "yyyy-MM-dd"),
+    [string]$Date = "",
     [switch]$SharedLedger
 )
 
@@ -7,11 +7,11 @@ $ErrorActionPreference = "Stop"
 
 # Automatic post-matchup NBA settlement + shadow-lean audit. No reasoning-model calls.
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$nbaData = "C:\Users\dasil\outlier_nba_data"
-$storePath = Join-Path $nbaData "store\nba_games.sqlite3"
-$reportsDir = Join-Path $nbaData "reports"
+$dataDir = if ($env:OUTLIER_NBA_DATA_DIR) { $env:OUTLIER_NBA_DATA_DIR } else { Join-Path $env:USERPROFILE 'outlier_nba_data' }
+$storePath = Join-Path $dataDir "store\nba_games.sqlite3"
+$reportsDir = Join-Path $dataDir "reports"
+$ledger = Join-Path $dataDir "ledger\feedback.sqlite3"
 $localRoot = Join-Path $env:LOCALAPPDATA "Outlier"
-$trialLedger = Join-Path $localRoot "nba_trial_ledger.sqlite3"
 $logDir = Join-Path $localRoot "logs"
 $logPath = Join-Path $logDir ("nba_postgame_matchup_{0}.log" -f (Get-Date -Format "yyyy-MM"))
 
@@ -43,7 +43,7 @@ function Invoke-Logged {
 
 # 1. Settle finished tips in the ledger (log warning if Capture holds sqlite lock, never block audit)
 $settleArgs = @("-m", "outlier_nba.cli", "settle")
-if (-not $SharedLedger) { $settleArgs += @("--db", $trialLedger) }
+if (-not $SharedLedger) { $settleArgs += @("--db", $ledger) }
 try {
     Invoke-Logged -Label "settle" -PyArgs $settleArgs -Retries 3 | Out-Null
 }
@@ -51,11 +51,11 @@ catch {
     Add-Content -LiteralPath $logPath -Encoding UTF8 -Value "=== $(Get-Date -Format o) [settle] skipped due to lock/error: $_ ==="
 }
 
-# 2. Audit today's NBA_Master_Report shadow leans against live ESPN finals + store
-$auditOut = Invoke-Logged -Label "audit" -PyArgs @(
-    "scripts\audit_nba_slate_leans.py",
-    "--date", $Date,
-    "--reports-dir", $reportsDir,
-    "--store", $storePath
-)
+# 2. Empty -Date: the audit picks yesterday before 06:00 ET, else today. -Date overrides.
+$auditArgs = @("scripts\audit_nba_slate_leans.py")
+if ($Date) {
+    $auditArgs += @("--date", $Date)
+}
+$auditArgs += @("--reports-dir", $reportsDir, "--store", $storePath)
+$auditOut = Invoke-Logged -Label "audit" -PyArgs $auditArgs
 $auditOut | Select-Object -Last 1

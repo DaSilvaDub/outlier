@@ -368,6 +368,17 @@ class EspnCache:
 Fetcher = Callable[[str], dict[str, Any]]
 
 
+def _scoreboard_has_unfinished(payload: dict[str, Any]) -> bool:
+    """Return True if a cached scoreboard day still has non-final games."""
+    for ev in payload.get("events") or ():
+        for comp in ev.get("competitions") or ():
+            st = (comp.get("status") or {}).get("type") or {}
+            name = str(st.get("name") or "")
+            if not st.get("completed") and not name.endswith(("FINAL", "POSTPONED", "CANCELED", "FORFEIT")):
+                return True
+    return False
+
+
 def fetch_scoreboards(
     days: Iterable[str],
     cache: EspnCache,
@@ -376,10 +387,11 @@ def fetch_scoreboards(
     *,
     refetch: bool = False,
 ) -> int:
-    """Fetch every uncached ``YYYYMMDD`` (all of them with ``refetch``); returns requests made."""
+    """Fetch every uncached or unfinished ``YYYYMMDD`` (all with ``refetch``); returns requests made."""
     made = 0
     for day in days:
-        if not refetch and cache.get_scoreboard(day) is not None:
+        cached = None if refetch else cache.get_scoreboard(day)
+        if cached is not None and not _scoreboard_has_unfinished(cached):
             continue
         cache.put_scoreboard(day, fetch(f"{ESPN_BASE}/scoreboard?dates={day}"))
         made += 1

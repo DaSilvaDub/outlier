@@ -13,8 +13,9 @@ from zoneinfo import ZoneInfo
 ET = ZoneInfo("America/New_York")
 
 
-def _default_yesterday_et() -> str:
-    return (datetime.now(ET).date() - timedelta(days=1)).isoformat()
+def _default_yesterday_et(now: datetime | None = None) -> str:
+    current = datetime.now(ET) if now is None else now.astimezone(ET)
+    return (current.date() - timedelta(days=1)).isoformat()
 
 
 def _find_latest_master_json(reports_dir: Path, day: str) -> Path | None:
@@ -58,10 +59,13 @@ def _load_final_scores(store_path: Path, day: str) -> dict[str, dict[str, Any]]:
 def _grade_pick(cand: dict[str, Any], score: dict[str, Any] | None) -> tuple[str, float]:
     if not score:
         return "PENDING", 0.0
+    odds_raw = cand.get("odds")
+    if not odds_raw:
+        return "UNKNOWN", 0.0
     mkt = cand.get("market")
     side = cand.get("side")
     line = cand.get("line")
-    odds = float(cand.get("odds") or -110)
+    odds = float(odds_raw)
     units = float(cand.get("units") or 0.0)
     dec = (1.0 + odds / 100.0) if odds > 0 else (1.0 + 100.0 / abs(odds))
     h_pts, a_pts = score["home_pts"], score["away_pts"]
@@ -77,12 +81,8 @@ def _grade_pick(cand: dict[str, Any], score: dict[str, Any] | None) -> tuple[str
             res = "WIN"
         else:
             res = "LOSS"
-    else:
-        val = (
-            h_pts + a_pts
-            if mkt == "TOTAL"
-            else (h_pts if mkt == "HOME_TOTAL" else a_pts)
-        )
+    elif mkt in ("TOTAL", "HOME_TOTAL", "AWAY_TOTAL"):
+        val = h_pts + a_pts if mkt == "TOTAL" else (h_pts if mkt == "HOME_TOTAL" else a_pts)
         target = float(line or 0.0)
         if val == target:
             res = "PUSH"
@@ -90,6 +90,8 @@ def _grade_pick(cand: dict[str, Any], score: dict[str, Any] | None) -> tuple[str
             res = "WIN"
         else:
             res = "LOSS"
+    else:
+        return "UNKNOWN", 0.0
 
     pnl = units * (dec - 1.0) if res == "WIN" else (-units if res == "LOSS" else 0.0)
     return res, round(pnl, 3)
@@ -134,8 +136,10 @@ def run_audit(day: str, reports_dir: Path, store_path: Path, out_dir: Path) -> d
     ]
     for g in graded:
         ln_str = f"{g['line']:g}" if g["line"] is not None else "—"
+        odds = g.get("odds")
+        odds_cell = f"{int(odds):+d}" if odds else "—"
         md_lines.append(
-            f"| {g['game']} | {g['market']} | {g['side']} | {ln_str} | {int(g['odds']):+d} | "
+            f"| {g['game']} | {g['market']} | {g['side']} | {ln_str} | {odds_cell} | "
             f"{g['units']:.1f}u | {g['final']} | **{g['outcome']}** | {g['pnl_u']:+.2f}u |"
         )
     if not graded:

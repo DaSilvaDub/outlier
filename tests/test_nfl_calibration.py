@@ -455,7 +455,7 @@ def test_touchdown_under_is_dropped_before_tier1_and_export(tmp_path):
         team="KC", opponent="BUF",
     )
     td_over = _make_prop(
-        "Kenneth Walker III", "ANYTIME_TD", 0.5, "OVER", l5=1.0, l10=0.80, books_count=3,
+        "Kenneth Walker III", "FIRST_TD", 0.5, "OVER", l5=1.0, l10=0.80, books_count=3,
         team="KC", opponent="BUF",
     )
     rush_under = _make_prop(
@@ -471,7 +471,7 @@ def test_touchdown_under_is_dropped_before_tier1_and_export(tmp_path):
     ]
     assert leaked == []
     by_key = {(p.player_name, p.market, p.position): p for p in calibrated}
-    over = by_key[("Kenneth Walker III", "ANYTIME_TD", "OVER")]
+    over = by_key[("Kenneth Walker III", "FIRST_TD", "OVER")]
     assert over.confidence_tier == "TIER_1_ANCHOR"
     assert "HIGH_HIT_RATE_ANCHOR" in over.calibration_tags
     assert by_key[("James Cook III", "RUSH_YDS", "UNDER")].confidence_tier == "TIER_1_ANCHOR"
@@ -500,7 +500,7 @@ def test_touchdown_under_is_dropped_before_tier1_and_export(tmp_path):
     mod.export_nfl_only(date="2026-09-17", out_path=out)
     rows = list(csv.DictReader(out.open(encoding="utf-8")))
     assert not any(r["market"] == "ANYTIME_TD" and r["position"] == "UNDER" for r in rows)
-    assert any(r["market"] == "ANYTIME_TD" and r["position"] == "OVER" for r in rows)
+    assert any(r["market"] == "FIRST_TD" and r["position"] == "OVER" for r in rows)
     assert any(r["market"] == "RUSH_YDS" and r["position"] == "UNDER" for r in rows)
 
 
