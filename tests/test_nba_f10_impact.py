@@ -208,9 +208,15 @@ def test_ctg_team_adjustments_parses_net_delta_and_modeled_players():
             "MEM": {"net_rating_change": None, "players": []},
         }
     }
-    assert sr._ctg_team_adjustments(impact, "DET") == (-3.5, frozenset({"cade cunningham"}))
-    assert sr._ctg_team_adjustments(impact, "MEM") == (0.0, frozenset())
-    assert sr._ctg_team_adjustments(None, "DET") == (0.0, frozenset())
+    # (net_rating_change, off_total_delta, modeled_player_keys); off delta is
+    # round(max(-3.5, 0.45 * net), 2) for a negative net and 0.0 otherwise.
+    assert sr._ctg_team_adjustments(impact, "DET") == (
+        -3.5,
+        -1.57,
+        frozenset({"cade cunningham"}),
+    )
+    assert sr._ctg_team_adjustments(impact, "MEM") == (0.0, 0.0, frozenset())
+    assert sr._ctg_team_adjustments(None, "DET") == (0.0, 0.0, frozenset())
 
 
 def _fetch_players(players, team_ids=None):

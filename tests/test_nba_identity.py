@@ -58,3 +58,11 @@ def test_resolve_team_handles_la_variants_and_unknown():
     assert resolve_team("LA Lakers") == "LAL"
     assert resolve_team("GS") == "GSW"
     assert resolve_team("LA") is None
+
+
+@pytest.mark.parametrize(
+    "raw,canonical",
+    [("NY", "NYK"), ("GS", "GSW"), ("SA", "SAS"), ("NO", "NOP"), ("UTAH", "UTA"), ("WSH", "WAS")],
+)
+def test_resolve_team_maps_espn_tricodes(raw, canonical):
+    assert resolve_team(raw) == canonical

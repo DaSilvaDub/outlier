@@ -358,6 +358,28 @@ def test_normalize_market_detail_maps_ev_outcomes_to_side_rows():
     assert under["ev_books"] == []
 
 
+def test_negative_api_ev_and_kelly_match_the_local_percent_scale():
+    """Native calculatedEV fractions use the same percent scale as local EV.
+
+    Local records store ``ev * 100`` for a negative edge. The API writer goes
+    through percent_number, which used to leave -0.05 unscaled.
+    """
+    payload = _market_detail(ev_outcomes=True)
+    average = payload["market"]["evOutcomes"][0]["calculatedEV"]["AVERAGE"]
+    average["ev"] = -0.05
+    average["kelly"] = -0.05
+
+    rows = normalize_market_detail(league="MLB", payload=payload)
+    records = normalize_ev_records(league="MLB", payload=payload)
+    over = next(row for row in rows if row["side"] == "OVER")
+    record = next(row for row in records if row["side"] == "OVER")
+
+    assert over["ev_calculated_ev_pct"] == -5.0
+    assert over["ev_kelly_pct"] == -5.0
+    assert record["calculated_ev_pct"] == -5.0
+    assert record["kelly_pct"] == -5.0
+
+
 def test_ev_metrics_prefer_selected_method_no_vig_over_legacy_top_level():
     payload = _market_detail(ev_outcomes=True)
     over_ev = payload["market"]["evOutcomes"][0]
