@@ -308,6 +308,17 @@ def project(result, logs, profiles):
                         (len(history) - 1) * mean(observed) + 5
                     )
                     stats[market] = {"mean": round(mu, 4), "variance": round(mu * dispersion, 4)}
+                for combo, parts, attrs in (
+                    ("PRA", ("PTS", "REB", "AST"), ("pts", "reb", "ast")),
+                    ("PR", ("PTS", "REB"), ("pts", "reb")),
+                    ("PA", ("PTS", "AST"), ("pts", "ast")),
+                ):
+                    observed = [sum(getattr(g, a) for a in attrs) for g in history]
+                    mu = sum(stats[p]["mean"] for p in parts)
+                    dispersion = ((len(history) - 1) * variance(observed) + 5) / (
+                        (len(history) - 1) * mean(observed) + 5
+                    )
+                    stats[combo] = {"mean": round(mu, 4), "variance": round(mu * dispersion, 4)}
                 rows.append(
                     dict(
                         event_id=game.event_id,
@@ -365,8 +376,8 @@ def render_players(report):
         "Conditional on playing. Each cell shows mean / variance. No prop bets or stakes.",
         "CTG coverage shows player views out of 15 and lineup views out of 9.",
         "",
-        "| Team | Player | Status | Games | Min | CTG | Method | PTS | REB | AST | 3PM |",
-        "|---|---|---|---:|---:|---|---|---:|---:|---:|---:|",
+        "| Team | Player | Status | Games | Min | CTG | Method | PTS | REB | AST | 3PM | PRA | PR | PA |",
+        "|---|---|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for row in report["rows"]:
         cells = [
@@ -378,8 +389,19 @@ def render_players(report):
             f"{len(row['player_views'])}/15, {len(row['lineup_views'])}/9",
             row["method"],
         ]
-        for market in MARKETS:
-            stat = row["stats"][market]
+        for market in (*MARKETS, "PRA", "PR", "PA"):
+            if market in row["stats"]:
+                stat = row["stats"][market]
+            else:
+                parts = {
+                    "PRA": ("PTS", "REB", "AST"),
+                    "PR": ("PTS", "REB"),
+                    "PA": ("PTS", "AST"),
+                }[market]
+                stat = {
+                    "mean": sum(row["stats"][p]["mean"] for p in parts),
+                    "variance": sum(row["stats"][p]["variance"] for p in parts),
+                }
             cells.append(f"{stat['mean']:.2f} / {stat['variance']:.2f}")
         lines.append("| " + " | ".join(cells) + " |")
 
