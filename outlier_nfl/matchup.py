@@ -1148,10 +1148,15 @@ def apply_matchup_signals(
             if tag not in tags:
                 tags.append(tag)
         for signal in candidates:
+            own_side = signal.side == prop.position
+            # An under signal still fades the over (weather). An over signal does not tag the under.
+            fade_over = signal.side == "UNDER" and prop.position == "OVER"
+            if not own_side and not fade_over:
+                continue
             matched = True
             if signal.tag not in tags:
                 tags.append(signal.tag)
-            if signal.side == "UNDER" and prop.position == "OVER":
+            if fade_over:
                 adj = (adj or 0.0) + signal.volume_adjustment
                 fade = True
             elif signal.side == "OVER" and prop.position == "OVER":

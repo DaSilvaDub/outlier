@@ -681,10 +681,16 @@ def apply_game_script_calibration(
 
     Returns a new list of calibrated NflPlayerProp instances.
     """
+    # best_bets owns the TD-under predicate. Import here: best_bets imports this module.
+    from outlier_nfl.best_bets import is_touchdown_under
+
     event_contexts = extract_game_script_context(game_lines)
     calibrated_props: list[NflPlayerProp] = []
 
     for prop in props:
+        # Tier-1, the high-prob export, and game-script props are this list.
+        if is_touchdown_under(prop.market, prop.position):
+            continue
         tags: list[str] = list(prop.calibration_tags)
         vol_adj: float | None = prop.calibrated_volume_adjustment
         tier: str = "STANDARD"
