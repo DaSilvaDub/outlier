@@ -418,7 +418,19 @@ def populate_sport_deliverables(
     for root in roots:
         fresh = root / "Fresh_Data" / sp
         for src, subdir in sources:
-            safe_copy(src, fresh / subdir / src.name)
+            destination = fresh / subdir / src.name
+            safe_copy(src, destination)
+            if subdir == "04_Reports" and root.resolve() in {
+                DESKTOP_TODAY.resolve(), (Path.home() / "Desktop" / "Today").resolve()
+            }:
+                from scripts.analysis_audit_logger import CENTRAL_AUDIT_LOG, record_export_receipt
+                date = re.match(r"\d{4}-\d{2}-\d{2}", src.name)
+                record_export_receipt(
+                    source=src, destination=destination, sport=sp,
+                    slate_date=date.group() if date else slate_date,
+                    producer="organize_desktop_today.py",
+                    log_path=CENTRAL_AUDIT_LOG,
+                )
             copied += 1
         if sp == "NBA":
             for src, subdir in sources:
