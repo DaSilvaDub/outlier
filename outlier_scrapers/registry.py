@@ -325,8 +325,13 @@ MLB_MARKET_ALIASES = {
     "RUNS": "R",
     "RBI": "RBI",
     "RBIS": "RBI",
+    # ``_compact`` drops every non-alphanumeric character before the lookup, so a
+    # spelling only resolves through its separator-free key. The underscored twins
+    # below are kept for readability; "HOMERUN" is what makes the singular label
+    # ("Home Run") resolve at all.
     "HOMERUNS": "HR",
     "HOME_RUNS": "HR",
+    "HOMERUN": "HR",
     "HOME_RUN": "HR",
     "STOLENBASES": "SB",
     "STOLEN_BASES": "SB",
