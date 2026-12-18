@@ -20,7 +20,7 @@ def _default_yesterday_et(now: datetime | None = None) -> str:
 
 def _find_latest_master_json(reports_dir: Path, day: str) -> Path | None:
     matches = sorted(
-        reports_dir.glob(f"nba_master_{day}_*.json"),
+        reports_dir.rglob(f"nba_master_{day}_*.json"),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )

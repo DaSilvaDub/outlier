@@ -356,6 +356,7 @@ def event_draws(
     away_net_delta: float = 0.0,
     home_off_delta: float = 0.0,
     away_off_delta: float = 0.0,
+    log_poss_delta: float = 0.0,
     apply_rest: bool = False,
 ) -> SimDraws:
     pr = predict(
@@ -374,7 +375,7 @@ def event_draws(
     e_away = pr.e_away + bias + 0.5 * away_net_delta - 0.5 * home_net_delta + away_off_delta + away_rest
     return simulate(
         SimParams.single(
-            log_poss=pr.log_poss, sigma_p=t.sigma_p, e_home=e_home,
+            log_poss=pr.log_poss + log_poss_delta, sigma_p=t.sigma_p, e_home=e_home,
             e_away=e_away, sigma_e=t.sigma_e, rho=t.rho, ot_ratio=t.ot_ratio,
             beta_pe=t.beta_pe,
         ),

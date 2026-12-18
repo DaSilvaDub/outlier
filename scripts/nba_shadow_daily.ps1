@@ -116,8 +116,8 @@ try {
             $ctgArgs = @($ctgScript, $pair, '--pages', 'players,onoff,lineups', '--without-opponents', '--headless')
             if (-not $useAutoLogin) { $ctgArgs += '--cookies-only' }
             & $python @ctgArgs 2>&1 | Out-Null
-            if ($LASTEXITCODE -eq 3 -and -not $useAutoLogin) {
-              Write-Warning "CTG cookies stale for $pair; retrying with automatic .env login..."
+            if ($LASTEXITCODE -ne 0 -and -not $useAutoLogin) {
+              Write-Warning "CTG cookies stale/failed (exit $LASTEXITCODE) for $pair; retrying with automatic .env login..."
               $useAutoLogin = $true
               & $python $ctgScript $pair --pages players,onoff,lineups --without-opponents --headless 2>&1 | Out-Null
             }

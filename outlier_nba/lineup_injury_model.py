@@ -59,18 +59,20 @@ def _load_starters_by_team(day: str, lineups_path: Path | None) -> dict[str, set
 
 
 def _load_player_impact_stats(db_path: Path) -> dict[str, dict[str, float]]:
-    """Return ``{name_key(player): {'n_games', 'avg_min', 'avg_pm'}}`` from box scores."""
+    """Return ``{name_key(player): {'n_games', 'avg_min', 'avg_pm', 'avg_ast'}}`` from box scores."""
     if not db_path.exists():
         return {}
-    by_player: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    by_player: dict[str, list[tuple[float, float, float]]] = defaultdict(list)
     conn = sqlite3.connect(db_path)
     try:
         rows = conn.execute(
-            "SELECT name, minutes, plus_minus FROM player_games "
+            "SELECT name, minutes, plus_minus, ast FROM player_games "
             "WHERE played=1 AND minutes > 0 ORDER BY start_utc DESC"
         )
-        for name, minutes, pm in rows:
-            by_player[name_key(str(name))].append((float(minutes or 0.0), float(pm or 0.0)))
+        for name, minutes, pm, ast in rows:
+            by_player[name_key(str(name))].append(
+                (float(minutes or 0.0), float(pm or 0.0), float(ast or 0.0))
+            )
     except sqlite3.Error:
         return {}
     finally:
@@ -81,10 +83,20 @@ def _load_player_impact_stats(db_path: Path) -> dict[str, dict[str, float]]:
         recent = vals[:20]
         stats[pk] = {
             "n_games": float(len(recent)),
-            "avg_min": statistics.mean(m for m, _ in recent),
-            "avg_pm": statistics.mean(pm for _, pm in recent),
+            "avg_min": statistics.mean(m for m, _, _ in recent),
+            "avg_pm": statistics.mean(pm for _, pm, _ in recent),
+            "avg_ast": statistics.mean(a for _, _, a in recent),
         }
     return stats
+
+
+def _estimate_ball_handler_pace_delta(avg_min: float, avg_ast: float, n_games: float) -> float:
+    """Log-possession pace haircut when a primary ball-handler (>=24m, >=4.5 apg) is out."""
+    if n_games < 3 or avg_min < 24.0 or avg_ast < 4.5:
+        return 0.0
+    shrink = n_games / (n_games + 8.0)
+    base = -0.025 - 0.010 * min(1.0, (avg_ast - 4.5) / 3.0)
+    return round(max(-0.040, base * shrink), 4)
 
 
 def _estimate_absence_delta(avg_min: float, avg_pm: float, n_games: float) -> float:
@@ -129,6 +141,8 @@ def augment_ctg_impact_with_lineups(
         }
         base_delta = float(entry.get("net_rating_change") or 0.0)
         added_delta = 0.0
+        base_pace_delta = float(entry.get("pace_delta") or 0.0)
+        added_pace_delta = 0.0
         team_starters = starters_by_team.get(_norm_team(team), set())
 
         for n in notes:
@@ -156,23 +170,31 @@ def augment_ctg_impact_with_lineups(
             pstat = player_stats.get(pk)
             if pstat and pstat["n_games"] >= 3:
                 delta = _estimate_absence_delta(pstat["avg_min"], pstat["avg_pm"], pstat["n_games"])
+                p_delta = _estimate_ball_handler_pace_delta(
+                    pstat["avg_min"], pstat["avg_ast"], pstat["n_games"]
+                )
                 if st == "questionable":
                     delta = round(delta * 0.5, 2)
+                    p_delta = round(p_delta * 0.5, 4)
                 added_delta += delta
-                existing_players.append(
-                    {
-                        "player": n.player,
-                        "status": n.status,
-                        "source": "lineup_minutes_model",
-                        "avg_minutes": round(pstat["avg_min"], 1),
-                        "net_rating_delta": delta,
-                    }
-                )
+                added_pace_delta += p_delta
+                p_entry: dict[str, Any] = {
+                    "player": n.player,
+                    "status": n.status,
+                    "source": "lineup_minutes_model",
+                    "avg_minutes": round(pstat["avg_min"], 1),
+                    "net_rating_delta": delta,
+                }
+                if p_delta != 0.0:
+                    p_entry["pace_delta"] = p_delta
+                existing_players.append(p_entry)
                 already_modeled.add(pk)
 
         total_delta = round(max(-6.5, min(6.5, base_delta + added_delta)), 2)
+        total_pace_delta = round(max(-0.05, min(0.0, base_pace_delta + added_pace_delta)), 4)
         entry["players"] = existing_players
         entry["net_rating_change"] = total_delta
+        entry["pace_delta"] = total_pace_delta
         teams_out[team] = entry
 
     out = dict(ctg_impact or {})
