@@ -1009,3 +1009,64 @@ def test_wnba_shooting_impairment_matches_whole_name_tokens():
     assert mean_for(
         "Allisha Gray", "ATL: Gray (Questionable; Right Finger Sprain)"
     ) == pytest.approx(healthy * 0.85, abs=0.01)
+
+
+def _wnba_pts_prop_rows(players: list[str], injury_flags: str) -> list[dict[str, object]]:
+    return [
+        {
+            "sport": "WNBA",
+            "market_type": "PTS",
+            "player": player,
+            "outcome_id": f"o{index}",
+            "event_id": "g1",
+            "line": 15.5,
+            "position": "OVER",
+            "injury_flags": injury_flags,
+            "_event_starts_at": "2026-07-25T20:00:00Z",
+        }
+        for index, player in enumerate(players)
+    ]
+
+
+def test_wnba_shared_surname_injury_does_not_take_the_shooting_discount(monkeypatch):
+    """A one-token injury name is not a hand injury for every player with that surname.
+
+    "Gray (Right Hand Contusion)" must not apply the 0.85 PTS discount to both
+    Chelsea Gray and Allisha Gray. It still applies when only one slate player
+    has the surname.
+    """
+    import outlier_scrapers.projections as projections_module
+    from outlier_scrapers.projections import build_wnba_projections
+
+    monkeypatch.setattr(
+        projections_module,
+        "get_wnba_player_features",
+        lambda *args, **kwargs: {"projected_minutes": 30.0, "points_per_minute": 0.60},
+    )
+    flags = "LVA: Gray (Questionable; Right Hand Contusion)"
+    healthy = 30.0 * 0.60
+
+    both = build_wnba_projections(
+        _wnba_pts_prop_rows(["Chelsea Gray", "Allisha Gray"], flags),
+        season=2026,
+    )
+    assert [record["row_id"] for record in both] == ["o0", "o1"]
+    for record in both:
+        assert record["distribution"]["mean"] == pytest.approx(healthy, abs=0.01)
+
+    only = build_wnba_projections(
+        _wnba_pts_prop_rows(["Allisha Gray"], flags),
+        season=2026,
+    )
+    assert only[0]["distribution"]["mean"] == pytest.approx(healthy * 0.85, abs=0.01)
+
+    # A full name still discounts only that player when another Gray is on the slate.
+    named = build_wnba_projections(
+        _wnba_pts_prop_rows(
+            ["Chelsea Gray", "Allisha Gray"],
+            "LVA: Chelsea Gray (Questionable; Right Hand Contusion)",
+        ),
+        season=2026,
+    )
+    assert named[0]["distribution"]["mean"] == pytest.approx(healthy * 0.85, abs=0.01)
+    assert named[1]["distribution"]["mean"] == pytest.approx(healthy, abs=0.01)
