@@ -55,8 +55,13 @@ def test_moments_asof_and_pace():
     assert row["stats"]["PTS"]["mean"] == 25
     assert row["stats"]["PTS"]["variance"] == pytest.approx(25 * 505 / 80)
     assert row["stats"]["3PM"]["mean"] == 2.5
+    assert row["stats"]["PRA"]["mean"] == pytest.approx(32.0)
+    assert row["stats"]["PR"]["mean"] == pytest.approx(30.0)
+    assert row["stats"]["PA"]["mean"] == pytest.approx(27.0)
     assert project(slate(110), games, {})["rows"][0]["stats"]["REB"]["mean"] == 5.5
-    assert "research only" in "\n".join(render_players(report))
+    rendered = "\n".join(render_players(report))
+    assert "research only" in rendered
+    assert "| PTS | REB | AST | 3PM | PRA | PR | PA |" in rendered
 
 
 def test_ineligible():
@@ -127,3 +132,7 @@ def test_alt_combo_floor_hit_rate_counts_games_that_clear_the_printed_line():
     # Unclamped line sits below every L5 observation, so the label stays n/n.
     steady = [game(20, 5, 6), game(21, 5, 6), game(22, 6, 5), game(25, 5, 6), game(23, 6, 5)]
     assert _l5_player_stats(steady, stats)["safest_combo"].endswith("(5/5 L5)")
+
+    # history[-5:] of a 3-game sample is the whole sample; the label uses that count.
+    short = [game(20, 5, 6), game(21, 5, 6), game(22, 6, 5)]
+    assert _l5_player_stats(short, stats)["safest_combo"].endswith("(3/3 L3)")

@@ -321,6 +321,28 @@ def event_teams(
     return out
 
 
+def team_rest_days(ds: Dataset, team: str, slate_date: str) -> int | None:
+    """Return full rest days before ``slate_date`` (0 = back-to-back, None = no prior game)."""
+    idx = TEAM_INDEX.get(team)
+    if idx is None or not len(ds.day):
+        return None
+    slate_ord = date.fromisoformat(slate_date).toordinal()
+    mask = (ds.day < slate_ord) & ((ds.home == idx) | (ds.away == idx))
+    if not np.any(mask):
+        return None
+    last_ord = int(ds.day[mask].max())
+    return max(0, (slate_ord - last_ord) - 1)
+
+
+def rest_efficiency_delta(rest_days: int | None) -> float:
+    """Offensive efficiency adjustment (pts/100) for rest/back-to-back fatigue."""
+    if rest_days == 0:
+        return -1.2
+    if rest_days is not None and rest_days >= 3:
+        return 0.3
+    return 0.0
+
+
 def event_draws(
     state: TeamState,
     home: str,
@@ -332,6 +354,9 @@ def event_draws(
     neutral: bool = False,
     home_net_delta: float = 0.0,
     away_net_delta: float = 0.0,
+    home_off_delta: float = 0.0,
+    away_off_delta: float = 0.0,
+    apply_rest: bool = False,
 ) -> SimDraws:
     pr = predict(
         state.asof,
@@ -343,8 +368,10 @@ def event_draws(
     )
     t = state.tracker
     bias = state.params.bias_weight * t.level_bias  # same correction the backtest applied
-    e_home = pr.e_home + bias + 0.5 * home_net_delta - 0.5 * away_net_delta
-    e_away = pr.e_away + bias + 0.5 * away_net_delta - 0.5 * home_net_delta
+    home_rest = rest_efficiency_delta(team_rest_days(state.ds, home, slate_date)) if apply_rest else 0.0
+    away_rest = rest_efficiency_delta(team_rest_days(state.ds, away, slate_date)) if apply_rest else 0.0
+    e_home = pr.e_home + bias + 0.5 * home_net_delta - 0.5 * away_net_delta + home_off_delta + home_rest
+    e_away = pr.e_away + bias + 0.5 * away_net_delta - 0.5 * home_net_delta + away_off_delta + away_rest
     return simulate(
         SimParams.single(
             log_poss=pr.log_poss, sigma_p=t.sigma_p, e_home=e_home,

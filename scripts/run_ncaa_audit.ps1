@@ -66,6 +66,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "auto_correct_audit.py failed with exit code $LASTEXITCODE" }
     }
 
+    # 3b. Mark logged reports for this slate as audited in analysis_audit_log.jsonl
+    $auditLoggerPy = Join-Path $outlierRepo "scripts\analysis_audit_logger.py"
+    if (Test-Path -LiteralPath $auditLoggerPy) {
+        Write-Output "[$(Get-Date -Format 'o')] Auditing logged NCAA analysis reports for $Date..."
+        & $python $auditLoggerPy audit --date $Date --sport NCAA
+        if ($LASTEXITCODE -ne 0) { throw "analysis_audit_logger.py audit failed with exit code $LASTEXITCODE" }
+    }
+
     # 4. Organize Desktop Today Audits folder
     Write-Output "[$(Get-Date -Format 'o')] Organizing Desktop Today for NCAA..."
     $organizerPy = Join-Path $outlierRepo "scripts\organize_desktop_today.py"

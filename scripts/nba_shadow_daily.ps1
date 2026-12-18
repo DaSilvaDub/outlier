@@ -3,7 +3,7 @@
   One NBA shadow day: refresh ratings, capture the market, price it with the team model, settle prior nights.
 
 .DESCRIPTION
-  ratings -> capture -> run -> settle, against a dedicated local ledger (default
+  ratings -> settle -> apply promotion evidence -> capture -> run, against a dedicated local ledger (default
   <DataDir>\ledger\feedback.sqlite3), NOT the shared calibration ledger: that file is large, sits behind
   a sync filter and has corrupted before. Everything is SHADOW (units 0). Nothing here sizes a bet and no
   reasoning model is called.
@@ -84,14 +84,74 @@ try {
     if ($Date) { $ratings += @('--date', $Date) }
     Invoke-Step 'ratings (refresh results, fit as of today)' $ratings
   }
+  Invoke-Step 'settle (prior nights)' @('settle', '--db', $Ledger)
+  if (-not $CaptureOnly) {
+    # Keep machine-specific evidence outside the checkout. Start with a fresh
+    # template each day, so a missing ledger cannot carry yesterday's approval.
+    $promotionFile = Join-Path (Split-Path -Parent $Ledger) 'nba_promotion.json'
+    $env:OUTLIER_NBA_PROMOTION_FILE = $promotionFile
+    Copy-Item -LiteralPath (Join-Path $repo 'config\nba_promotion.json') -Destination $promotionFile -Force
+    Invoke-Step 'evaluate and apply settled evidence' @('promote', '--db', $Ledger, '--config', $promotionFile, '--apply')
+  }
   Invoke-Step 'capture (market snapshots into the ledger)' @('capture', '--db', $Ledger)
   if (-not $CaptureOnly) {
+    # Best-effort CTG player/onoff/lineup refresh for today's slate teams so player_model uses ctg_ridge
+    # and ctg_onoff models fresh injuries (preventing F10 blocks).
+    $ctgScript = Join-Path (Split-Path -Parent $repo) 'nba-props-pipeline\scrapers\cleaning_the_glass\Cleaning_Glass_Multi.py'
+    $ctgStatusPath = Join-Path $DataDir 'ctg_cookie_status.json'
+    if (Test-Path -LiteralPath $ctgScript) {
+      $ctgOk = $true
+      $ctgMsg = 'ok'
+      try {
+        $slateDay = if ($Date) { $Date } else { (Get-Date).ToString('yyyy-MM-dd') }
+        $teamJson = & $python -c "import sys; from outlier_nba.ingest import espn_slate; b=espn_slate.fetch_scoreboard('$slateDay'); gs,_=espn_slate.parse_slate(b); print(','.join(sorted({t for g in gs for t in (g.away, g.home)})))" 2>$null
+        $teams = @($teamJson -split ',' | Where-Object { $_ })
+        $useAutoLogin = $false
+        for ($i = 0; $i -lt $teams.Count; $i += 2) {
+          $pair = ($teams[$i..([Math]::Min($i + 1, $teams.Count - 1))] -join ',')
+          Write-Host "== ctg player refresh ($pair)"
+          $previousPref = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            $ctgArgs = @($ctgScript, $pair, '--pages', 'players,onoff,lineups', '--without-opponents', '--headless')
+            if (-not $useAutoLogin) { $ctgArgs += '--cookies-only' }
+            & $python @ctgArgs 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 3 -and -not $useAutoLogin) {
+              Write-Warning "CTG cookies stale for $pair; retrying with automatic .env login..."
+              $useAutoLogin = $true
+              & $python $ctgScript $pair --pages players,onoff,lineups --without-opponents --headless 2>&1 | Out-Null
+            }
+            if ($LASTEXITCODE -ne 0) {
+              $ctgOk = $false
+              $ctgMsg = "CTG player refresh failed (exit $LASTEXITCODE) for $pair. Run ctg_manual_login.py."
+              Write-Warning $ctgMsg
+              break
+            }
+          } finally { $ErrorActionPreference = $previousPref }
+        }
+      } catch {
+        $ctgOk = $false
+        $ctgMsg = "CTG player refresh error: $_"
+        Write-Warning $ctgMsg
+      }
+      $statusObj = @{ status = $(if ($ctgOk) { 'ok' } else { 'stale' }); checked_utc = (Get-Date).ToUniversalTime().ToString('o'); message = $ctgMsg }
+      $statusObj | ConvertTo-Json | Set-Content -LiteralPath $ctgStatusPath -Encoding utf8
+      if (-not $ctgOk) {
+        try {
+          [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+          $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+          $nodes = $xml.GetElementsByTagName('text')
+          $nodes[0].AppendChild($xml.CreateTextNode('Outlier NBA: CTG Cookies Stale')) | Out-Null
+          $nodes[1].AppendChild($xml.CreateTextNode('CTG player/on-off refresh failed (F10 may block game lines). Run ctg_manual_login.py.')) | Out-Null
+          $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+          [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('OutlierNBA').Show($toast)
+        } catch {}
+      }
+    }
     $run = @('run', '--db', $Ledger, '--store', $store, '--draws', $Draws)
     if ($Date) { $run += @('--date', $Date) }
     Invoke-Step 'run (price the slate, record model probabilities)' $run
   }
-  Invoke-Step 'settle (prior nights)' @('settle', '--db', $Ledger)
-  if (-not $CaptureOnly) { Invoke-Step 'promote (preview only; writes nothing)' @('promote', '--db', $Ledger) }
 } finally {
   if ($madeLink) { [System.IO.Directory]::Delete($link) }   # removes the junction only, never the target
 }

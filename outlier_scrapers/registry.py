@@ -326,20 +326,25 @@ MLB_MARKET_ALIASES = {
     "R": "R",
     "RBI": "RBI",
     "RBIS": "RBI",
+    # ``_compact`` drops every non-alphanumeric character before the lookup, so a
+    # spelling only resolves through its separator-free key. The underscored twins
+    # below are kept for readability; "HOMERUN" is what makes the singular label
+    # ("Home Run") resolve at all.
     "HOMERUNS": "HR",
-    "HOMERUN": "HR",
     "HOME_RUNS": "HR",
+    "HOMERUN": "HR",
+    "HOME_RUN": "HR",
     "STOLENBASES": "SB",
     "STOLEN_BASES": "SB",
     "SINGLES": "1B",
     "DOUBLES": "2B",
     "TRIPLES": "3B",
-    "STRIKEOUTS": "SO",
-    "PITCHERSTRIKEOUTS": "SO",
-    "PITCHER_STRIKEOUTS": "SO",
     "SO": "SO",
     # Pack rows already call pitcher strikeouts "K".
     "K": "SO",
+    "STRIKEOUTS": "SO",
+    "PITCHERSTRIKEOUTS": "SO",
+    "PITCHER_STRIKEOUTS": "SO",
     "OUTS": "OUTS",
     "PITCHINGOUTS": "OUTS",
     "PITCHING_OUTS": "OUTS",

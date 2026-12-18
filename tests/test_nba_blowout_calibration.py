@@ -110,6 +110,15 @@ def test_poisoned_future_cannot_change_an_earlier_prediction() -> None:
     assert before and before == after
 
 
+def test_a_short_garbage_tail_is_not_a_blowout() -> None:
+    base = _games(4, lambda _s: 0.5)[0]
+    secs = (15, 119, 120, 398)  # "0:15", just under, exactly two minutes, "6:38"
+    rows = [replace(base, garbage_sec=s) for s in secs]
+    kept, _ = bc.samples_from_games(rows)
+    assert [s.garbage for s in kept] == [False, False, True, True]
+    assert bc.MIN_GARBAGE_SEC == 120
+
+
 def test_missing_garbage_line_handling_is_explicit_and_counted() -> None:
     games = _games(50, _logistic(-2.0, 0.3))
     missing = sum(g.garbage_sec is None for g in games)
@@ -136,11 +145,67 @@ def test_cli_reports_insufficient_on_the_fixture_and_refuses_protected_output(
     cs.ensure_summary_schema(conn)
     cs.import_summary(conn, cs.parse_summary(FIX.read_text(encoding="utf-8")))
     conn.close()
-    ok = argparse.Namespace(store=store, out=None, drop_null_garbage=False)
+    ok = argparse.Namespace(store=store, out=None, drop_null_garbage=False, null_audit=False)
     assert ctg_summary_cli.run_summary_blowout(ok) == ctg_summary_cli.EXIT_OK
     assert '"verdict": "INSUFFICIENT"' in capsys.readouterr().out
     repo = Path(ctg_summary_cli.__file__).resolve().parents[1]
-    bad = argparse.Namespace(store=store, out=repo / "data" / "x.json", drop_null_garbage=False)
+    bad = argparse.Namespace(
+        store=store, out=repo / "data" / "x.json", drop_null_garbage=False, null_audit=False
+    )
     assert ctg_summary_cli.run_summary_blowout(bad) == ctg_summary_cli.EXIT_REFUSED
-    missing = argparse.Namespace(store=tmp_path / "none.sqlite3", out=None, drop_null_garbage=False)
+    missing = argparse.Namespace(
+        store=tmp_path / "none.sqlite3", out=None, drop_null_garbage=False, null_audit=False
+    )
     assert ctg_summary_cli.run_summary_blowout(missing) == ctg_summary_cli.EXIT_REFUSED
+
+
+def _g(day: date, spread: float, margin: int, garbage_sec: int | None) -> cs.StoredGame:
+    return cs.StoredGame(
+        day, "AAA", "BBB", 100, 100 + margin, "BBB", spread, margin, 0.0, garbage_sec, "",
+        datetime(day.year, day.month, day.day, 11, tzinfo=UTC) + timedelta(days=1),
+    )  # fmt: skip
+
+
+def test_null_audit_real_zeros_look_like_real_zeros() -> None:
+    d = date(2026, 1, 5)
+    close = [_g(d, 2.5, 4, None) for _ in range(20)]  # small spread, close, no line
+    blow = [_g(d, 14.5, 30, 400) for _ in range(20)]  # big spread, blowout, line printed
+    out = bc.null_audit(close + blow)
+    rates = {r["spread"]: r["null_rate"] for r in out["by_spread_bucket"]}
+    assert rates["0-3"] == 1.0
+    assert rates["12+"] == 0.0
+    assert out["p10_margin_of_games_with_garbage"] == 30
+    assert out["null_games_with_margin_at_least_p10"] == 0
+    assert out["null_games_contradicting_none_share"] == 0.0
+
+
+def test_null_audit_flags_a_format_step_and_blowout_nulls() -> None:
+    early = [_g(date(2025, 11, 3), 12.5, 28, None) for _ in range(10)]  # blowouts, line missing
+    late = [_g(date(2026, 3, 3), 12.5, 28, 300) for _ in range(10)]
+    out = bc.null_audit(early + late)
+    months = {m["month"]: m["null_rate"] for m in out["by_month"]}
+    assert months == {"2025-11": 1.0, "2026-03": 0.0}
+    assert out["null_games_with_margin_at_least_p10"] == 10
+    assert out["null_games_contradicting_none_share"] == 1.0
+
+
+def test_null_audit_skips_suspect_and_no_spread_games_and_handles_empty() -> None:
+    d = date(2026, 1, 5)
+    bad = replace(_g(d, 5.5, 10, None), suspect="score_margin_mismatch")
+    none_spread = replace(_g(d, 5.5, 10, None), fav_by=None)
+    out = bc.null_audit([bad, none_spread])
+    assert out["n_usable"] == 0
+    assert out["null_rate"] is None
+    assert out["p10_margin_of_games_with_garbage"] is None
+
+
+def test_cli_null_audit_prints_the_audit_not_the_gate(tmp_path: Path, capsys) -> None:
+    store = tmp_path / "s.sqlite3"
+    conn = sqlite3.connect(store)
+    cs.ensure_summary_schema(conn)
+    conn.close()
+    args = argparse.Namespace(store=store, out=None, drop_null_garbage=False, null_audit=True)
+    assert ctg_summary_cli.run_summary_blowout(args) == ctg_summary_cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert '"n_usable": 0' in out
+    assert '"gate"' not in out

@@ -135,6 +135,19 @@ def test_classify_foreign_market_ignores_valid_and_shared_markets():
     assert classify_foreign_market("MLB", "Mystery Barrel Prop") is None
 
 
+def test_mlb_home_run_label_resolves_in_every_spelling():
+    """Every spelling of the banned home-run market must resolve to HR.
+
+    ``normalize_market`` compacts the value (non-alphanumerics dropped) before the
+    lookup, so an alias key that only exists in its underscored form never matches.
+    The singular label used to resolve to ``None``, which left the MLB player-prop
+    whitelist check with nothing to reject.
+    """
+    mlb = get_sport_config("MLB")
+    for value in ("Home Run", "Home Runs", "HOME_RUN", "HOME_RUNS", "HOMERUN", "home run"):
+        assert normalize_market(mlb, value) == "HR", value
+
+
 def test_new_full_game_market_aliases():
     mlb = get_sport_config("MLB")
     wnba = get_sport_config("WNBA")
