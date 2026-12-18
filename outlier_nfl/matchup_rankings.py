@@ -925,7 +925,7 @@ def render_positional_markdown(
         md.append(f"| **Probability Exceeding Avg** | **{p.prob_pct}%** | Calibrated tail probability P(X > Season Avg) |")
         md.append(f"| **Confidence Tier** | **{p.confidence_tier}** | Model conviction tier |")
         md.append(f"| **Consensus Betting Line** | **{line_str}** | Market line & best odds |")
-        md.append(f"| **Market Implied Probability** | **{implied_str}** | Devigged retail expectation |\n")
+        md.append(f"| **Market Implied Probability** | **{implied_str}** | Market implied |\n")
 
         md.append("### Secondary Advantages")
         for sec in p.secondary_advantages:
