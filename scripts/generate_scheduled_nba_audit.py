@@ -70,12 +70,18 @@ def possession_estimates(box, teams):
 
 
 def audit(day, roots, feed=fetch):
+    """Audit one slate. Returns the number of finals, or None when the NBA had no games that day."""
+    # Ask the scoreboard first: an off day delivers nothing, so the delivery check below
+    # would fail every such day. A fetch error or a payload without "events" still raises
+    # and fails the audit, so an outage is never mistaken for an off day.
+    board = feed(f"scoreboard?dates={day.replace('-', '')}&limit=100")
+    if not board["events"]:
+        return None
     receipt = verify_delivery(day, roots)
     source = Path(receipt["snapshot_paths"][0])
     originals = {name: (source / name).read_bytes() for name in receipt["sha256"]}
     if any(hashlib.sha256(data).hexdigest() != receipt["sha256"][name] for name, data in originals.items()):
         raise ValueError("Pregame snapshot changed during retrieval")
-    board = feed(f"scoreboard?dates={day.replace('-', '')}&limit=100")
     games, raw = [], {}
     expected = {f"{day}_master_daily_report.md"}
     master = originals[f"{day}_master_daily_report.md"].decode()
@@ -117,7 +123,7 @@ def audit(day, roots, feed=fetch):
                            estimated_home_eff=round(100 * home_score / possessions, 2))
             if row["projected_total"] is not None:
                 row["total_error"] = round(total - row["projected_total"], 2)
-            if row["fair_home_spread"]:
+            if row["fair_home_spread"] is not None:
                 row["winner_correct"] = (row["fair_home_spread"] < 0) == (margin > 0)
             raw[f"final_{event['id']}.json"] = json.dumps(box).encode()
         games.append(row)
@@ -168,13 +174,30 @@ def audit(day, roots, feed=fetch):
     return len(final)
 
 
+def default_roots():
+    repo_root = Path(__file__).resolve().parents[1]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    from outlier_scrapers.publication_hold import DEFAULT_EXTRA_PATHS, publication_hold_active
+
+    cfb_hold = Path(r"C:\Users\dasil\Dev\GitHub\cfb-analytics\docs\remediation\publication_hold.json")
+    if publication_hold_active(repo_root, extra_paths=(*DEFAULT_EXTRA_PATHS, cfb_hold)):
+        return (DESKTOP_TODAY,)
+    return (DESKTOP_TODAY, DRIVE_TODAY)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--date", required=True)
     parser.add_argument("--stage", nargs=2, type=Path)
     args = parser.parse_args()
     try:
-        print(f"Completed audit of {audit(args.date, args.stage or (DESKTOP_TODAY, DRIVE_TODAY))} finals.")
+        roots = tuple(args.stage) if args.stage else default_roots()
+        finals = audit(args.date, roots)
+        if finals is None:
+            print(f"No NBA games scheduled for {args.date}; nothing to audit.")
+        else:
+            print(f"Completed audit of {finals} finals.")
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(3, f"NBA audit incomplete: {exc}\n")
 
