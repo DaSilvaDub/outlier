@@ -121,7 +121,7 @@ def augment_ctg_impact_with_lineups(
     teams_out: dict[str, Any] = dict((ctg_impact or {}).get("teams") or {})
     for team, notes in injuries.items():
         entry = dict(teams_out.get(team) or {})
-        existing_players = list(entry.get("players") or ())
+        existing_players: list[Any] = list(entry.get("players") or ())
         already_modeled = {
             name_key(str(p["player"]))
             for p in existing_players

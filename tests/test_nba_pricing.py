@@ -240,8 +240,24 @@ def test_unknown_family_is_rejected(tmp_path: Path) -> None:
         promotion.status("team.NOPE", path)
 
 
-def test_committed_config_is_valid_and_all_shadow() -> None:
+def test_committed_config_only_promotes_through_explicit_override(tmp_path: Path) -> None:
     path = Path(__file__).resolve().parent.parent / "config" / "nba_promotion.json"
+    # PR #535 explicitly configured the manual blend. Never mistake it for
+    # evidence-based promotion or permit silent changes to its weight.
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    assert cfg["manual_override"] is True
+    assert cfg["max_model_weight"] == promotion.MAX_MODEL_WEIGHT
+    assert set(cfg["families"]) == set(promotion.TEAM_FAMILIES)
     for fam in promotion.TEAM_FAMILIES:
-        assert promotion.status(fam, path) == "shadow"
-        assert promotion.model_weight(fam, path) == 0.0
+        assert promotion.status(fam, path) == "promoted"
+        assert promotion.model_weight(fam, path) == 0.175 <= promotion.MAX_MODEL_WEIGHT
+
+    copy = tmp_path / "nba_promotion.json"
+    copy.write_bytes(path.read_bytes())
+    promotion.set_manual_override(False, path=copy)
+    decisions = promotion.preview({}, copy)
+    for fam in promotion.TEAM_FAMILIES:
+        assert promotion.status(fam, copy) == "shadow"
+        assert promotion.model_weight(fam, copy) == 0.0
+        assert decisions[fam]["status"] == "shadow"
+        assert decisions[fam]["model_weight"] == 0.0
