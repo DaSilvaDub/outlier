@@ -45,7 +45,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$outlierRepo = "C:\Users\dasil\Dev\GitHub\outlier"
+$outlierRepo = if ($env:OUTLIER_SCHEDULED_REPO_ROOT) { $env:OUTLIER_SCHEDULED_REPO_ROOT } else { Split-Path -Parent $PSScriptRoot }
 $nbaDataDir = if ($env:OUTLIER_NBA_DATA_DIR) { $env:OUTLIER_NBA_DATA_DIR } else { Join-Path $env:USERPROFILE 'outlier_nba_data' }
 
 function Get-EasternNow {

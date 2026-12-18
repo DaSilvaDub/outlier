@@ -473,3 +473,45 @@ def test_upsert_appends_to_a_readable_log(tmp_path: Path) -> None:
     rows = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
     assert len(rows) == 2
     assert rows[0]["sha256"] == "z"
+
+
+def test_record_export_receipt_is_idempotent_and_hash_verified(tmp_path: Path) -> None:
+    import pytest
+
+    src = tmp_path / "src" / "2026-12-18_report.md"
+    dst = tmp_path / "Desktop" / "04_Reports" / src.name
+    src.parent.mkdir(parents=True)
+    dst.parent.mkdir(parents=True)
+    src.write_text("# report\n", encoding="utf-8")
+    dst.write_text("# report\n", encoding="utf-8")
+    log = tmp_path / "audit" / "log.jsonl"
+    kwargs = dict(source=src, destination=dst, sport="NCAA", slate_date="2026-12-18",
+                  producer="test", log_path=log)
+
+    aal.record_export_receipt(**kwargs)
+    aal.record_export_receipt(**kwargs)  # same bytes + path: no duplicate row
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["report_kind"] == "export_receipt"
+    assert rows[0]["sha256"] == aal.compute_sha256(src)
+
+    dst.write_text("# tampered\n", encoding="utf-8")
+    with pytest.raises(OSError):
+        aal.record_export_receipt(**kwargs)
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_record_export_receipt_refuses_unreadable_registry(tmp_path: Path, monkeypatch) -> None:
+    import pytest
+
+    src = tmp_path / "a.md"
+    dst = tmp_path / "b.md"
+    src.write_text("x", encoding="utf-8")
+    dst.write_text("x", encoding="utf-8")
+    log = tmp_path / "log.jsonl"
+    log.write_text("keep\n", encoding="utf-8")
+    monkeypatch.setattr(aal, "_try_read_jsonl", lambda _p: None)
+    with pytest.raises(OSError):
+        aal.record_export_receipt(source=src, destination=dst, sport="NCAA",
+                                  slate_date="2026-12-18", producer="t", log_path=log)
+    assert log.read_text(encoding="utf-8") == "keep\n"

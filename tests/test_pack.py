@@ -2798,10 +2798,9 @@ def test_standalone_pack_health_gate_still_fails_closed_without_confirmation(mon
         build_feed_health_by_league(["MLB"])
 
 
-# 22. House rule: pack hard-bans HR and Walks Allowed tokens.
-#     HRR/BB are whitelist-admitted at generation and are not pack-excluded.
+# 22. House rule: pack hard-bans home runs, HRR, and walks by canonical code.
 def test_excluded_markets_dropped():
-    for token in ("HR", "HOME_RUNS", "WALKS_ALLOWED"):
+    for token in ("HR", "HOME_RUNS", "HomeRuns", "HRR", "WALKS", "WALKS_ALLOWED", "BBA"):
         card = ev_card(market=token, market_type=token)
         assert make_row(card, []) is None, f"{token} should be excluded from the pack"
 
@@ -2813,9 +2812,7 @@ def test_excluded_market_matches_market_type_fallback():
 
 
 def test_non_excluded_markets_kept():
-    # HITS is fine; BBA (walks allowed, pitcher) is a different market and stays.
     assert make_row(ev_card(market="HITS", market_type="HITS"), []) is not None
-    assert make_row(ev_card(market="BBA", market_type="BBA"), []) is not None
 
 
 def test_double_double_under_dropped():
@@ -2831,9 +2828,17 @@ def test_is_excluded_market():
     assert is_excluded_market("HR", None) is True
     assert is_excluded_market(None, "WALKS_ALLOWED") is True
     assert is_excluded_market("HITS", "HITS") is False
-    assert is_excluded_market(None, "HRR") is False
-    assert is_excluded_market("bb", None) is False
+    assert is_excluded_market(None, "HRR") is True
+    assert is_excluded_market("bb", None) is True
     assert is_excluded_market(None, None) is False
+
+
+def test_excluded_market_uses_canonical_code_for_home_runs_hrr_and_walks():
+    """HomeRuns is HR; HRR and walks are banned even when the SO whitelist misses them."""
+    assert is_excluded_market("HomeRuns", None) is True
+    assert is_excluded_market("Hits+Runs+RBIs", None) is True
+    assert is_excluded_market("Walks", None) is True
+    assert is_excluded_market("SO", None) is False
 
 
 # 24. House rule: plus-money longshots (+150 or longer) are hard-filtered.
@@ -3650,6 +3655,20 @@ def test_alt_line_fallback_priced_line_is_signed_for_spread():
     assert row["line"] == "+1.5"
     assert row["priced_line"] == "+2.5"
     assert "ev_line_fallback:priced_at=+2.5" in row["data_quality_flags"]
+
+
+def test_mlb_dossier_asks_for_pitcher_strikeouts_game_lines_and_team_runs():
+    dossier = build_dossier(
+        [{"market_type": "PLAYER_PROP", "selection": "Cole Over 5.5 K", "line": 5.5, "price": -110}],
+        "MLB",
+    )
+    markets = next(line for line in dossier.splitlines() if line.startswith("- *Markets:*"))
+    assert "F5" not in markets
+    assert "H+R+RBI" not in markets
+    assert "NRFI" not in markets
+    assert "pitcher strikeouts" in markets
+    assert "game lines" in markets
+    assert "team run totals" in markets
 
 
 def test_dossier_and_briefing_show_matchup_not_bare_hash():

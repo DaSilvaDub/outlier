@@ -851,13 +851,30 @@ def test_explicit_zero_hit_rate_is_known_but_below_the_floor():
     assert [(i.player_name, i.actionable) for i in inventory] == [("Kenneth Walker III", False)]
 
 
-def test_alt_floor_implied_probability_is_the_break_even_fraction():
-    """#261: implied_probability mirrors the exact-quote break-even fraction, never a win probability."""
+def test_alt_floor_implied_probability_stays_a_percentage():
+    """Half-point floors keep implied_probability as a 0-100 percentage.
+
+    schema.py and best_bets._pct treat that field as a percentage. Copying
+    break_even_probability (0-1) over it turns 58.333 into 0.5833, and _pct
+    then returns ~0.0058. The 0-1 quote stays on break_even_probability.
+    Markdown still prints the break-even rate, not this field.
+    """
+    from outlier_nfl.best_bets import _pct
+
     found, top3, master, inventory = _kc_rush_scan(_KC_RATES)
-    assert found.implied_probability == found.break_even_probability
-    assert found.implied_probability == pytest.approx(140 / 240, abs=1e-3)
+    assert found.target_odds == -140
+    assert found.break_even_probability == pytest.approx(140 / 240)
+    scaled = _pct(found.to_dict()["implied_probability"])
+    assert found.implied_probability == pytest.approx(58.333, abs=1e-3), (
+        f"implied_probability={found.implied_probability!r} "
+        f"break_even={found.break_even_probability!r} _pct={scaled!r}"
+    )
+    assert found.to_dict()["implied_probability"] == pytest.approx(58.333, abs=1e-3)
+    assert scaled == pytest.approx(found.break_even_probability, abs=1e-4)
     assert found.actionable is False and found.calibrated_probability is None
     assert inventory == []
+    report = render_alt_floors_markdown(top3, master, date_str="2026-09-13")
+    assert "58.33%" in report
 
 
 # --- the inactive and starter joins key on the shared name normalizer ---

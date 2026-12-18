@@ -184,8 +184,14 @@ def _decide(cfg: dict[str, Any], evidence: Mapping[str, Evidence]) -> dict[str, 
         ev = evidence.get(family, Evidence(n_settled=0))
         fam = _family(cfg, family)
         failed = _failures(ev, cfg["thresholds"])
-        promoted = not failed
-        weight = min(max(ev.fitted_weight or 0.0, 0.0), cap) if promoted else 0.0
+        override = bool(cfg.get("manual_override"))
+        promoted = override or (not failed)
+        if not failed:
+            weight = min(max(ev.fitted_weight or 0.0, 0.0), cap)
+        elif override:
+            weight = min(max(float(fam.get("model_weight") or 0.175), 0.0), cap)
+        else:
+            weight = 0.0
         new = {
             "status": "promoted" if promoted else "shadow",
             "model_weight": weight,
@@ -219,3 +225,24 @@ def evaluate(
         )
     _write(cfg, Path(path))
     return decisions
+
+
+def set_manual_override(
+    enabled: bool,
+    weight: float = 0.175,
+    path: Path = DEFAULT_PATH,
+) -> dict[str, Any]:
+    """Explicit owner override to promote or return all team families to shadow."""
+    cfg = _load(Path(path))
+    cap = float(cfg["max_model_weight"])
+    clamped = min(max(float(weight), 0.0), cap) if enabled else 0.0
+    cfg["manual_override"] = bool(enabled)
+    for family in TEAM_FAMILIES:
+        fam = _family(cfg, family)
+        cfg["families"][family] = {
+            **fam,
+            "status": "promoted" if enabled else "shadow",
+            "model_weight": clamped,
+        }
+    _write(cfg, Path(path))
+    return cfg

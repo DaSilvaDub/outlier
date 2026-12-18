@@ -1,6 +1,9 @@
 from outlier_scrapers.paths import PROJECT_ROOT, league_paths
 from outlier_scrapers.registry import (
+    BASKETBALL_MARKET_ALIASES,
+    MLB_MARKET_ALIASES,
     MLB_TEAM_DISPLAY,
+    _compact,
     classify_foreign_market,
     get_sport_config,
     normalize_market,
@@ -133,6 +136,45 @@ def test_classify_foreign_market_ignores_valid_and_shared_markets():
     assert classify_foreign_market("MLB", "TOTAL") is None
     assert classify_foreign_market("WNBA", "POINTS") is None
     assert classify_foreign_market("MLB", "Mystery Barrel Prop") is None
+
+
+def test_market_alias_keys_are_compact_and_every_key_still_resolves():
+    """_compact strips separators before lookup, so an underscored key never matches.
+
+    Every stored key is already compact, and the old underscored spellings still
+    resolve through that compact key.
+    """
+    still_resolve = {
+        "MLB": {
+            "HOME_RUN": "HR",
+            "HOME_RUNS": "HR",
+            "STOLEN_BASES": "SB",
+            "PITCHER_STRIKEOUTS": "SO",
+            "PITCHING_OUTS": "OUTS",
+            "EARNED_RUNS": "ER",
+            "HITS_ALLOWED": "HA",
+            "MONEYLINE_THREE_WAY": "ML_3WAY",
+            "WINNING_MARGIN": "MARGIN",
+        },
+        "WNBA": {
+            "THREE_POINTERS": "3PTS",
+            "POINTS_REBOUNDS": "PR",
+            "POINTS_ASSISTS": "PA",
+            "REBOUNDS_ASSISTS": "RA",
+            "POINTS_REBOUNDS_ASSISTS": "PRA",
+            "STEALS_BLOCKS": "S+B",
+            "MONEYLINE_THREE_WAY": "ML_3WAY",
+            "WINNING_MARGIN": "MARGIN",
+        },
+    }
+    tables = {"MLB": MLB_MARKET_ALIASES, "WNBA": BASKETBALL_MARKET_ALIASES}
+    for league, table in tables.items():
+        config = get_sport_config(league, allow_disabled=True)
+        for key, code in table.items():
+            assert _compact(key) == key, key
+            assert normalize_market(config, key) == code
+        for label, code in still_resolve[league].items():
+            assert normalize_market(config, label) == code, label
 
 
 def test_mlb_home_run_label_resolves_in_every_spelling():
