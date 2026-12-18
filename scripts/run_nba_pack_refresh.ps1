@@ -5,7 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$outlierRepo = Split-Path -Parent $PSScriptRoot
+$outlierRepo = if ($env:OUTLIER_SCHEDULED_REPO_ROOT) { $env:OUTLIER_SCHEDULED_REPO_ROOT } else { Split-Path -Parent $PSScriptRoot }
 
 try {
     Write-Output "[$(Get-Date -Format 'o')] Starting NBA Daily Pack Refresh..."
