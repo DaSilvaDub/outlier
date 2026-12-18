@@ -46,11 +46,11 @@ from outlier_nfl.api import OutlierNflApiClient
 from outlier_nfl.weekly import next_game_date
 
 found = next_game_date(
-    OutlierNflApiClient().fetch_schedule()["events"],
+    OutlierNflApiClient().fetch_schedule()['events'],
     date.fromisoformat(sys.argv[1]),
 )
 if not found:
-    sys.exit("no NFL game after " + sys.argv[1])
+    sys.exit('no NFL game after ' + sys.argv[1])
 print(found)
 '@
     Push-Location -LiteralPath $outlierRepo

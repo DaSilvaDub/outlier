@@ -107,13 +107,19 @@ Write-Host "`n[3/4] Syncing NFL Pipeline..." -ForegroundColor Yellow
 $nflRefreshScript = Join-Path $PSScriptRoot "refresh_nfl_pack.ps1"
 if (Test-Path -LiteralPath $nflRefreshScript) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $nflRefreshScript -SkipPipeline -Date $Date
-    if ($LASTEXITCODE -ne 0) { throw "Sport sync stage failed with exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -eq 4) {
+        Write-Host "NFL-NO-SLATE: nothing to publish for $Date." -ForegroundColor DarkGray
+    }
+    elseif ($LASTEXITCODE -ne 0) { throw "Sport sync stage failed with exit code $LASTEXITCODE" }
     # If today has no direct Sunday slate, also check tomorrow (e.g. Sunday)
     $nextDate = ([DateTime]::Parse($Date)).AddDays(1).ToString("yyyy-MM-dd")
     if (Test-Path "C:\Users\dasil\Dev\GitHub\outlier\data\NFL\normalized\nfl_best_bets_$nextDate.json") {
         Write-Host "Also syncing upcoming Sunday slate ($nextDate)..." -ForegroundColor Yellow
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $nflRefreshScript -SkipPipeline -Date $nextDate
-        if ($LASTEXITCODE -ne 0) { throw "Sport sync stage failed with exit code $LASTEXITCODE" }
+        if ($LASTEXITCODE -eq 4) {
+            Write-Host "NFL-NO-SLATE: nothing to publish for $nextDate." -ForegroundColor DarkGray
+        }
+        elseif ($LASTEXITCODE -ne 0) { throw "Sport sync stage failed with exit code $LASTEXITCODE" }
     }
 } else {
     throw "NFL refresh script not found at $nflRefreshScript"

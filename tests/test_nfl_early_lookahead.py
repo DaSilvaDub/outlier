@@ -83,6 +83,10 @@ def test_early_script_uses_the_schedule_and_does_not_publish_latest():
     script = EARLY_SCRIPT.read_text(encoding="utf-8")
     assert "DayOfWeek" not in script
     assert "next_game_date" in script
+    # Windows PowerShell 5.1 strips embedded double quotes from python -c.
+    code = script.split("$code = @'\n", 1)[1].split("\n'@", 1)[0]
+    assert '"' not in code
+    compile(code, str(EARLY_SCRIPT), "exec")
     assert "--no-write-latest" in script
     # Morning 08:00 and the pack refresh keep publishing the current card.
     morning = MORNING_SCRIPT.read_text(encoding="utf-8")

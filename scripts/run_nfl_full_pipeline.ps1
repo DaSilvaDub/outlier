@@ -66,6 +66,10 @@ try {
     if ($Date) { $refreshArgs += @("-Date", $Date) }
     if ($SkipDrive) { $refreshArgs += @("-SkipDrive") }
     & powershell.exe @refreshArgs
+    if ($LASTEXITCODE -eq 4) {
+        Write-Output "[$(Get-Date -Format 'o')] NFL-NO-SLATE: no rows to publish for $Date; skipping Drive staging. Not an error."
+        exit 0
+    }
     if ($LASTEXITCODE -ne 0) { throw "refresh_nfl_pack.ps1 failed with exit code $LASTEXITCODE" }
     Write-Output "[$(Get-Date -Format 'o')] Stage 2 complete."
 
