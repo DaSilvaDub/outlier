@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from outlier_nba.ingest.espn import GameRow
+from outlier_nba.pace import PacePrior, fit_pace
 from outlier_nba.ratings import possessions as P
 from outlier_nba.ratings import ridge as R
 from tests.nba_synth import make_league, make_season
@@ -80,6 +81,19 @@ def _fit(ds, mask=None, now=None, prior=None, **kw):
         now_day=int(ds.day.max()) + 1 if now is None else now,
         prior=prior or R.RatingPrior(),
         **params,
+    )
+
+
+def _fit_pace(ds):
+    return fit_pace(
+        ds,
+        np.ones(len(ds), dtype=bool),
+        now_day=int(ds.day.max()) + 1,
+        lam=FREE["lam"],
+        tau=FREE["tau"],
+        lam_mu=FREE["lam_mu"],
+        lam_po=FREE["lam_po"],
+        prior=PacePrior(),
     )
 
 
@@ -219,3 +233,41 @@ def test_missing_away_turnovers_are_not_an_exact_possession() -> None:
     base = 0.5 * ((90 + P.FTA_WEIGHT * 20) + (88 + P.FTA_WEIGHT * 22))
     adj = 0.5 * ((12 - 10) + (14 - 9))
     assert ds.poss[by_id["b"]] == pytest.approx(base + adj)
+
+
+def test_nonpositive_possession_row_fits_like_the_dataset_without_it() -> None:
+    """A poss <= 0 box is dropped, so it cannot move the rating or pace fit."""
+    games = make_season(make_league(seed=3), "2018-19", START, seed=4, games_per_team=4)
+    bad = _game(
+        game_id="bad",
+        start_utc=START + timedelta(days=400),
+        home_fga=40,
+        home_fta=10,
+        home_oreb=50,
+        home_tov=5,
+        away_fga=40,
+        away_fta=10,
+        away_oreb=50,
+        away_tov=5,
+    )
+    assert P.team_possessions(40, 10, 50, 5) == pytest.approx(-0.6)
+    clean = P.build_dataset(games)
+    mixed = P.build_dataset([*games, bad])
+    clean_r, mixed_r = _fit(clean), _fit(mixed)
+    clean_p, mixed_p = _fit_pace(clean), _fit_pace(mixed)
+    same = (
+        mixed_r.mu == clean_r.mu
+        and mixed_r.n_games == clean_r.n_games
+        and np.array_equal(mixed_r.off, clean_r.off)
+        and np.array_equal(mixed_r.deff, clean_r.deff)
+        and mixed_p.mu == clean_p.mu
+        and mixed_p.n_games == clean_p.n_games
+        and np.array_equal(mixed_p.team, clean_p.team)
+        and len(mixed) == len(clean)
+        and all(g.game_id != "bad" for g in mixed.games)
+    )
+    assert same, (
+        f"rating mu {clean_r.mu:.2f} -> {mixed_r.mu:.2f}; "
+        f"pace mu {clean_p.mu:.2f} -> {mixed_p.mu}; "
+        f"rows {len(clean)} -> {len(mixed)}"
+    )
