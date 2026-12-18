@@ -319,21 +319,28 @@ def _slate_injuries(espn_notes: dict, games: list) -> tuple[dict, dict]:
     return outlier_injuries.merge_injuries(espn_notes, notes), receipt
 
 
-def _slate_ctg_impact(injuries: dict, games: list) -> dict:
-    """Shadow receipt of CTG on/off injury impact per slate team; never changes a decision."""
+def _slate_ctg_impact(injuries: dict, games: list, *, day: str = "") -> dict:
+    """CTG on/off + lineup/minutes injury impact per slate team."""
     from outlier_nba import slate_report
     from outlier_nba.ingest import ctg_hub, ctg_onoff
+    from outlier_nba.lineup_injury_model import augment_ctg_impact_with_lineups
 
     slate_teams = {t for g in games for t in (g.home, g.away)}
     try:
-        return ctg_onoff.slate_receipt(
+        receipt = ctg_onoff.slate_receipt(
             ctg_hub.nba_root(),
             {code: injuries.get(code, []) for code in sorted(slate_teams)},
             now=_utc_now(),
             fresh_hours=slate_report.SlateConfig().fresh_injury_hours,
         )
     except Exception as exc:  # shadow only: a hub or parse problem must not stop the slate
-        return {"source": "ctg_onoff_shadow", "teams": {}, "error": f"{type(exc).__name__}: {exc}"}
+        receipt = {"source": "ctg_onoff_shadow", "teams": {}, "error": f"{type(exc).__name__}: {exc}"}
+    if day:
+        try:
+            receipt = augment_ctg_impact_with_lineups(receipt, injuries, day=day)
+        except Exception as exc:
+            receipt["lineup_model_error"] = f"{type(exc).__name__}: {exc}"
+    return receipt
 
 
 def _slate_player_report(result, cache_dir, price_audit: dict) -> dict:
@@ -418,7 +425,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     injuries, injury_receipt = _slate_injuries(
         espn_slate.parse_injuries(injuries_raw, espn_slate.team_names(board)), games
     )
-    ctg_impact = _slate_ctg_impact(injuries, games)
+    ctg_impact = _slate_ctg_impact(injuries, games, day=day)
     slate_teams = {t for g in games for t in (g.home, g.away)}
     result = slate_report.run_slate(
         state,
@@ -426,7 +433,7 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
         injuries,
         now=_utc_now(),
         day=day,
-        cfg=slate_report.SlateConfig(n_draws=args.draws),
+        cfg=slate_report.SlateConfig(n_draws=args.draws, apply_rest=True),
         skipped=tuple(f"event {e}: unresolved team" for e in skipped),
         # Outlier answering for every slate team is a usable feed even when ESPN's is empty.
         injuries_verified=espn_slate.injury_feed_usable(injuries_raw)
@@ -435,11 +442,25 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     )
     from dataclasses import replace
 
+    from outlier_nba.game_scripts import build_game_scripts
+    from outlier_nba.prop_over_staple import build_top_prop_overs
+
     players = _slate_player_report(
         result, args.cache_dir or espn.default_cache_dir(), price_audit
     )
+    try:
+        top_props = build_top_prop_overs(price_audit, result)
+    except Exception as exc:
+        print(f"Top player prop overs unavailable: {exc}", file=sys.stderr)
+        top_props = ()
     alerts = tuple(getattr(args, "injury_alerts", ()) or ())
-    result = replace(result, player_report=players, injury_alerts=alerts)
+    result = replace(result, player_report=players, injury_alerts=alerts, top_prop_overs=top_props)
+    try:
+        scripts = build_game_scripts(result)
+    except Exception as exc:
+        print(f"Game scripts unavailable: {exc}", file=sys.stderr)
+        scripts = ()
+    result = replace(result, game_scripts=scripts)
     report, data = slate_report.write_outputs(result, out_dir)
     if getattr(args, "_last_outputs", None) is not None:
         args._last_outputs["report"] = report

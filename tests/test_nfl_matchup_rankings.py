@@ -451,6 +451,12 @@ def test_ranked_candidate_carries_the_consensus_line_across_spellings():
     assert walker.prop_odds == -115
     assert walker.prop_implied == 53.5
 
+    report = render_positional_markdown(
+        "TOP 5 RUNNING BACK MATCHUP BOOSTS", [walker], "2026-10-19"
+    )
+    assert "| **Market Implied Probability** | **53.5%** | Market implied |" in report
+    assert "Devigged" not in report
+
     brown = {c.player: c for c in engine.evaluate_wrs()}["A.J. Brown"]
     assert brown.prop_line == 5.5
     assert brown.prop_odds == 105
