@@ -17,7 +17,7 @@ from typing import Any, Mapping, Sequence
 
 from outlier_scrapers import feed_health, probability_blend, slate_quality
 from outlier_scrapers.game_totals import is_full_game_total
-from outlier_scrapers.normalizer import ALLOWED_MLB_PLAYER_PROPS
+from outlier_scrapers.normalizer import ALLOWED_MLB_PLAYER_PROPS, ALLOWED_MLB_TEAM_PROPS
 from outlier_scrapers.pack_market import (
     _align_gameline_team,
     _coalesce,
@@ -47,7 +47,12 @@ from outlier_scrapers.pack_projections import (
     apply_learned_probability_blend,
     apply_shadow_projection,
 )
-from outlier_scrapers.registry import get_sport_config, normalize_market, team_display_name
+from outlier_scrapers.registry import (
+    classify_foreign_market,
+    get_sport_config,
+    normalize_market,
+    team_display_name,
+)
 from outlier_scrapers.schema import ValidationError
 from outlier_scrapers.sizing import compute_historical_edge, compute_sizing
 from outlier_scrapers.team_totals import is_team_total_proposition
@@ -391,23 +396,16 @@ def _mlb_player_prop_off_whitelist(
     proposition: Any,
     has_player: bool,
 ) -> bool:
-    """True when an MLB player prop is outside ``ALLOWED_MLB_PLAYER_PROPS``."""
+    """True when an MLB prop is outside the generation whitelist.
+
+    Player props must resolve to SO and team props to R or TOTAL. An unresolved
+    code fails closed. A market only another league recognizes stays, so the
+    cross-sport flag can stand that row down.
+    """
     if sport != "MLB":
         return False
     market_type_upper = str(market_type or "").upper()
-    if market_type_upper in slate_quality.GAMELINE_TYPES or market_type_upper in {
-        "TEAM_PROP",
-        "GAME_PROP",
-    }:
-        return False
-    token = str(market_token or "").upper()
-    hints = slate_quality.PLAYER_PROP_HINTS
-    if not (
-        has_player
-        or market_type_upper == "PLAYER_PROP"
-        or token in hints
-        or market_type_upper in hints
-    ):
+    if market_type_upper in slate_quality.GAMELINE_TYPES or market_type_upper == "GAME_PROP":
         return False
     config = get_sport_config("MLB")
     canonical_codes = frozenset(config.market_aliases.values())
@@ -421,7 +419,23 @@ def _mlb_player_prop_off_whitelist(
         if code in canonical_codes:
             resolved = code
             break
-    return resolved is not None and resolved not in ALLOWED_MLB_PLAYER_PROPS
+    if market_type_upper == "TEAM_PROP":
+        return resolved not in ALLOWED_MLB_TEAM_PROPS
+    token = str(market_token or "").upper()
+    hints = slate_quality.PLAYER_PROP_HINTS
+    if not (
+        has_player
+        or market_type_upper == "PLAYER_PROP"
+        or token in hints
+        or market_type_upper in hints
+    ):
+        return False
+    if resolved in ALLOWED_MLB_PLAYER_PROPS:
+        return False
+    for value in (market_token, proposition, market_type):
+        if classify_foreign_market("MLB", value):
+            return False
+    return True
 
 
 def _resolve_candidate_identity(
@@ -449,7 +463,13 @@ def _resolve_candidate_identity(
     market_token = card.get("market") or ref.get("market")
     market_type = card.get("market_type") or ref.get("market_type") or market_token
     token = str(market_token or "").upper()
-    if token in slate_quality.PLAYER_PROP_HINTS and token != "PLAYER_PROP":
+    # SO is a player hint. Rewriting TEAM_PROP would keep team strikeouts as pitcher SO.
+    if (
+        token in slate_quality.PLAYER_PROP_HINTS
+        and token != "PLAYER_PROP"
+        and str(market_type or "").upper()
+        not in slate_quality.GAMELINE_TYPES | {"TEAM_PROP", "GAME_PROP"}
+    ):
         market_type = token
     proposition = (
         card.get("proposition")
