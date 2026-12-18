@@ -50,6 +50,22 @@ def remaining_week_dates(events: Iterable[Mapping[str, Any]], today: date) -> li
     return sorted(dates)
 
 
+def next_game_date(events: Iterable[Mapping[str, Any]], today: date) -> str | None:
+    """Earliest Eastern slate date strictly after ``today`` that has a game.
+
+    Weekday is not a filter. Saturday and Friday slates are on the schedule,
+    and a fixed Sun/Mon/Thu list skips them.
+    """
+    dates: set[str] = set()
+    for event in events:
+        day = to_eastern_date(event.get("scheduledTime") or event.get("startTime"))
+        if not day:
+            continue
+        if date.fromisoformat(day) > today:
+            dates.add(day)
+    return min(dates) if dates else None
+
+
 class RequiredStageError(RuntimeError):
     """A slate run's required stage receipt was not OK; the weekly card is not written."""
 
