@@ -74,7 +74,7 @@ from outlier_nfl.schema import (
     validate_schedule_payload,
 )
 from outlier_nfl.roster import EVIDENCED_STARTER_STATUSES, build_team_roster_index
-from outlier_nfl.best_bets import TraceInputs, build_best_bets, render_best_bets_markdown
+from outlier_nfl.best_bets import TraceInputs, build_best_bets, excluded_prop_market, render_best_bets_markdown
 from outlier_nfl.run_context import SourceRecord, make_run_context, parse_utc
 from outlier_nfl.run_writer import RunWriter
 from outlier_nfl.season_phase import season_phase_receipt, slate_season_type
@@ -384,6 +384,9 @@ class NflPipeline:
             else:
                 all_player_props = []
                 receipts.append(receipt("player_props", "EMPTY", received=0))
+
+        # Apply the same exclusions before ranking, scripts and high-probability exports.
+        all_player_props = [p for p in all_player_props if not excluded_prop_market(p.market)]
 
         # A slate with games but no admitted props (feed glitch, props not posted
         # yet, or none matching the slate) must not pass as a complete slate (F03).
