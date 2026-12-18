@@ -30,6 +30,7 @@ from outlier_nfl.constants import (
     MARKET_TYPE_GAMELINE,
     MARKET_TYPE_TEAM_PROP,
 )
+from outlier_nfl.floor_probability import odds_probability
 from outlier_nfl.models import BookPrice, NflGameLine
 from outlier_nfl.schema import dedupe_quotes, game_line_key
 from outlier_nfl.utils import coerce_odds, format_signed_line
@@ -146,19 +147,12 @@ def american_to_implied_probability(odds: int | float | str | None) -> float | N
     else:
         return None
 
-    import math
-    if not math.isfinite(val):
+    # |price| < 100, including a feed zero, is not an American price.
+    # odds_probability already rejects those; a zero used to convert as 50%.
+    prob = odds_probability(val)
+    if prob is None:
         return None
-
-    if val == 0:
-        return 50.0
-    elif val > 0:
-        p = (100.0 / (val + 100.0)) * 100.0
-    else:
-        abs_val = abs(val)
-        p = (abs_val / (abs_val + 100.0)) * 100.0
-
-    return round(p, 3)
+    return round(prob * 100.0, 3)
 
 
 # Pick'em / DFS keys excluded from sportsbook_best_odds / the card price.
@@ -197,6 +191,21 @@ def _book_odds_pair(entry: Any) -> tuple[str | None, int | None]:
     return None, None
 
 
+def best_american_odds(quotes: Any) -> int | None:
+    """Highest American price among quotes ``odds_probability`` accepts.
+
+    ``max(odds)`` ranks a feed zero above every favorite.
+    """
+    best: int | None = None
+    for raw in quotes:
+        if odds_probability(raw) is None:
+            continue
+        price = int(raw)
+        if best is None or price > best:
+            best = price
+    return best
+
+
 def sportsbook_best_american(books: Any) -> int | None:
     """Best (highest / least-negative) American price excluding pick'em books.
 
@@ -205,14 +214,13 @@ def sportsbook_best_american(books: Any) -> int | None:
     """
     if not books:
         return None
-    best: int | None = None
+    eligible: list[int | None] = []
     for entry in books:
         book, odds = _book_odds_pair(entry)
-        if odds is None or is_excluded_from_sportsbook_best(book):
+        if is_excluded_from_sportsbook_best(book):
             continue
-        if best is None or odds > best:
-            best = odds
-    return best
+        eligible.append(odds)
+    return best_american_odds(eligible)
 
 
 def sportsbook_implied_probability_pct(books: Any) -> float | None:
@@ -339,11 +347,9 @@ def extract_game_lines(
                 line_float = None
 
             books = extract_book_prices(outcome)
-            best_odds = (
-                max((b.odds for b in books), default=None)
-                if books
-                else coerce_odds(outcome.get("bestOdds"))
-            )
+            best_odds = best_american_odds(b.odds for b in books)
+            if best_odds is None:
+                best_odds = best_american_odds((coerce_odds(outcome.get("bestOdds")),))
             implied_prob = american_to_implied_probability(best_odds)
 
             team: str | None = None

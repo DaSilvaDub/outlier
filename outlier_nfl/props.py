@@ -18,6 +18,7 @@ from outlier_nfl.config import (
 )
 from outlier_nfl.games import (
     american_to_implied_probability,
+    best_american_odds,
     extract_book_prices,
     sportsbook_best_american,
     sportsbook_implied_probability_pct,
@@ -133,15 +134,10 @@ def extract_player_props(
             opponent = _resolve_event_team(
                 outcome.get("oppTeamId") or outcome.get("opponent"), event_info)
 
-        # Books and best odds
         books = extract_book_prices(outcome)
-        best_odds = (
-            max((b.odds for b in books), default=None)
-            if books
-            else None
-        )
+        best_odds = best_american_odds(b.odds for b in books)
         if best_odds is None:
-            best_odds = coerce_odds(outcome.get("bestOdds"))
+            best_odds = best_american_odds((coerce_odds(outcome.get("bestOdds")),))
         implied_prob = american_to_implied_probability(best_odds)
         sb_best = sportsbook_best_american(books)
         sb_implied = sportsbook_implied_probability_pct(books)
