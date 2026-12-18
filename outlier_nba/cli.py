@@ -343,6 +343,25 @@ def _slate_ctg_impact(injuries: dict, games: list, *, day: str = "") -> dict:
     return receipt
 
 
+def _slate_player_report(result, cache_dir, price_audit: dict) -> dict:
+    """Player projections plus the Outlier prop board; either stage may fail on its own."""
+    from outlier_nba.player_model import build_player_report
+    from outlier_nba.player_props import price_outlier_props
+
+    try:
+        players = build_player_report(result, cache_dir)
+    except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
+        print(f"Player projections unavailable: {exc}", file=sys.stderr)
+        return {"status": "unavailable", "rows": [], "error": type(exc).__name__}
+    if isinstance(players, dict):
+        try:
+            players["prop_board"] = price_outlier_props(players, price_audit)
+        except Exception as exc:  # Pricing is shadow too: keep the projections it priced against.
+            print(f"Player prop board unavailable: {exc}", file=sys.stderr)
+            players["prop_board"] = {"status": "unavailable", "error": type(exc).__name__}
+    return players
+
+
 def _slate_summary(result, report: Path, data: Path) -> str:
     plays = [c for c in result.candidates if c.units > 0]
     return json.dumps(
@@ -424,17 +443,11 @@ def run_slate_cmd(args: argparse.Namespace) -> int:
     from dataclasses import replace
 
     from outlier_nba.game_scripts import build_game_scripts
-    from outlier_nba.player_model import build_player_report
-    from outlier_nba.player_props import price_outlier_props
     from outlier_nba.prop_over_staple import build_top_prop_overs
 
-    try:
-        players = build_player_report(result, args.cache_dir or espn.default_cache_dir())
-        if isinstance(players, dict):
-            players["prop_board"] = price_outlier_props(players, price_audit)
-    except Exception as exc:  # Keep the existing team report available on a shadow-stage failure.
-        print(f"Player projections unavailable: {exc}", file=sys.stderr)
-        players = {"status": "unavailable", "rows": [], "error": type(exc).__name__}
+    players = _slate_player_report(
+        result, args.cache_dir or espn.default_cache_dir(), price_audit
+    )
     try:
         top_props = build_top_prop_overs(price_audit, result)
     except Exception as exc:

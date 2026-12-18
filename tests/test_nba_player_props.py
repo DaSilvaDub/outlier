@@ -99,3 +99,35 @@ def test_price_outlier_props_prices_and_ranks():
     assert "Player Prop Value Board" in md
     assert "Deni Avdija" in md
     assert "RESEARCH PASS" in md
+
+
+def test_slate_player_report_keeps_projections_when_prop_pricing_fails(monkeypatch, capsys):
+    """A prop-pricing failure must not discard the projections it was priced against."""
+    from outlier_nba import cli, player_model, player_props
+
+    projections = {"status": "shadow", "rows": [{"player": "Deni Avdija"}]}
+    monkeypatch.setattr(player_model, "build_player_report", lambda *_: projections)
+
+    def boom(*_):
+        raise ZeroDivisionError("bad quote")
+
+    monkeypatch.setattr(player_props, "price_outlier_props", boom)
+
+    out = cli._slate_player_report(object(), None, {"games": {}})
+    assert out["status"] == "shadow"
+    assert out["rows"] == [{"player": "Deni Avdija"}]
+    assert out["prop_board"] == {"status": "unavailable", "error": "ZeroDivisionError"}
+    assert "Player prop board unavailable" in capsys.readouterr().err
+
+
+def test_slate_player_report_reports_projection_failure(monkeypatch, capsys):
+    from outlier_nba import cli, player_model
+
+    def boom(*_):
+        raise RuntimeError("no logs")
+
+    monkeypatch.setattr(player_model, "build_player_report", boom)
+
+    out = cli._slate_player_report(object(), None, {"games": {}})
+    assert out == {"status": "unavailable", "rows": [], "error": "RuntimeError"}
+    assert "Player projections unavailable" in capsys.readouterr().err
