@@ -70,6 +70,27 @@ def test_best_american_price_reads_normalized_book_odds_key():
     assert _best_american_price(row) == -140  # max (least juice)
 
 
+def test_best_american_price_ignores_quotes_below_100():
+    """|odds| < 100, including a feed 0, is not a price. max() used to rank it above -110."""
+    from outlier_scrapers.cards import _best_american_price
+
+    row = {
+        "books": [
+            {"book": "MGM", "odds": 0},
+            {"book": "DraftKings", "odds": -110},
+            {"book": "FanDuel", "odds": 99},
+        ]
+    }
+    assert _best_american_price(row) == -110
+    assert _best_american_price({"books": [{"book": "MGM", "odds": 0}]}) is None
+    assert _best_american_price(
+        {"books": [{"book": "DraftKings", "odds": -110}, {"book": "FanDuel", "odds": 150}]}
+    ) == 150
+    assert _best_american_price(
+        {"books": [{"book": "DraftKings", "odds": -110}, {"book": "FanDuel", "odds": 100}]}
+    ) == 100
+
+
 def test_game_sides():
     assert set(game_sides("SPREAD")) == {"HOME", "AWAY"}
     assert set(game_sides("MONEYLINE")) == {"HOME", "AWAY"}

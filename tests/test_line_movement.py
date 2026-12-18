@@ -7,12 +7,30 @@ import pytest
 from outlier_scrapers.api import AuthRequiredError, OutlierApiError
 from outlier_scrapers.line_movement import (
     StalePropsError,
+    _best_american_price,
     build_line_movement_payload,
     export_line_movement_for_league,
     normalize_ev_records,
     normalize_market_detail,
 )
 from outlier_scrapers.utils import _decimal_to_american
+
+
+def test_best_american_price_ignores_quotes_below_100():
+    """|odds| < 100, including a feed 0, is not a price. max() used to rank it above -110."""
+    outcome = {
+        "odds": [
+            {"book": "MGM", "american": 0},
+            {"book": "DraftKings", "american": -110},
+            {"book": "FanDuel", "american": 99},
+        ]
+    }
+    assert _best_american_price(outcome) == -110
+    assert _best_american_price({"odds": [{"book": "MGM", "american": 0}]}) is None
+    assert _best_american_price(
+        {"odds": [{"book": "DraftKings", "american": -110}, {"book": "FanDuel", "american": 150}]}
+    ) == 150
+    assert _best_american_price({"odds": 0}) is None
 
 
 def _game_market_detail(market_id="gm1"):

@@ -206,18 +206,24 @@ def safe_write_json(
 
 
 def _american_to_decimal(american: Any) -> float | None:
-    """Convert American odds to decimal."""
+    """Convert American odds to decimal.
+
+    |price| < 100 is not an American price. A feed 0 used to fall through
+    here and come back as even money (2.0), which outranks every favorite.
+    """
     if american in (None, ""):
         return None
     try:
         val = float(american)
     except (ValueError, TypeError):
         return None
+    if abs(val) < 100:
+        return None
     if val > 0:
         return (val / 100.0) + 1.0
     if val < 0:
         return (100.0 / abs(val)) + 1.0
-    return 2.0
+    return None
 
 
 def _decimal_to_american(decimal_price: float) -> int | None:
