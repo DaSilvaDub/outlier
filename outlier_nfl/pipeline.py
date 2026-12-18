@@ -45,7 +45,9 @@ from outlier_nfl.usage import (
     fetch_player_weeks,
     games_played_index,
     load_usage,
+    scan_usage_surges,
     usage_signals,
+    usage_surge_signals,
 )
 from outlier_nfl.weather import apply_weather, load_slate_weather
 from outlier_nfl.matchup import (
@@ -72,7 +74,7 @@ from outlier_nfl.schema import (
     validate_schedule_payload,
 )
 from outlier_nfl.roster import EVIDENCED_STARTER_STATUSES, build_team_roster_index
-from outlier_nfl.best_bets import TraceInputs, build_best_bets, render_best_bets_markdown
+from outlier_nfl.best_bets import TraceInputs, build_best_bets, excluded_prop_market, render_best_bets_markdown
 from outlier_nfl.run_context import SourceRecord, make_run_context, parse_utc
 from outlier_nfl.run_writer import RunWriter
 from outlier_nfl.season_phase import season_phase_receipt, slate_season_type
@@ -383,6 +385,9 @@ class NflPipeline:
                 all_player_props = []
                 receipts.append(receipt("player_props", "EMPTY", received=0))
 
+        # Apply the same exclusions before ranking, scripts and high-probability exports.
+        all_player_props = [p for p in all_player_props if not excluded_prop_market(p.market)]
+
         # A slate with games but no admitted props (feed glitch, props not posted
         # yet, or none matching the slate) must not pass as a complete slate (F03).
         props_admission_check(receipts, slate_events, all_player_props)
@@ -595,8 +600,12 @@ class NflPipeline:
                 for script in matchup_scripts:
                     event_by_team[script.home_team] = script.event_id
                     event_by_team[script.away_team] = script.event_id
-                usage = usage_signals(profiles, tape.team_lists("inactive"), event_by_team)
-                matchup_scripts = append_signals(matchup_scripts, usage)
+                inactives = tape.team_lists("inactive")
+                usage = usage_signals(profiles, inactives, event_by_team)
+                surges = scan_usage_surges(profiles, event_by_team, all_player_props, inactives)
+                surge_sigs = usage_surge_signals(profiles, inactives, event_by_team, all_player_props)
+                all_usage_signals = usage + surge_sigs
+                matchup_scripts = append_signals(matchup_scripts, all_usage_signals)
                 usage_players = [
                     p.to_dict() for p in profiles.values() if p.team in event_by_team
                 ]
@@ -607,11 +616,15 @@ class NflPipeline:
                         "window": window,
                         "updated_at": now_utc,
                         "players": usage_players,
-                        "signals": [asdict(sig) for sig in usage],
+                        "signals": [asdict(sig) for sig in all_usage_signals],
+                        "usage_surges": surges,
                     },
                     latest=False,
                 )
-                logger.info("Usage: %d profiles, %d signals", len(profiles), len(usage))
+                logger.info(
+                    "Usage: %d profiles, %d signals, %d L3 surges",
+                    len(profiles), len(all_usage_signals), len(surges),
+                )
                 # Gate nflverse_games_played (on by default since 2026-11-29) reads this
                 # index, so a failure here does not stop the run but does send the card back
                 # to the assumed 17-game window; audit.games_played_shadow.loaded says which.

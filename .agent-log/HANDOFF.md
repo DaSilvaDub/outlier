@@ -1,22 +1,63 @@
-# Session Handoff
+# Session Handoff — 2026-12-17 (scheduled daily debug review, agent `claude`)
 
-- **Last Commit SHA**: `32df0af` (on branch `claude/inspiring-fermat-9vr5m5`)
-- **PR**: https://github.com/DaSilvaDub/outlier/pull/523
-- **Session**: scheduled daily debug review, 2026-12-13 (scope: changes since the 2026-12-08 review, `b213b4d..HEAD`)
-- **Files Touched**:
-  - `outlier_nba/injury_watch.py`: added `_row_proj_pts()` so `player_projection_map()` reads projected points from the producer's nested `stats["PTS"]["mean"]`, not only a flat `pts_mean`/`pts` that nothing writes. Every `proj_pts` was 0.0, so the points leg of `detect_material_scratches` never fired.
-  - `tests/test_nba_injury_watch.py`: regression test driving `detect_material_scratches` with a row shaped exactly as `outlier_nba.player_model.project` emits it.
-- **Verification**:
-  - `pytest` (full suite, default basetemp): `4579 passed, 9 skipped in 324.80s`, exit `0`.
-  - `pytest tests/test_nba_injury_watch.py`: `5 passed`.
-  - `ruff check` (0.16.5, the `requirements.lock` pin) on both touched files: no new findings; the 2 `BLE001` are pre-existing and unchanged.
-  - `mypy outlier_nba/injury_watch.py`: clean.
-  - All 5 cloud STEP 0 upgrade markers present (no `pwsh` in this sandbox, so the AGENTS.md marker-grep path was used; no `git reset --hard`, the checkout was not a fresh clone).
-- **Open finding, deliberately not fixed (needs a ruling)**:
-  - `slate_render._injury_alert_banner` reads `a.get("recommendation")`, but the alerts it is given are `asdict(InjuryTrigger)`, which has no such field. `recommendation` lives on `UnderEscalation`, which `run_injury_watch` can only compute *after* `refresh_slate_fn` has written the report, so the Under call reaches the Toast and the stdout JSON but never the saved report. The inline comment ("then update with deltas") describes an update that does not happen. Closing this needs a decision about re-rendering or a second pass.
-- **Notes for the next agent**:
-  - Do **not** pass `--basetemp=.pytest_temp`: `tests/test_nba_ctg_cli.py` and `tests/test_nba_backfill.py` (16 tests) guard against a store inside the repository and exit 2 instead of 4. They pass with the default temp dir.
-  - This sandbox runs Python 3.13, so it resolves numpy 2.5.x, whose stubs use `type` statements; `make typecheck` (`python_version = "3.11"`) aborts on them before checking any project file. CI pins Python 3.11 + numpy 2.4.6 and is unaffected — do not "fix" this by editing the mypy config.
-- **Next Steps**:
-  - Review and merge PR #523 (`claude/inspiring-fermat-9vr5m5` -> `master`).
-  - Rule on the dead `recommendation` field in the injury-alert banner.
+- **Last Commit SHA:** `a8ad151` — `fix(nba): repair master CI type checks and the stale F10 tuple contract`
+- **Branch:** `claude/inspiring-fermat-awmc29`
+- **PR:** https://github.com/DaSilvaDub/outlier/pull/540
+
+## What this session found
+
+`master` (`5d82b58`) was red on **both** CI gates — *Static Type Checking* and
+*Offline Pytest* (run 49858659866). Reproduced locally; 1 mypy error, 4 pyright
+errors, 2 test failures.
+
+## Files Touched
+
+- `outlier_nba/slate_render.py`: `_section_b_totals._sort_key` read `g.lines.tot_line`
+  on an `Optional[BookLines]`. The `priced` filter guarantees it, but the closure sees
+  the unnarrowed attribute, so mypy (`union-attr`) and pyright (`reportOptionalMemberAccess`)
+  both failed. Now binds `ln = g.lines` with the same assert the sibling loop uses.
+- `outlier_nba/lineup_injury_model.py`: `existing_players = list(entry.get("players") or ())`
+  is inferred `list[Never]`, making both `.append({...})` calls pyright `reportArgumentType`
+  errors. Annotated as `list[Any]`.
+- `tests/test_nba_f10_impact.py`: `test_ctg_team_adjustments_parses_net_delta_and_modeled_players`
+  still asserted the 2-tuple contract; `_ctg_team_adjustments` returns
+  `(net, off_total_delta, modeled)` as of `5d82b58`. Expectations updated
+  (DET: `(-3.5, -1.57, {"cade cunningham"})`).
+
+No runtime behaviour changed — typing and test-contract repairs only.
+
+## Verification
+
+- `python -m mypy outlier_scrapers outlier_nfl outlier_nba` → Success, no issues (223 files)
+- `pyright outlier_scrapers outlier_nfl outlier_nba` → 0 errors (2 pre-existing optional-import warnings)
+- `pytest -q` full suite → **4592 passed, 9 skipped, 1 failed** (was 2 failed)
+- All 5 upgrade markers present (cloud STEP 0 greps); `pwsh` unavailable, so
+  `report-sync.ps1` was not run — per AGENTS.md "Cloud / Sandbox Agents".
+
+## Next Steps — needs an owner decision
+
+`tests/test_nba_pricing.py::test_committed_config_is_valid_and_all_shadow` still fails
+and was **deliberately left alone**.
+
+Commit `94d07ed` (PR #535, "add manual promotion override") set `manual_override: true`
+in `config/nba_promotion.json` and flipped all 7 `TEAM_FAMILIES` from `shadow`/`0.0` to
+`promoted`/`0.175`. That test is the guard asserting the committed config ships all-shadow,
+i.e. no family is promoted without clearing that file's own evidence thresholds
+(1500 settled outcomes, 300 independent games, 45 distinct dates, CLV + calibration gates).
+
+`promotion.model_weight` → `blend.final_probability` → anchored probability, `edge_blend`,
+and (with `gate_on_anchored=True`) the gates and Kelly sizing. So this changes recommended
+stakes for real. Two mutually exclusive fixes; an agent should not pick one silently:
+
+1. **Override intended** → rewrite the test to assert the consistency invariant
+   (`promoted` only when `manual_override` is true, `model_weight <= max_model_weight`)
+   instead of deleting the guard.
+2. **Promoted config leaked in** → note that `set_manual_override` writes to `DEFAULT_PATH`,
+   which *is* the tracked `config/nba_promotion.json`, so a local override run dirties the
+   committed file. Then revert the config to all-shadow and keep the test as-is.
+
+Also worth a look (not blocking, not fixed):
+- `team_run.team_rest_days` has no season boundary, so the first game of a season sees the
+  previous season's last game and earns the `>= 3 rest days` `+0.3` bonus.
+- `espn._scoreboard_has_unfinished` treats a blank status name as unfinished, so a day
+  whose status never resolves is refetched on every run.

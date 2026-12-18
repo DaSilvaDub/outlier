@@ -5,16 +5,19 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from outlier_nba.identity import resolve_team
+
 ET = ZoneInfo("America/New_York")
 DEFAULT_REPORTS_DIR = Path(r"C:\Users\dasil\outlier_nba_data\reports")
 DEFAULT_STORE = Path(r"C:\Users\dasil\outlier_nba_data\store\nba_games.sqlite3")
 ESPN_SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={ymd}&limit=100"
-TEAM_ALIASES = {"GS": "GSW", "NO": "NOP", "NY": "NYK", "SA": "SAS", "UTAH": "UTA", "WSH": "WAS"}
 
 
 def _load_sibling(name: str):
@@ -30,9 +33,17 @@ def _load_sibling(name: str):
 _CARD = _load_sibling("audit_nba_bet_card.py")
 
 
+def _default_slate_date() -> str:
+    # The task runs 15:00-02:00 ET. After midnight the slate is still yesterday,
+    # the same date the 06:00 bet-card audit picks.
+    current = datetime.now(ET)
+    if current.hour < 6:
+        return _CARD._default_yesterday_et(current)
+    return current.date().isoformat()
+
+
 def _norm_team(abbr: str) -> str:
-    abbr = abbr.upper()
-    return TEAM_ALIASES.get(abbr, abbr)
+    return resolve_team(abbr) or abbr.upper()
 
 
 def _fetch_espn_finals(day: str) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -162,8 +173,10 @@ def audit_day(day: str, reports_dir: Path, store: Path) -> dict:
     ]
     for g in graded:
         sel = f"{g.get('team', '')} {g.get('side')} {g.get('line') or ''}".strip()
+        odds = g.get("odds")
+        odds_cell = f"{int(odds):+d}" if odds else "—"
         lines.append(
-            f"| {g['game']} | {g['market']} | {sel} | {g['odds']:+d} | {g['units']:.1f}u | "
+            f"| {g['game']} | {g['market']} | {sel} | {odds_cell} | {g['units']:.1f}u | "
             f"{g['final_score'] or 'PENDING'} | **{g['result']}** | {g['pnl_units']:+.2f}u |"
         )
     if board_rows:
@@ -184,7 +197,7 @@ def audit_day(day: str, reports_dir: Path, store: Path) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Audit NBA master report bets against settled games.")
-    ap.add_argument("--date", default=datetime.now(ET).strftime("%Y-%m-%d"))
+    ap.add_argument("--date", default=_default_slate_date())
     ap.add_argument("--reports-dir", type=Path, default=DEFAULT_REPORTS_DIR)
     ap.add_argument("--store", type=Path, default=DEFAULT_STORE)
     args = ap.parse_args()

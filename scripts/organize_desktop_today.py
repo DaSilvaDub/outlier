@@ -123,7 +123,10 @@ def _latest_manifest(older_sport_dir: Path) -> Manifest | None:
         if manifest_path.is_file():
             try:
                 return json.loads(manifest_path.read_text(encoding="utf-8"))
-            except ValueError:  # truncated/corrupt manifest: treat that run as incomplete
+            except (ValueError, OSError):
+                # Truncated/corrupt manifest, or an unreadable OneDrive cloud-only placeholder
+                # ([Errno 22]): treat that run as incomplete so the newest readable one is used
+                # (worst case: one redundant archive) instead of aborting the whole organize.
                 continue
     return None
 
@@ -415,7 +418,19 @@ def populate_sport_deliverables(
     for root in roots:
         fresh = root / "Fresh_Data" / sp
         for src, subdir in sources:
-            safe_copy(src, fresh / subdir / src.name)
+            destination = fresh / subdir / src.name
+            safe_copy(src, destination)
+            if subdir == "04_Reports" and root.resolve() in {
+                DESKTOP_TODAY.resolve(), (Path.home() / "Desktop" / "Today").resolve()
+            }:
+                from scripts.analysis_audit_logger import CENTRAL_AUDIT_LOG, record_export_receipt
+                date = re.match(r"\d{4}-\d{2}-\d{2}", src.name)
+                record_export_receipt(
+                    source=src, destination=destination, sport=sp,
+                    slate_date=date.group() if date else slate_date,
+                    producer="organize_desktop_today.py",
+                    log_path=CENTRAL_AUDIT_LOG,
+                )
             copied += 1
         if sp == "NBA":
             for src, subdir in sources:

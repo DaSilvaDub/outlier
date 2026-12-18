@@ -33,6 +33,12 @@ PROTECTED_PREFIXES = (
     "scripts/pr_automerge.py",
     "docs/remediation/publication_hold.json",
 )
+# `gh pr list --json files` reads GitHub's GraphQL `files` connection, which gh requests as
+# `files(first: 100)` and never paginates, so it silently stops at 100 paths per PR. The REST
+# file list is the only complete source for the protected-path gate; it has its own 3000-file
+# ceiling, past which the list is incomplete and the PR is left to a human.
+FILES_PAGE_SIZE = 100
+FILES_MAX_PAGES = 30
 BACKLOG_THRESHOLD = 8
 MAX_UPDATES_PER_RUN = 3
 BACKLOG_ISSUE_TITLE = "PR backlog needs attention"
@@ -58,6 +64,7 @@ class PullRequest:
     behind_by: int
     head_sha: str = ""
     url: str = ""
+    files_truncated: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,6 +111,8 @@ def decide(
         return skip(f"hold label: {', '.join(held)}")
     if pr.review_decision == "CHANGES_REQUESTED":
         return skip("changes requested")
+    if pr.files_truncated:
+        return skip("changed file list is truncated; cannot clear protected paths")
     touched = protected_files(pr.files)
     if touched:
         return skip("touches protected paths; needs a human", *touched)
@@ -149,10 +158,28 @@ def _check_map(rollup: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     return out
 
 
+def changed_paths(repo: str, number: int) -> tuple[tuple[str, ...], bool]:
+    """Every changed path on a PR, plus whether GitHub truncated the list.
+
+    Paged explicitly rather than with `--paginate` so a short page is the only stop condition
+    and a run never mistakes a cut-off listing for a complete one.
+    """
+    paths: list[str] = []
+    for page in range(1, FILES_MAX_PAGES + 1):
+        batch = json.loads(
+            _gh("api", f"repos/{repo}/pulls/{number}/files"
+                       f"?per_page={FILES_PAGE_SIZE}&page={page}")
+        )
+        paths.extend(str(f["filename"]) for f in batch)
+        if len(batch) < FILES_PAGE_SIZE:
+            return tuple(paths), False
+    return tuple(paths), True
+
+
 def load_prs(repo: str, base: str) -> list[PullRequest]:
     fields = (
         "number,title,isDraft,labels,isCrossRepository,mergeable,reviewDecision,"
-        "statusCheckRollup,files,headRefOid,url"
+        "statusCheckRollup,headRefOid,url"
     )
     raw = json.loads(_gh("pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
                          "--json", fields))
@@ -162,6 +189,7 @@ def load_prs(repo: str, base: str) -> list[PullRequest]:
         behind = int(
             _gh("api", f"repos/{repo}/compare/{base}...{sha}", "--jq", ".behind_by").strip() or 0
         )
+        files, files_truncated = changed_paths(repo, item["number"])
         prs.append(
             PullRequest(
                 number=item["number"],
@@ -172,10 +200,11 @@ def load_prs(repo: str, base: str) -> list[PullRequest]:
                 mergeable=item["mergeable"],
                 review_decision=item.get("reviewDecision") or "",
                 checks=_check_map(item["statusCheckRollup"] or []),
-                files=tuple(f["path"] for f in item["files"]),
+                files=files,
                 behind_by=behind,
                 head_sha=sha,
                 url=item["url"],
+                files_truncated=files_truncated,
             )
         )
     return sorted(prs, key=lambda p: p.number)
