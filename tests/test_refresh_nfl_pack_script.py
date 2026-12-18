@@ -211,6 +211,13 @@ def test_explicit_empty_events_do_not_publish_a_header_only_csv(tmp_path):
     assert not any("organize_desktop_today.py" in arg for call in calls for arg in call)
 
 
+def test_missing_summary_does_not_publish_a_header_only_csv(tmp_path):
+    result, rolling, calls, _drive = _run(tmp_path, ["-Date", "2026-12-16", "-SkipPipeline"])
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert rolling == KEPT_PACK
+    assert not any("organize_desktop_today.py" in arg for call in calls for arg in call)
+
+
 def test_next_day_with_games_still_publishes_that_slate(tmp_path):
     today = _eastern_today()
     nxt = today + timedelta(days=1)

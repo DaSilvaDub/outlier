@@ -128,11 +128,9 @@ Set-Location -LiteralPath $repoRoot
 
 Write-Output "refresh_nfl_pack: date=$Date skipPipeline=$SkipPipeline skipDrive=$SkipDrive scratchOut=$ScratchOut"
 
-$pipelineRan = $false
 if (-not $SkipPipeline) {
     Write-Output "Running outlier_nfl.pipeline --date $Date ..."
     Invoke-CheckedPython @("-m", "outlier_nfl.pipeline", "--date", $Date)
-    $pipelineRan = $true
 }
 else {
     Write-Output "Skipping pipeline (re-export from existing JSON)."
@@ -224,13 +222,8 @@ if ($afterRows -eq 0 -and $null -ne $eventsCount -and $eventsCount -eq 0) {
     exit 4
 }
 
-$emptyAfterEvents = ($afterRows -eq 0) -and (
-    ($pipelineRan -and ($null -eq $eventsCount -or $eventsCount -gt 0)) -or
-    ($null -ne $eventsCount -and $eventsCount -gt 0)
-)
-
-if ($emptyAfterEvents) {
-    [Console]::Error.WriteLine("Filtered nfl_only.csv is empty but events exist for $Date (events_count=$eventsCount). Refusing Drive publish.")
+if ($afterRows -eq 0) {
+    [Console]::Error.WriteLine("Filtered nfl_only.csv is empty without a confirmed off day for $Date (events_count=$eventsCount). Refusing Drive publish.")
     exit 2
 }
 
