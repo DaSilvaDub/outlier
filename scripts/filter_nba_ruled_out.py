@@ -114,15 +114,6 @@ def availability(row: dict, registry: dict, slate_date: str, now: datetime) -> s
     return latest.pop() if len(latest) == 1 else "UNKNOWN"
 
 
-def get_ruled_out_set(registry_path: Path | None = None) -> set[str]:
-    """Compatibility diagnostic; generic roster injuries never imply OUT.
-
-    Publication uses availability() with the row's game identity instead.
-    """
-    _load_registry(registry_path or REGISTRY_PATH)
-    return set()
-
-
 def _atomic_write(path: Path, raw: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")

@@ -15,8 +15,6 @@ from typing import Any
 from outlier_nba.identity import resolve_team
 from outlier_nba.ingest.espn import ESPN_BASE, Fetcher, http_fetch
 
-# ESPN tricodes that differ from the registry's (``results.TEAM_ALIASES`` lists the same pairs).
-_ESPN_TRICODES = {"NY": "NYK", "GS": "GSW", "SA": "SAS", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
 IN_PROGRESS = frozenset({"STATUS_IN_PROGRESS", "STATUS_HALFTIME", "STATUS_END_PERIOD"})
 # A listing with one of these statuses can change tonight's lineup; "Available" cannot.
 BLOCKING_STATUSES = frozenset({"Out", "Doubtful", "Questionable", "Day-To-Day"})
@@ -118,8 +116,7 @@ def parse_american(raw: Any) -> int | None:
 
 
 def _tricode(abbr: Any) -> str | None:
-    text = str(abbr or "").strip()
-    return resolve_team(text) or resolve_team(_ESPN_TRICODES.get(text.upper(), text))
+    return resolve_team(str(abbr or "").strip())
 
 
 def _parse_time(raw: Any) -> datetime | None:

@@ -171,9 +171,11 @@ def _section_b_totals(r: SlateResult) -> list[str]:
 
     def _side_rows(side: str) -> list[str]:
         def _sort_key(g: GameProjection) -> tuple[float, float]:
+            ln = g.lines
+            assert ln is not None  # `priced` only keeps projections with lines
             c = tot_cands.get((g.event_id, side))
             prob = c.p_model if c is not None else 0.5
-            diff = (g.total_mean - g.lines.tot_line) if side == "OVER" else (g.lines.tot_line - g.total_mean)
+            diff = (g.total_mean - ln.tot_line) if side == "OVER" else (ln.tot_line - g.total_mean)
             return (prob, diff)
 
         rows = [
