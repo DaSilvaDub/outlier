@@ -102,6 +102,83 @@ def test_low_disk_refuses_to_archive(tmp_path):
     assert _runs(tmp_path) == []
 
 
+def _cloud_only(monkeypatch, *names: str, hydrates: bool):
+    """Mark files with these names as OneDrive placeholders; reading one clears it if hydrates."""
+    cloud = set(names)
+    reads: list[str] = []
+
+    def is_placeholder(path):
+        return Path(path).name in cloud
+
+    def hydrate(path):
+        reads.append(Path(path).name)
+        if not hydrates:
+            raise OSError(379, "The operation is not supported by the cloud sync provider")
+        cloud.discard(Path(path).name)
+
+    monkeypatch.setattr(org, "_is_cloud_placeholder", is_placeholder)
+    monkeypatch.setattr(org, "_hydrate", hydrate)
+    monkeypatch.setattr(org.time, "sleep", lambda _s: None)
+    return reads
+
+
+def test_cloud_only_file_is_downloaded_before_archiving(tmp_path, monkeypatch):
+    _seed_fresh(tmp_path)
+    reads = _cloud_only(monkeypatch, "audit.md", hydrates=True)
+
+    result = org.archive_and_refresh_sport("NBA", today_root=tmp_path, disk_usage=_plenty)
+
+    assert result.status == "archived"
+    assert reads == ["audit.md"]
+    (run,) = _runs(tmp_path)
+    assert (run / "05_Audits" / "audit.md").is_file()
+
+
+def test_unavailable_cloud_file_raises_clear_error_and_leaves_no_run(tmp_path, monkeypatch):
+    _seed_fresh(tmp_path)
+    reads = _cloud_only(monkeypatch, "audit.md", hydrates=False)
+
+    with pytest.raises(org.CloudOnlyFilesError) as exc:
+        org.archive_and_refresh_sport("NBA", today_root=tmp_path, disk_usage=_plenty)
+
+    message = str(exc.value)
+    assert "05_Audits/audit.md" in message
+    assert "attrib +P -U" in message
+    assert len(reads) == 3  # retried before giving up
+    assert _runs(tmp_path) == []  # no half-built Run_ folder, no new baseline
+
+
+def test_unchanged_tree_never_touches_cloud_files(tmp_path, monkeypatch):
+    _seed_fresh(tmp_path)
+    org.archive_and_refresh_sport("NBA", today_root=tmp_path, disk_usage=_plenty)
+    reads = _cloud_only(monkeypatch, "audit.md", hydrates=False)
+
+    result = org.archive_and_refresh_sport("NBA", today_root=tmp_path, disk_usage=_plenty)
+
+    assert result.status == "unchanged"
+    assert reads == []
+
+
+def test_main_returns_1_for_cloud_only_failure(tmp_path, monkeypatch, capsys):
+    _seed_fresh(tmp_path)
+    monkeypatch.setattr(org.shutil, "disk_usage", _plenty)
+    _cloud_only(monkeypatch, "audit.md", hydrates=False)
+
+    rc = org.main(["--sport", "NBA", "--today-root", str(tmp_path), "--no-compress"])
+
+    assert rc == 1
+    assert "cloud-only" in capsys.readouterr().err
+
+
+def test_audit_wrapper_treats_organizer_failure_as_warning_exit_4():
+    text = (REPO / "scripts" / "run_nba_audit.ps1").read_text(encoding="utf-8")
+    organizer = text[text.index("organize_desktop_today.py"):]
+    assert "$organizerFailed = $true" in organizer
+    assert 'throw "organize_desktop_today.py' not in text
+    # A genuinely incomplete report audit (exit 3) still outranks the staging warning (exit 4).
+    assert organizer.index("exit 3") < organizer.index("exit 4")
+
+
 def test_empty_fresh_tree_creates_subdirs_without_archive(tmp_path):
     result = org.archive_and_refresh_sport("NFL", today_root=tmp_path, disk_usage=_plenty)
 
