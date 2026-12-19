@@ -311,21 +311,51 @@ Set-Content -LiteralPath (Join-Path $runDir "README.md") -Value $readme -Encodin
 
 Write-Output "[$(Get-Date -Format 'o')] Snapshot complete: $totalFiles files -> $runDir"
 
-# --- 12. Retention: drop run folders whose run date is older than -RetainDays ---
+# --- 12. Retention: drop only verified snapshots and empty expired run folders ---
+function Test-SnapshotTree {
+    param([IO.DirectoryInfo]$Directory)
+    # Walk one level at a time to avoid following links in Windows PowerShell.
+    foreach ($item in $Directory.EnumerateFileSystemInfos()) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($item -is [IO.DirectoryInfo] -and -not (Test-SnapshotTree $item)) { return $false }
+    }
+    return $true
+}
+
 if ($RetainDays -gt 0) {
     $cutoffDate = $nowEt.Date.AddDays(-$RetainDays)
-    $currentRun = [IO.Path]::GetFullPath($runDir)
+    $currentRun = (Get-Item -LiteralPath $runDir).FullName
+    $root = Get-Item -LiteralPath $desktopNbaRepo
+    if ($root.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
     Get-ChildItem -LiteralPath $desktopNbaRepo -Directory -Filter "NBA_Pipeline_Run_*" -ErrorAction SilentlyContinue |
         ForEach-Object {
             if ([IO.Path]::GetFullPath($_.FullName) -eq $currentRun) { return }
-            if ($_.Name -notmatch '^NBA_Pipeline_Run_(\d{4}-\d{2}-\d{2})_') { return }
-            $runDate = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+            if ($_.Parent.FullName -ne $root.FullName -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+            if ($_.Name -notmatch '^NBA_Pipeline_Run_(\d{4}-\d{2}-\d{2})_(?:[01]\d|2[0-3])[0-5]\d[0-5]\dET(?:_.+)?$') { return }
+            $dateText = $Matches[1]
+            $runDate = [datetime]::MinValue
+            if (-not [datetime]::TryParseExact($dateText, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]::None, [ref]$runDate)) { return }
             if ($runDate -lt $cutoffDate) {
+                $candidate = $_
                 try {
+                    $manifest = Join-Path $candidate.FullName 'summary.json'
+                    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+                        # Never recursively remove a directory without a matching receipt.
+                        if ($candidate.GetFileSystemInfos().Count -gt 0) { return }
+                        $candidate.Delete($false)
+                        Write-Output "  [retention] removed $($candidate.Name)"
+                        return
+                    }
+                    if ((Get-Item -LiteralPath $manifest).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+                    $receipt = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($receipt.folder -isnot [string] -or $receipt.date -isnot [string]) { return }
+                    if ($receipt.folder -cne $candidate.Name -or $receipt.date -cne $dateText) { return }
+                    if (-not (Test-SnapshotTree $candidate)) { return }
                     Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
                     Write-Output "  [retention] removed $($_.Name)"
                 } catch {
-                    Write-Warning "Retention could not remove $($_.FullName): $_"
+                    Write-Warning "Retention skipped $($candidate.FullName): $_"
                 }
             }
         }
