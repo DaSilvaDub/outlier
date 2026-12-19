@@ -98,3 +98,6 @@ cache/
 /reports/NFL_generated/
 # Central analysis audit log appended by scripts/analysis_audit_logger.py (runtime output)
 /reports/audit_log/
+
+# pytest tmp dirs contain symlinks that OneDrive folder backup refuses
+.pytest_pr1_tmp/
