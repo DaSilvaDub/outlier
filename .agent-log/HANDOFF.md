@@ -1,3 +1,12 @@
+# Session Handoff — 2026-12-19 (C: disk-space fix, agent `claude`)
+
+- **Branch:** `fix/nba-snapshot-retention` → PR https://github.com/DaSilvaDub/outlier/pull/548
+- **Base:** `master` @ `34ef709` (report-sync REPORT STATUS: OK)
+- **Change:** `scripts/snapshot_nba_repo.ps1` no longer copies the ~3 GB ledger or all historical bundles into every `Desktop\NBA REPO` snapshot; adds `-IncludeLedger`, `-RetainDays` (default 30), `-OutputRoot`. Tests: `tests/test_snapshot_nba_repo_script.py` (5 passed).
+- **Outside the repo (user machine):** 64 GB of duplicate Ledger/Bundles stripped from old snapshots; nightly task `DiskGuard_C_Nightly` (04:00, `C:\Users\dasil\Scripts\DiskGuard`) strips snapshots older than the newest 2 and alerts under 40 GB free; Storage Sense enabled.
+- **Next:** merge #548. Still unbounded on C: `data\NFL\runs` (~45 GB, 337 runs) and `Desktop\Today\Older_Data` (~13 GB) — user declined cleanup for now.
+
+---
 # Session Handoff — 2026-12-18 (scheduled daily debug review, agent `claude`)
 
 - **Branch:** `claude/inspiring-fermat-xddlyb`
