@@ -131,3 +131,59 @@ def test_retention_zero_disables_pruning(tmp_path: Path) -> None:
     today = _today_et()
     out, _ = _run(tmp_path, today, "-RetainDays", "0")
     assert (out / "NBA_Pipeline_Run_2020-01-01_060000ET").exists()
+
+
+def test_retention_preserves_unrelated_and_unverified_directories(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    protected = [
+        "NBA_Pipeline_Run_2020-01-01_notes",
+        "NBA_Pipeline_Run_2020-01-01_123456ET",
+        "NBA_Pipeline_Run_2020-01-01_123457ET_backup",
+        "NBA_Pipeline_Run_2020-01-01_123458ET_partial",
+    ]
+    for name in protected:
+        folder = out / name
+        folder.mkdir(parents=True)
+        (folder / "keep.txt").write_text("keep", encoding="utf-8")
+    (out / protected[2] / "summary.json").write_text(
+        json.dumps({"folder": "different", "date": "2020-01-01"}), encoding="utf-8"
+    )
+    (out / protected[3] / "summary.json").write_text("{", encoding="utf-8")
+    expired = out / "NBA_Pipeline_Run_2020-01-01_123459ET_early"
+    expired.mkdir()
+    (expired / "summary.json").write_text(
+        json.dumps({"folder": expired.name, "date": "2020-01-01"}), encoding="utf-8"
+    )
+
+    _run(tmp_path, _today_et())
+
+    for name in protected:
+        assert (out / name / "keep.txt").read_text(encoding="utf-8") == "keep"
+    assert not expired.exists()
+
+
+def test_retention_ignores_invalid_calendar_dates(tmp_path: Path) -> None:
+    malformed = tmp_path / "out" / "NBA_Pipeline_Run_2020-02-31_060000ET"
+    malformed.mkdir(parents=True)
+    _run(tmp_path, _today_et())
+    assert malformed.is_dir()
+
+
+def test_retention_skips_nested_links(tmp_path: Path) -> None:
+    expired = tmp_path / "out" / "NBA_Pipeline_Run_2020-01-01_123459ET"
+    nested = expired / "Bundles"
+    nested.mkdir(parents=True)
+    (expired / "summary.json").write_text(
+        json.dumps({"folder": expired.name, "date": "2020-01-01"}), encoding="utf-8"
+    )
+    external = tmp_path / "other"
+    external.mkdir()
+    sentinel = external / "keep.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    try:
+        (nested / "link").symlink_to(external, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks unavailable")
+    _run(tmp_path, _today_et())
+    assert (nested / "link").is_symlink()
+    assert sentinel.read_text(encoding="utf-8") == "keep"
