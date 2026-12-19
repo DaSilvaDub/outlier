@@ -19,13 +19,19 @@
     │       ├── model\
     │       ├── runs\
     │       └── team\
-    ├── Bundles\               # team + capture run bundles from outlier_nba_data
+    ├── Bundles\               # this slate's team + capture run bundles only
     │   ├── capture\
     │   └── team\
-    └── Ledger\                # shadow ledger snapshot
+    └── Ledger\                # ledger_pointer.json (or full copy with -IncludeLedger)
 
   Called automatically at the end of run_nba_full_pipeline.ps1 and
   run_nba_early_pipeline.ps1.
+
+  Disk budget: earlier versions copied the whole shadow ledger (~3 GB) and every
+  historical bundle into every snapshot, twice a day (~10 GB/day). Snapshots now
+  hold only this slate's bundles plus a ledger pointer, and folders older than
+  -RetainDays are removed. The live ledger and bundles in outlier_nba_data are
+  the source of truth and are never touched.
 
 .PARAMETER Date
   Slate date YYYY-MM-DD (default: current Eastern date).
@@ -35,13 +41,27 @@
 
 .PARAMETER PipelineLog
   Path to execution log to include in the snapshot.
+
+.PARAMETER IncludeLedger
+  Copy the full feedback.sqlite3 into Ledger\ (old behaviour). Default writes
+  only Ledger\ledger_pointer.json.
+
+.PARAMETER RetainDays
+  Remove NBA_Pipeline_Run_* folders under the output root whose run date is
+  older than this many days. 0 disables retention. Default 30.
+
+.PARAMETER OutputRoot
+  Folder that receives the run folders (default: Desktop\NBA REPO).
 #>
 [CmdletBinding()]
 param(
     [string]$Date = "",
     [string]$Label = "",
     [string]$PipelineLog = "",
-    [switch]$SkipPropExports
+    [switch]$SkipPropExports,
+    [switch]$IncludeLedger,
+    [int]$RetainDays = 30,
+    [string]$OutputRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,14 +85,16 @@ $timestamp = $nowEt.ToString("HHmmss")
 $folderName = "NBA_Pipeline_Run_${Date}_${timestamp}ET"
 if ($Label) { $folderName = "NBA_Pipeline_Run_${Date}_${timestamp}ET_${Label}" }
 
-$desktopNbaRepo = Join-Path ([Environment]::GetFolderPath("Desktop")) "NBA REPO"
+$desktopNbaRepo = if ($OutputRoot) { $OutputRoot } else { Join-Path ([Environment]::GetFolderPath("Desktop")) "NBA REPO" }
 $runDir = Join-Path $desktopNbaRepo $folderName
 
 Write-Output "[$(Get-Date -Format 'o')] Snapshot: creating $runDir"
 try {
     New-Item -ItemType Directory -Path $runDir -Force | Out-Null
 } catch {
-    $runDir = Join-Path (Join-Path $env:USERPROFILE "Desktop\NBA REPO") $folderName
+    if ($OutputRoot) { throw }
+    $desktopNbaRepo = Join-Path $env:USERPROFILE "Desktop\NBA REPO"
+    $runDir = Join-Path $desktopNbaRepo $folderName
     Write-Warning "Synced Desktop unavailable. Creating NBA snapshot at $runDir."
     New-Item -ItemType Directory -Path $runDir -Force | Out-Null
 }
@@ -182,28 +204,46 @@ foreach ($sub in @("exports", "model", "runs", "team")) {
     }
 }
 
-# --- 5. Bundles (capture + team run bundles from outlier_nba_data) ---
+# --- 5. Bundles (this slate's capture + team run bundles from outlier_nba_data) ---
+# Only run folders named for the slate date, or written in the last 24h, are
+# copied. The full history stays in outlier_nba_data\bundles.
 $bundlesDir = Join-Path $runDir "Bundles"
 $nbaBundles = Join-Path $nbaDataDir "bundles"
+$recentCutoff = (Get-Date).AddHours(-24)
 if (Test-Path -LiteralPath $nbaBundles) {
     foreach ($sub in @("capture", "team")) {
-        $src = Join-Path $nbaBundles $sub
-        if (Test-Path -LiteralPath $src) {
-            $n = Copy-TreeSafe $src (Join-Path $bundlesDir $sub)
-            $totalFiles += $n
-            Write-Output "  [ok] Bundles\$sub ($n files)"
-        }
+        $runsSrc = Join-Path $nbaBundles "$sub\runs"
+        if (-not (Test-Path -LiteralPath $runsSrc)) { continue }
+        $n = 0
+        Get-ChildItem -LiteralPath $runsSrc -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like "${Date}*" -or $_.LastWriteTime -ge $recentCutoff } |
+            ForEach-Object {
+                $n += Copy-TreeSafe $_.FullName (Join-Path $bundlesDir "$sub\runs\$($_.Name)")
+            }
+        $totalFiles += $n
+        Write-Output "  [ok] Bundles\$sub ($n files, slate-scoped)"
     }
 }
 
-# --- 6. Ledger snapshot ---
+# --- 6. Ledger (pointer by default; full copy only with -IncludeLedger) ---
 $ledgerDir = Join-Path $runDir "Ledger"
 $ledgerPath = Join-Path $nbaDataDir "ledger\feedback.sqlite3"
 if (Test-Path -LiteralPath $ledgerPath) {
     New-Item -ItemType Directory -Path $ledgerDir -Force | Out-Null
-    Copy-Item -LiteralPath $ledgerPath -Destination (Join-Path $ledgerDir "feedback.sqlite3") -Force
+    if ($IncludeLedger) {
+        Copy-Item -LiteralPath $ledgerPath -Destination (Join-Path $ledgerDir "feedback.sqlite3") -Force
+        Write-Output "  [ok] Ledger (full copy)"
+    } else {
+        $ledgerItem = Get-Item -LiteralPath $ledgerPath
+        @{
+            path           = $ledgerItem.FullName
+            bytes          = $ledgerItem.Length
+            last_write_utc = $ledgerItem.LastWriteTimeUtc.ToString("o")
+            note           = "Live ledger not copied (disk budget). Re-run with -IncludeLedger for a full copy."
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ledgerDir "ledger_pointer.json") -Encoding UTF8
+        Write-Output "  [ok] Ledger (pointer)"
+    }
     $totalFiles++
-    Write-Output "  [ok] Ledger"
 }
 
 # --- 7. Model snapshot (nba_team_model.json etc.) ---
@@ -260,8 +300,8 @@ $readme = @"
 | ``Exports/`` | nba_only.csv, prop edges, filter summaries |
 | ``Raw_Outputs/`` | Upstream evidence (prop_edges_latest, registry) |
 | ``run/NBA/`` | Full data/NBA tree (exports, model, runs, team) |
-| ``Bundles/`` | Team + capture run bundles |
-| ``Ledger/`` | Shadow ledger snapshot (feedback.sqlite3) |
+| ``Bundles/`` | This slate's team + capture run bundles |
+| ``Ledger/`` | ledger_pointer.json (full feedback.sqlite3 only with -IncludeLedger) |
 | ``Model/`` | Fitted model parameters |
 | ``Store/`` | Games store (nba_games.sqlite3) |
 
@@ -270,3 +310,23 @@ Generated automatically by ``snapshot_nba_repo.ps1``.
 Set-Content -LiteralPath (Join-Path $runDir "README.md") -Value $readme -Encoding UTF8
 
 Write-Output "[$(Get-Date -Format 'o')] Snapshot complete: $totalFiles files -> $runDir"
+
+# --- 12. Retention: drop run folders whose run date is older than -RetainDays ---
+if ($RetainDays -gt 0) {
+    $cutoffDate = $nowEt.Date.AddDays(-$RetainDays)
+    $currentRun = [IO.Path]::GetFullPath($runDir)
+    Get-ChildItem -LiteralPath $desktopNbaRepo -Directory -Filter "NBA_Pipeline_Run_*" -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            if ([IO.Path]::GetFullPath($_.FullName) -eq $currentRun) { return }
+            if ($_.Name -notmatch '^NBA_Pipeline_Run_(\d{4}-\d{2}-\d{2})_') { return }
+            $runDate = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+            if ($runDate -lt $cutoffDate) {
+                try {
+                    Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
+                    Write-Output "  [retention] removed $($_.Name)"
+                } catch {
+                    Write-Warning "Retention could not remove $($_.FullName): $_"
+                }
+            }
+        }
+}
