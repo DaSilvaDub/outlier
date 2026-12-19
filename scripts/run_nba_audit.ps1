@@ -66,17 +66,26 @@ try {
     # requires a completed audit and historical validation. The legacy updater
     # extracts narrative notes and does not enforce either condition.
 
-    # 5. Organize Desktop Today Audits folder
+    # 5. Organize Desktop Today Audits folder. This is last-mile staging: the report, settle
+    # and box-score ingest above are already done, so a failure here (for example an
+    # unavailable OneDrive file) is a warning with its own exit code (4), not a failed audit.
     Write-Output "[$(Get-Date -Format 'o')] Organizing Desktop Today for NBA..."
     $organizerPy = Join-Path $outlierRepo "scripts\organize_desktop_today.py"
+    $organizerFailed = $false
     if (Test-Path -LiteralPath $organizerPy) {
         & $python $organizerPy --sport NBA --date $Date --skip-drive
-        if ($LASTEXITCODE -ne 0) { throw "organize_desktop_today.py failed with exit code $LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 0) {
+            $organizerFailed = $true
+            Write-Warning "organize_desktop_today.py failed with exit code $LASTEXITCODE; audit, settle and box scores completed but Desktop Today was not refreshed."
+        }
     }
 
     if (-not $reportAuditComplete) {
         Write-Warning "NBA research maintenance finished for $Date. Scheduled report audit incomplete."
         exit 3
+    }
+    if ($organizerFailed) {
+        exit 4
     }
     Write-Output "[$(Get-Date -Format 'o')] NBA report audit and research maintenance finished for $Date."
 }

@@ -74,6 +74,16 @@ class InsufficientDiskSpace(OrganizerError):
     """Archiving would push free space below the configured floor."""
 
 
+class CloudOnlyFilesError(OrganizerError):
+    """Fresh_Data holds OneDrive cloud-only placeholders that could not be downloaded."""
+
+
+# FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN (OneDrive cloud-only);
+# same mask as archive_older_data.py.
+_CLOUD_ATTRS = 0x400000 | 0x40000
+_HYDRATE_CHUNK = 1024 * 1024
+
+
 @dataclass(frozen=True)
 class ArchiveResult:
     sport: str
@@ -131,6 +141,60 @@ def _latest_manifest(older_sport_dir: Path) -> Manifest | None:
     return None
 
 
+def _is_cloud_placeholder(path: Path) -> bool:
+    attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+    return bool(attrs & _CLOUD_ATTRS)
+
+
+def _hydrate(path: Path) -> None:
+    """Read the whole file once so OneDrive downloads it; raises OSError if it cannot."""
+    with path.open("rb") as handle:
+        while handle.read(_HYDRATE_CHUNK):
+            pass
+
+
+def ensure_local_copies(
+    fresh_sport_dir: Path,
+    manifest: Manifest,
+    *,
+    retries: int = 3,
+    delay: float = 2.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Download cloud-only placeholders in the manifest before they are archived.
+
+    Copying a placeholder makes OneDrive fetch it; when it cannot (offline, paused, or a
+    provider error such as [WinError 379]) copytree aborts the whole archive with an opaque
+    error. Hydrate first with retries, and raise one CloudOnlyFilesError naming every file
+    that stayed unavailable. Returns the number of files that needed downloading.
+    """
+    pending = [
+        fresh_sport_dir / rel
+        for rel in manifest
+        if _is_cloud_placeholder(fresh_sport_dir / rel)
+    ]
+    downloaded = 0
+    for path in pending:
+        for attempt in range(1, retries + 1):
+            try:
+                _hydrate(path)
+                downloaded += 1
+                break
+            except OSError:
+                if attempt < retries:
+                    sleep(delay * attempt)
+    still_cloud = [p for p in pending if _is_cloud_placeholder(p)]
+    if still_cloud:
+        names = ", ".join(p.relative_to(fresh_sport_dir).as_posix() for p in still_cloud[:5])
+        more = f" (+{len(still_cloud) - 5} more)" if len(still_cloud) > 5 else ""
+        raise CloudOnlyFilesError(
+            f"{len(still_cloud)} cloud-only OneDrive file(s) in {fresh_sport_dir} could not be "
+            f"downloaded: {names}{more}. Check OneDrive is running and online, then pin the "
+            f'folder: attrib +P -U "{fresh_sport_dir.parent}" /S /D'
+        )
+    return downloaded
+
+
 def _check_free_space(
     target: Path, needed: int, min_free_gb: float, disk_usage: DiskUsageFn
 ) -> None:
@@ -175,6 +239,7 @@ def archive_and_refresh_sport(
     else:
         needed = sum(size for size, _mtime in manifest.values())
         _check_free_space(today_root, needed, min_free_gb, disk_usage)
+        ensure_local_copies(fresh_sport_dir, manifest)
         archive_dest = _unique_run_dir(older_sport_dir, now or datetime.datetime.now())
         archive_dest.mkdir(parents=True)
         try:
