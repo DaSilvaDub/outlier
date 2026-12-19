@@ -1,3 +1,10 @@
+# Session Handoff - 2026-12-19 (Codex)
+
+- Branch [fix/snapshot-retention-guard](https://github.com/DaSilvaDub/outlier/tree/fix/snapshot-retention-guard) follows #548 on f314e9e.
+- c593eea guards scripts/snapshot_nba_repo.ps1 against unverified folders, invalid dates and nested links. Follow-up allows OneDrive cloud tags while rejecting junctions.
+- Verified all eight tests in tests/test_snapshot_nba_repo_script.py on PowerShell 7 and Windows PowerShell using temporary data. Checked the OneDrive root tag read-only. No production pruning run.
+- Next verify CI and merge on master.
+
 # Session Handoff — 2026-12-19 (C: disk-space fix, agent `claude`)
 
 - **Branch:** `fix/nba-snapshot-retention` → PR https://github.com/DaSilvaDub/outlier/pull/548
